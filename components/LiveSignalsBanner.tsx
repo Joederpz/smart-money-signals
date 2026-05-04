@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 type FreshSignal = {
@@ -9,8 +9,33 @@ type FreshSignal = {
   score: number;
 };
 
+// Tiny embedded chime — short sine pulse, base64-encoded WAV (≈2KB).
+const CHIME_DATA_URL =
+  "data:audio/wav;base64,UklGRoQDAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YWADAAAAAAA/Ao0Es/jM7uIBoQQAAOj7gQc3+J3nDhI4Bi3z9OkOFt8FW/t5ATD/tfSm9hsLngRP9ULxzgcICc78SfOl/RIO7fvE9PT/PgRr/wD+8AAdAQ7+jgCpAOH/RAAAAAAAfP+8/3oAOQDQ/8r/PgB+AC0A8//z/zEAQwD9/9z/CgAdAA8AAQAAAAQAAQD8//7/AwACAP//AAACAAEAAAAAAAEAAQAAAP//AAAAAAAAAAA=";
+
+function useChime() {
+  const ref = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    const a = new Audio(CHIME_DATA_URL);
+    a.volume = 0.4;
+    ref.current = a;
+  }, []);
+  return () => {
+    try {
+      ref.current?.play().catch(() => {});
+    } catch {}
+  };
+}
+
 export function LiveSignalsBanner() {
   const [fresh, setFresh] = useState<FreshSignal[]>([]);
+  const [muted, setMuted] = useState(false);
+  const playChime = useChime();
+
+  useEffect(() => {
+    const m = localStorage.getItem("sms-muted") === "1";
+    setMuted(m);
+  }, []);
 
   useEffect(() => {
     const es = new EventSource("/api/signals/stream");
@@ -18,11 +43,18 @@ export function LiveSignalsBanner() {
       try {
         const sig = JSON.parse(e.data);
         setFresh((prev) => [sig, ...prev].slice(0, 3));
+        if (!muted && sig.score >= 50) playChime();
       } catch {}
     });
     es.onerror = () => es.close();
     return () => es.close();
-  }, []);
+  }, [muted, playChime]);
+
+  function toggleMute() {
+    const next = !muted;
+    setMuted(next);
+    localStorage.setItem("sms-muted", next ? "1" : "0");
+  }
 
   if (!fresh.length) return null;
 
@@ -44,12 +76,21 @@ export function LiveSignalsBanner() {
             </span>
           ))}
         </span>
-        <button
-          onClick={() => window.location.reload()}
-          className="ml-auto rounded-md bg-accent px-3 py-1 text-xs font-semibold text-white hover:opacity-90"
-        >
-          Refresh
-        </button>
+        <div className="ml-auto flex items-center gap-2">
+          <button
+            onClick={toggleMute}
+            title={muted ? "Sound off — click to enable" : "Sound on — click to mute"}
+            className="rounded-md border border-border bg-panel/50 px-2 py-1 text-xs hover:border-accent"
+          >
+            {muted ? "🔇" : "🔔"}
+          </button>
+          <button
+            onClick={() => window.location.reload()}
+            className="rounded-md bg-accent px-3 py-1 text-xs font-semibold text-white hover:opacity-90"
+          >
+            Refresh
+          </button>
+        </div>
       </div>
     </div>
   );

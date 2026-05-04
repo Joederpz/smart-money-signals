@@ -43,8 +43,11 @@ create table if not exists signals (
   price_at_signal numeric,
   price_now numeric,
   pnl_pct numeric,
+  kind text not null default 'buy' check (kind in ('buy','sell')),
   meta jsonb
 );
+-- Migration for existing tables: add kind if missing
+alter table signals add column if not exists kind text not null default 'buy';
 create index if not exists signals_detected_idx on signals (detected_at desc);
 create index if not exists signals_token_idx on signals (token_address);
 create index if not exists signals_score_idx on signals (score desc);
@@ -75,6 +78,42 @@ create table if not exists subscriptions (
 );
 create index if not exists subscriptions_wallet_idx on subscriptions (wallet);
 alter table subscriptions enable row level security;
+
+-- Saved filter alerts: when a signal matches the filter, DM the chat.
+create table if not exists alert_rules (
+  id bigserial primary key,
+  chat_id text not null,
+  name text,
+  min_score numeric default 0,
+  max_risk text default 'risky',  -- 'safe' | 'caution' | 'risky'
+  kind text default 'any',         -- 'buy' | 'sell' | 'any'
+  min_buyers int default 2,
+  created_at timestamptz default now(),
+  last_alerted_at timestamptz
+);
+create index if not exists alert_rules_chat_idx on alert_rules (chat_id);
+alter table alert_rules enable row level security;
+
+-- Token watchlist: pinned tokens per chat.
+create table if not exists watchlist (
+  id bigserial primary key,
+  chat_id text not null,
+  token_address text not null,
+  created_at timestamptz default now(),
+  unique (chat_id, token_address)
+);
+create index if not exists watchlist_chat_idx on watchlist (chat_id);
+alter table watchlist enable row level security;
+
+-- Discord webhooks: chat sets a webhook URL, we mirror signals into their server.
+create table if not exists discord_hooks (
+  id bigserial primary key,
+  chat_id text not null,
+  webhook_url text not null,
+  created_at timestamptz default now(),
+  unique (chat_id)
+);
+alter table discord_hooks enable row level security;
 
 -- Enable RLS but allow public read on signals/wallets for the dashboard.
 alter table wallets enable row level security;

@@ -7,6 +7,7 @@ import { detectSignals, persistSignals, scoreSignal } from "@/lib/signals";
 import { adminClient } from "@/lib/db";
 import { tgBroadcast, formatSignalMessage } from "@/lib/telegram";
 import { xPost, formatXSignal } from "@/lib/xpost";
+import { discordBroadcast, formatDiscordEmbed } from "@/lib/discord";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -17,8 +18,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const candidates = await detectSignals();
-  const ids = await persistSignals(candidates);
+  // Detect both buy and sell clusters in parallel
+  const [buyCandidates, sellCandidates] = await Promise.all([detectSignals("buy"), detectSignals("sell")]);
+  const [buyIds, sellIds] = await Promise.all([persistSignals(buyCandidates, "buy"), persistSignals(sellCandidates, "sell")]);
+  const ids = [...buyIds, ...sellIds];
 
   // Post the new signals (highest score first)
   const sb = adminClient();
@@ -29,10 +32,52 @@ export async function GET(req: NextRequest) {
     .order("score", { ascending: false });
 
   const posted: any[] = [];
+  // Helper: send a personal DM
+  async function dm(chatId: string, text: string) {
+    const t = process.env.TELEGRAM_BOT_TOKEN;
+    if (!t) return;
+    await fetch(`https://api.telegram.org/bot${t}/sendMessage`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, text, parse_mode: "HTML", disable_web_page_preview: true })
+    }).catch(() => {});
+  }
+
+  // Pre-fetch alert rules + watchlists once
+  const { data: rules } = await sb.from("alert_rules").select("*");
+  const { data: watches } = await sb.from("watchlist").select("chat_id, token_address");
+
   for (const s of newSigs || []) {
     const sent = await tgBroadcast(formatSignalMessage(s as any));
     if (sent > 0) {
       await sb.from("posts").insert({ signal_id: s.id, channel: "telegram" });
+    }
+    // Mirror to Discord webhooks
+    discordBroadcast(formatDiscordEmbed(s as any)).catch(() => {});
+
+    // Fan out to watchlist matches
+    const watchedBy = (watches || []).filter((w: any) => w.token_address === (s as any).token_address);
+    for (const w of watchedBy) {
+      await dm(
+        w.chat_id,
+        `📌 <b>Watchlist hit:</b> $${(s as any).token_symbol || (s as any).token_address.slice(0, 6)} got a signal (score ${Math.round((s as any).score)})\n\nhttps://smart-money-sol.vercel.app/signal/${s.id}`
+      );
+    }
+
+    // Fan out to alert rules
+    const liq = (s as any).meta?.liquidity || 0;
+    const top = (s as any).meta?.topHolderPct || 0;
+    const tier = liq < 1000 || top >= 90 ? "risky" : liq < 50000 || top >= 50 ? "caution" : "safe";
+    const tierRank: Record<string, number> = { safe: 0, caution: 1, risky: 2 };
+    for (const r of (rules || []) as any[]) {
+      if ((s as any).score < r.min_score) continue;
+      if (tierRank[tier] > tierRank[r.max_risk]) continue;
+      if (r.kind !== "any" && r.kind !== ((s as any).kind || "buy")) continue;
+      if ((s as any).buyer_count < r.min_buyers) continue;
+      await dm(
+        r.chat_id,
+        `🎯 <b>Alert match #${r.id}${r.name ? ` (${r.name})` : ""}</b>\n\nhttps://smart-money-sol.vercel.app/signal/${s.id}\n$${(s as any).token_symbol || ""} · score ${Math.round((s as any).score)} · ${(s as any).buyer_count} buyers`
+      );
     }
 
     // X posting: gated by score AND daily cap to protect free tier (500/mo).

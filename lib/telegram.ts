@@ -72,6 +72,7 @@ export function formatSignalMessage(s: {
   combined_volume_usd: number;
   price_at_signal: number | null;
   meta: any;
+  kind?: "buy" | "sell";
   id?: number;
 }): string {
   const sym = s.token_symbol || s.token_address.slice(0, 6);
@@ -84,13 +85,17 @@ export function formatSignalMessage(s: {
     ? `https://smart-money-sol.vercel.app/signal/${s.id}`
     : `https://smart-money-sol.vercel.app/token/${s.token_address}`;
 
+  const isExit = s.kind === "sell";
+  const header = isExit ? "🔴 <b>EXIT SIGNAL</b>" : "🔔 <b>SMART MONEY SIGNAL</b>";
+  const action = isExit ? "sold" : "bought";
+
   return [
-    `🔔 <b>SMART MONEY SIGNAL</b>  ·  Score ${s.score.toFixed(0)}/100`,
+    `${header}  ·  Score ${s.score.toFixed(0)}/100`,
     ``,
     `<b>${sym}</b>${name ? `  —  ${name}` : ""}`,
     `<code>${s.token_address}</code>`,
     ``,
-    `👥 <b>${s.buyer_count}</b> top wallets bought in the last hour`,
+    `👥 <b>${s.buyer_count}</b> top wallets ${action} in the last hour`,
     `💰 Combined: ${vol}`,
     `📊 Price: ${price}  ·  Liq: ${liq}  ·  Top10 holders: ${top}`,
     ``,

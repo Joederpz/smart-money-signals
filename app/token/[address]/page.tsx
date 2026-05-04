@@ -5,6 +5,7 @@ import Link from "next/link";
 import { PriceChart } from "@/components/PriceChart";
 import { Commentary } from "@/components/Commentary";
 import { Rotation } from "@/components/Rotation";
+import { TradeLinks } from "@/components/TradeLinks";
 
 export const revalidate = 60;
 
@@ -116,20 +117,25 @@ export default async function TokenPage({ params }: { params: Promise<{ address:
           <Stat label="Signals" value={signals.length.toString()} />
         </div>
 
-        <div className="mt-6 flex flex-wrap gap-3">
+        <div className="mt-6">
+          <div className="mb-2 text-xs uppercase tracking-wider text-muted">Trade now</div>
+          <TradeLinks tokenAddress={address} />
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2 text-xs">
           <a
             href={`https://birdeye.so/token/${address}?chain=solana`}
             target="_blank"
-            className="rounded-md bg-accent px-4 py-2 text-sm font-medium hover:opacity-90"
+            className="text-muted hover:text-accent2"
           >
-            Open in Birdeye
+            Birdeye →
           </a>
+          <span className="text-muted">·</span>
           <a
             href={`https://dexscreener.com/solana/${address}`}
             target="_blank"
-            className="rounded-md border border-border bg-panel px-4 py-2 text-sm hover:border-accent"
+            className="text-muted hover:text-accent2"
           >
-            Dexscreener
+            Dexscreener →
           </a>
         </div>
       </div>

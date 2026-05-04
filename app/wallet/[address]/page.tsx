@@ -1,5 +1,6 @@
 import { publicClient } from "@/lib/db";
 import { walletPortfolio } from "@/lib/birdeye";
+import { WalletBio } from "@/components/WalletBio";
 import Link from "next/link";
 
 export const revalidate = 60;
@@ -69,6 +70,8 @@ export default async function WalletPage({ params }: { params: Promise<{ address
           />
         </div>
       </div>
+
+      <WalletBio address={address} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="glass rounded-2xl p-6">

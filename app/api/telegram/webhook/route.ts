@@ -84,6 +84,10 @@ export async function POST(req: NextRequest) {
           "/track &lt;wallet&gt; — alert when this specific wallet buys",
           "/untrack &lt;wallet&gt; — stop alerts for a wallet",
           "/list — your tracked wallets",
+          "/watch &lt;token&gt; — pin a token, get signals on it",
+          "/watchlist — pinned tokens",
+          "/alerts — saved filter alerts",
+          "/discord &lt;url&gt; — mirror signals to your Discord server",
           "/stats — hit rate + receipts",
           "/mute — pause global signal broadcasts",
           "/unmute — resume them",
@@ -217,6 +221,102 @@ export async function POST(req: NextRequest) {
           `Full stats: https://smart-money-sol.vercel.app/stats`
         ].join("\n")
       );
+    } else if (cmd === "/discord") {
+      const url = args[0];
+      const sb = adminClient();
+      if (!url) {
+        await reply(chatId, "Usage: /discord &lt;webhook URL&gt;\n\nGet one from: Server Settings → Integrations → Webhooks → New.\nUse /discord off to remove.");
+      } else if (url.toLowerCase() === "off") {
+        await sb.from("discord_hooks").delete().eq("chat_id", String(chatId));
+        await reply(chatId, "🔌 Discord webhook removed.");
+      } else if (!url.startsWith("https://discord.com/api/webhooks/") && !url.startsWith("https://discordapp.com/api/webhooks/")) {
+        await reply(chatId, "That doesn't look like a Discord webhook URL. Should start with https://discord.com/api/webhooks/...");
+      } else {
+        await sb.from("discord_hooks").upsert({ chat_id: String(chatId), webhook_url: url }, { onConflict: "chat_id" });
+        await reply(chatId, "🪝 Discord hooked up. Every new signal will mirror to your server.");
+      }
+    } else if (cmd === "/watch") {
+      const sb = adminClient();
+      const target = args[0];
+      if (!target) {
+        await reply(chatId, "Usage: /watch &lt;token address&gt;\nUse /watchlist to see your pinned tokens.");
+      } else if (target.length < 32) {
+        await reply(chatId, "Need a full Solana token address.");
+      } else {
+        await sb.from("watchlist").upsert({ chat_id: String(chatId), token_address: target }, { onConflict: "chat_id,token_address" });
+        await reply(chatId, `📌 Watching ${target.slice(0, 8)}…${target.slice(-4)}. You'll be notified on new signals for it.`);
+      }
+    } else if (cmd === "/unwatch") {
+      const sb = adminClient();
+      const target = args[0];
+      if (!target) {
+        await reply(chatId, "Usage: /unwatch &lt;token address&gt;");
+      } else {
+        await sb.from("watchlist").delete().eq("chat_id", String(chatId)).eq("token_address", target);
+        await reply(chatId, `Removed ${target.slice(0, 8)}…${target.slice(-4)}.`);
+      }
+    } else if (cmd === "/watchlist") {
+      const sb = publicClient();
+      const { data } = sb ? await sb.from("watchlist").select("token_address").eq("chat_id", String(chatId)) : { data: null };
+      const tokens = (data || []).map((r: any) => r.token_address);
+      if (!tokens.length) await reply(chatId, "Watchlist is empty. Use /watch &lt;address&gt; to pin a token.");
+      else await reply(chatId, `<b>Watching ${tokens.length} tokens:</b>\n` + tokens.map((t: string) => `• <code>${t}</code>`).join("\n"));
+    } else if (cmd === "/alerts") {
+      const sb = publicClient();
+      const { data } = sb
+        ? await sb.from("alert_rules").select("id, name, min_score, max_risk, kind, min_buyers").eq("chat_id", String(chatId))
+        : { data: null };
+      const rules = data || [];
+      if (!rules.length) {
+        await reply(
+          chatId,
+          [
+            "<b>No saved alert rules.</b>",
+            "",
+            "Create one with /addalert e.g.:",
+            "<code>/addalert score=70 risk=safe kind=buy buyers=3</code>",
+            "",
+            "Then /alerts shows them, /delalert &lt;id&gt; removes."
+          ].join("\n")
+        );
+      } else {
+        await reply(
+          chatId,
+          `<b>Your alerts:</b>\n` +
+            rules
+              .map(
+                (r: any) =>
+                  `#${r.id} ${r.name || ""} — score≥${r.min_score}, risk≤${r.max_risk}, kind=${r.kind}, buyers≥${r.min_buyers}`
+              )
+              .join("\n")
+        );
+      }
+    } else if (cmd === "/addalert") {
+      const sb = adminClient();
+      const opts: any = { chat_id: String(chatId), min_score: 0, max_risk: "risky", kind: "any", min_buyers: 2 };
+      for (const a of args) {
+        const [k, v] = a.split("=");
+        if (k === "score") opts.min_score = parseFloat(v) || 0;
+        if (k === "risk") opts.max_risk = ["safe", "caution", "risky"].includes(v) ? v : "risky";
+        if (k === "kind") opts.kind = ["buy", "sell", "any"].includes(v) ? v : "any";
+        if (k === "buyers") opts.min_buyers = parseInt(v) || 2;
+        if (k === "name") opts.name = v;
+      }
+      const { data, error } = await sb.from("alert_rules").insert(opts).select("id").single();
+      if (error) await reply(chatId, `Failed: ${error.message}`);
+      else
+        await reply(
+          chatId,
+          `✅ Alert #${data?.id} saved. Triggers when score≥${opts.min_score} · risk≤${opts.max_risk} · kind=${opts.kind} · buyers≥${opts.min_buyers}`
+        );
+    } else if (cmd === "/delalert") {
+      const sb = adminClient();
+      const id = parseInt(args[0]);
+      if (!id) await reply(chatId, "Usage: /delalert &lt;id&gt;");
+      else {
+        await sb.from("alert_rules").delete().eq("chat_id", String(chatId)).eq("id", id);
+        await reply(chatId, `Deleted alert #${id}.`);
+      }
     } else if (cmd.startsWith("/")) {
       await reply(chatId, "Unknown command. Try /help.");
     }

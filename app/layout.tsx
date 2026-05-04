@@ -17,6 +17,8 @@ export const metadata: Metadata = {
   title: "Smart Money Signals — Powered by Birdeye",
   description:
     "Real-time signals from Solana's top-performing wallets. Track what smart money is buying, ranked by PnL.",
+  manifest: "/manifest.json",
+  themeColor: "#7c5cff",
   openGraph: {
     title: "Smart Money Signals",
     description: "Real-time signals from Solana's top-performing wallets.",
@@ -42,6 +44,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <NavLink href="/">Signals</NavLink>
               <NavLink href="/leaderboard">Leaders</NavLink>
               <NavLink href="/stats">Stats</NavLink>
+              <NavLink href="/heatmap">Heatmap</NavLink>
+              <NavLink href="/compare">Compare</NavLink>
               <NavLink href="/search">Search</NavLink>
               <Link
                 href="/about"

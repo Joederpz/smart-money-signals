@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { SignalReplay } from "@/components/SignalReplay";
 import { Commentary } from "@/components/Commentary";
+import { TradeLinks } from "@/components/TradeLinks";
 import { assessRisk, tierColor, tierLabel } from "@/lib/risk";
 import { formatDistanceToNow } from "date-fns";
 
@@ -126,6 +127,11 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
       </div>
 
       <Commentary signalId={signal.id} />
+
+      <div className="glass rounded-2xl p-6">
+        <div className="mb-3 text-xs uppercase tracking-wider text-muted">Trade ${sym}</div>
+        <TradeLinks tokenAddress={signal.token_address} />
+      </div>
 
       <div className="glass rounded-2xl p-6">
         <h2 className="mb-4 text-lg font-semibold">Who bought ({buyers.length})</h2>

@@ -54,15 +54,14 @@ function isLikelyQuoteToken(symbol: string | null | undefined): boolean {
   return false;
 }
 
-export async function detectSignals(): Promise<SignalCandidate[]> {
+export async function detectSignals(side: "buy" | "sell" = "buy"): Promise<SignalCandidate[]> {
   const sb = adminClient();
   const since = new Date(Date.now() - WINDOW_MINUTES * 60 * 1000).toISOString();
 
-  // Pull recent buys joined with wallet rank
   const { data, error } = await sb
     .from("trades")
     .select("wallet, token_address, token_symbol, volume_usd, block_time, wallets!inner(rank, pnl_30d_usd)")
-    .eq("side", "buy")
+    .eq("side", side)
     .gte("block_time", since)
     .order("block_time", { ascending: true });
 
@@ -125,17 +124,17 @@ export async function persistSignals(candidates: SignalCandidate[]) {
   const sb = adminClient();
   const inserted: number[] = [];
 
-  const minScore = parseFloat(process.env.SIGNAL_MIN_SCORE || "30");
   for (const c of candidates) {
     const score = scoreSignal(c);
     if (score < minScore) continue;
 
-    // Dedupe: skip if we already emitted a signal for this token in last hour
+    // Dedupe: skip if we already emitted a same-kind signal for this token in last hour
     const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
     const { data: dup } = await sb
       .from("signals")
       .select("id")
       .eq("token_address", c.token_address)
+      .eq("kind", kind)
       .gte("detected_at", since)
       .limit(1);
     if (dup && dup.length) continue;
@@ -162,6 +161,7 @@ export async function persistSignals(candidates: SignalCandidate[]) {
         token_symbol: meta?.symbol || c.token_symbol,
         token_name: meta?.name || c.token_name,
         score,
+        kind,
         buyers: c.buyers,
         buyer_count: c.buyer_count,
         combined_volume_usd: c.combined_volume_usd,
