@@ -42,12 +42,20 @@ export function LiveSignalsBanner() {
     es.addEventListener("signal", (e: MessageEvent) => {
       try {
         const sig = JSON.parse(e.data);
-        setFresh((prev) => [sig, ...prev].slice(0, 3));
+        setFresh((prev) => {
+          const next = [sig, ...prev].slice(0, 3);
+          const count = next.length;
+          document.title = count > 0 ? `(${count}) Smart Money Signals` : "Smart Money Signals";
+          return next;
+        });
         if (!muted && sig.score >= 50) playChime();
       } catch {}
     });
     es.onerror = () => es.close();
-    return () => es.close();
+    return () => {
+      es.close();
+      document.title = "Smart Money Signals";
+    };
   }, [muted, playChime]);
 
   function toggleMute() {

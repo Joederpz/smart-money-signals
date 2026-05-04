@@ -1,6 +1,7 @@
 import "./globals.css";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { PushButton } from "@/components/PushButton";
 
 function NavLink({ href, children }: { href: string; children: React.ReactNode }) {
   return (
@@ -42,10 +43,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </Link>
             <nav className="flex items-center gap-1 text-sm text-muted md:gap-3">
               <NavLink href="/">Signals</NavLink>
+              <NavLink href="/trending">Trending</NavLink>
+              <NavLink href="/discover">Discover</NavLink>
               <NavLink href="/leaderboard">Leaders</NavLink>
               <NavLink href="/stats">Stats</NavLink>
               <NavLink href="/heatmap">Heatmap</NavLink>
-              <NavLink href="/compare">Compare</NavLink>
               <NavLink href="/simulate">Simulate</NavLink>
               <NavLink href="/search">Search</NavLink>
               <Link
@@ -55,6 +57,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 About
               </Link>
             </nav>
+            <PushButton />
           </div>
         </header>
         <main className="mx-auto max-w-7xl px-6 py-8">{children}</main>
@@ -62,7 +65,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           Built with <a className="text-accent2 hover:underline" href="https://bds.birdeye.so">Birdeye Data API</a> ·{" "}
           <a className="text-accent2 hover:underline" href="https://t.me/SmartMoneyAlertsSol" target="_blank">Telegram community</a> ·{" "}
           <a className="text-accent2 hover:underline" href="https://t.me/PhantomEdgeSmartMoneyBot" target="_blank">Alerts bot</a> ·{" "}
-          <a className="text-accent2 hover:underline" href="https://github.com/Joederpz/smart-money-signals" target="_blank">GitHub</a> · Not financial advice
+          <a className="text-accent2 hover:underline" href="https://github.com/Joederpz/smart-money-signals" target="_blank">GitHub</a> ·{" "}
+          <a className="text-accent2 hover:underline" href="/feed.xml">RSS</a> · Not financial advice
         </footer>
       </body>
     </html>

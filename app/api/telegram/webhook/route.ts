@@ -84,6 +84,7 @@ export async function POST(req: NextRequest) {
           "<b>Commands:</b>",
           "/alpha — current top signal",
           "/top5 — top 5 signals last 24h",
+          "/price &lt;token&gt; — live price lookup",
           "/risk &lt;token&gt; — risk read",
           "/track &lt;wallet&gt; — alert when this specific wallet buys",
           "/untrack &lt;wallet&gt; — stop alerts for a wallet",
@@ -236,6 +237,38 @@ export async function POST(req: NextRequest) {
           `Full stats: https://smart-money-sol.vercel.app/stats`
         ].join("\n")
       );
+    } else if (cmd === "/price") {
+      const target = args[0];
+      if (!target) {
+        await reply(chatId, "Usage: /price &lt;token symbol or address&gt;");
+      } else {
+        let address = target;
+        if (target.length < 32) {
+          const sb = publicClient();
+          const { data } = sb
+            ? await sb.from("signals").select("token_address").ilike("token_symbol", target).order("detected_at", { ascending: false }).limit(1)
+            : { data: null };
+          if (data?.[0]?.token_address) address = data[0].token_address;
+          else { await reply(chatId, `No tracked activity for $${target}.`); return NextResponse.json({ ok: true }); }
+        }
+        const meta = await safeTokenOverview(address).catch(() => null);
+        if (!meta?.price) { await reply(chatId, `No price data available for ${target}.`); return NextResponse.json({ ok: true }); }
+        const change = meta.priceChange24hPercent;
+        await reply(
+          chatId,
+          [
+            `<b>$${meta.symbol || target}</b> — ${meta.name || ""}`,
+            ``,
+            `💵 Price: <b>$${meta.price < 0.001 ? meta.price.toExponential(3) : meta.price.toPrecision(5)}</b>`,
+            change != null ? `📈 24h: ${change >= 0 ? "+" : ""}${change.toFixed(2)}%` : "",
+            meta.liquidity ? `💧 Liq: $${Math.round(meta.liquidity).toLocaleString()}` : "",
+            meta.marketCap ? `🏦 MCap: $${Math.round(meta.marketCap).toLocaleString()}` : "",
+            meta.v24hUSD ? `📊 Vol 24h: $${Math.round(meta.v24hUSD).toLocaleString()}` : "",
+            ``,
+            `<a href="https://birdeye.so/token/${address}?chain=solana">Birdeye →</a>`
+          ].filter(Boolean).join("\n")
+        );
+      }
     } else if (cmd === "/discord") {
       const url = args[0];
       const sb = adminClient();

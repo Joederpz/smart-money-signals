@@ -1,8 +1,34 @@
+"use client";
 import Link from "next/link";
 import { formatDistanceToNow } from "date-fns";
 import { assessRisk, tierColor, tierLabel } from "@/lib/risk";
 import { QuickActions } from "./QuickActions";
 import { InfoTip } from "./Tooltip";
+
+function ShareButton({ id, sym, score }: { id: number; sym: string; score: number }) {
+  function share() {
+    const url = `https://smart-money-sol.vercel.app/signal/${id}`;
+    const text = `🚨 Smart money signal: $${sym} — score ${Math.round(score)}/100\n${url}`;
+    if (navigator.share) {
+      navigator.share({ title: `$${sym} signal`, text, url }).catch(() => {});
+    } else {
+      navigator.clipboard.writeText(url).then(() => {
+        const btn = document.getElementById(`share-${id}`);
+        if (btn) { btn.textContent = "✓"; setTimeout(() => { btn.textContent = "⬆"; }, 1200); }
+      });
+    }
+  }
+  return (
+    <button
+      id={`share-${id}`}
+      onClick={(e) => { e.preventDefault(); e.stopPropagation(); share(); }}
+      title="Share signal"
+      className="flex h-6 w-6 items-center justify-center rounded-md border border-border bg-panel text-xs text-muted hover:border-accent hover:text-accent"
+    >
+      ⬆
+    </button>
+  );
+}
 
 type Signal = {
   id: number;
@@ -112,6 +138,7 @@ export function SignalCard({ s }: { s: Signal }) {
           ) : (
             <span className="text-muted">tracking…</span>
           )}
+          <ShareButton id={s.id} sym={sym} score={s.score} />
           <QuickActions tokenAddress={s.token_address} symbol={s.token_symbol} signalId={s.id} />
         </div>
       </div>

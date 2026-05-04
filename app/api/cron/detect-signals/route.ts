@@ -98,6 +98,26 @@ export async function GET(req: NextRequest) {
       }
     }
     posted.push({ id: s.id, symbol: s.token_symbol, score: s.score });
+
+    // Web push (fire-and-forget, needs VAPID keys)
+    if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
+      const sym = (s as any).token_symbol || (s as any).token_address?.slice(0, 6);
+      fetch(`${process.env.NEXT_PUBLIC_APP_URL || "https://smart-money-sol.vercel.app"}/api/push/broadcast`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${process.env.CRON_SECRET || ""}`
+        },
+        body: JSON.stringify({
+          payload: {
+            title: `🚨 $${sym} — score ${Math.round((s as any).score)}`,
+            body: `${(s as any).buyer_count} smart wallets bought. Tap to view.`,
+            url: `https://smart-money-sol.vercel.app/signal/${s.id}`,
+            tag: `signal-${s.id}`
+          }
+        })
+      }).catch(() => {});
+    }
   }
 
   return NextResponse.json({
