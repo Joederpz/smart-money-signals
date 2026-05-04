@@ -189,13 +189,20 @@ export default async function Home({
               target="_blank"
               className="rounded-md bg-gradient-to-r from-accent to-accent2 px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90"
             >
-              Open Telegram bot →
+              Get alerts →
+            </a>
+            <a
+              href="https://t.me/SmartMoneyAlertsSol"
+              target="_blank"
+              className="rounded-md border border-accent/40 bg-accent/10 px-5 py-2.5 text-sm font-medium text-accent hover:bg-accent/20"
+            >
+              Join community
             </a>
             <Link
               href="/leaderboard"
               className="rounded-md border border-border bg-panel/80 px-5 py-2.5 text-sm font-medium hover:border-accent"
             >
-              Wallet leaderboard
+              Leaderboard
             </Link>
             <Link href="/about" className="rounded-md px-5 py-2.5 text-sm text-muted hover:text-text">
               How it works →

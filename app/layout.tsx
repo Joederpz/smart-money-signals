@@ -59,8 +59,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </header>
         <main className="mx-auto max-w-7xl px-6 py-8">{children}</main>
         <footer className="mt-16 border-t border-border py-8 text-center text-xs text-muted">
-          Built with <a className="text-accent2 hover:underline" href="https://bds.birdeye.so">Birdeye Data API</a> ·
-          Open source on <a className="text-accent2 hover:underline" href="https://github.com">GitHub</a> · Not financial advice
+          Built with <a className="text-accent2 hover:underline" href="https://bds.birdeye.so">Birdeye Data API</a> ·{" "}
+          <a className="text-accent2 hover:underline" href="https://t.me/SmartMoneyAlertsSol" target="_blank">Telegram community</a> ·{" "}
+          <a className="text-accent2 hover:underline" href="https://t.me/PhantomEdgeSmartMoneyBot" target="_blank">Alerts bot</a> ·{" "}
+          <a className="text-accent2 hover:underline" href="https://github.com/Joederpz/smart-money-signals" target="_blank">GitHub</a> · Not financial advice
         </footer>
       </body>
     </html>

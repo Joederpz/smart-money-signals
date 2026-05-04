@@ -78,6 +78,9 @@ export async function POST(req: NextRequest) {
           "",
           "✅ You're subscribed — I'll DM you every new signal.",
           "",
+          "💬 Community: @SmartMoneyAlertsSol",
+          "🌐 Dashboard: https://smart-money-sol.vercel.app",
+          "",
           "<b>Commands:</b>",
           "/alpha — current top signal",
           "/top5 — top 5 signals last 24h",
@@ -91,9 +94,7 @@ export async function POST(req: NextRequest) {
           "/discord &lt;url&gt; — mirror signals to your Discord server",
           "/stats — hit rate + receipts",
           "/mute — pause global signal broadcasts",
-          "/unmute — resume them",
-          "",
-          "Dashboard: https://smart-money-sol.vercel.app"
+          "/unmute — resume them"
         ].join("\n")
       );
     } else if (cmd === "/mute") {
