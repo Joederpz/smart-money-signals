@@ -52,10 +52,7 @@ export function SignalCard({ s }: { s: Signal }) {
   const mcap = formatLiq(s.meta?.marketCap);
 
   return (
-    <Link
-      href={`/signal/${s.id}`}
-      className="glass group relative block overflow-hidden rounded-2xl p-5 transition hover:border-accent/50 hover:bg-panel"
-    >
+    <div className="glass group relative overflow-hidden rounded-2xl p-5 transition hover:border-accent/50 hover:bg-panel">
       {s.score >= 70 && (
         <div
           className="absolute inset-x-0 top-0 h-px"
@@ -65,8 +62,13 @@ export function SignalCard({ s }: { s: Signal }) {
         />
       )}
 
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
+      <Link
+        href={`/signal/${s.id}`}
+        className="absolute inset-0 z-0"
+        aria-label={`View signal for ${sym}`}
+      />
+      <div className="relative z-10 flex items-start justify-between gap-4">
+        <Link href={`/signal/${s.id}`} className="min-w-0 hover:text-accent">
           <div className="flex items-baseline gap-2">
             <span className="truncate text-xl font-bold">${sym}</span>
             <span className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${tierColor(risk.tier)} border-current/30`}>
@@ -79,7 +81,7 @@ export function SignalCard({ s }: { s: Signal }) {
           <div className="mt-1 font-mono text-[10px] text-muted">
             {s.token_address.slice(0, 8)}…{s.token_address.slice(-6)}
           </div>
-        </div>
+        </Link>
         <div
           className={`flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-xl border ${scoreColor(s.score)}`}
           title={`Score ${Math.round(s.score)}/100 — combined buyer rank, volume, and recency`}
@@ -89,14 +91,14 @@ export function SignalCard({ s }: { s: Signal }) {
         </div>
       </div>
 
-      <div className="mt-4 grid grid-cols-4 gap-3 text-sm">
+      <div className="relative z-10 mt-4 grid grid-cols-4 gap-3 text-sm">
         <Stat label="Buyers" value={`${s.buyer_count}`} sub="top wallets" highlight />
         <Stat label="Volume" value={formatLiq(s.combined_volume_usd)} sub="combined" />
         <Stat label="Liquidity" value={liq} />
         <Stat label="Mkt Cap" value={mcap} />
       </div>
 
-      <div className="mt-4 flex items-center justify-between border-t border-border/50 pt-3 text-xs">
+      <div className="relative z-10 mt-4 flex items-center justify-between border-t border-border/50 pt-3 text-xs">
         <span className="text-muted">{formatDistanceToNow(new Date(s.detected_at))} ago</span>
         <div className="flex items-center gap-3">
           {s.pnl_pct != null ? (
@@ -113,7 +115,7 @@ export function SignalCard({ s }: { s: Signal }) {
           <QuickActions tokenAddress={s.token_address} symbol={s.token_symbol} signalId={s.id} />
         </div>
       </div>
-    </Link>
+    </div>
   );
 }
 
