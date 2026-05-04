@@ -1,0 +1,15 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body { background: #0a0a0f; color: #e7e7ee; }
+* { -webkit-font-smoothing: antialiased; }
+
+.glass {
+  background: linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0));
+  border: 1px solid #22222e;
+  backdrop-filter: blur(8px);
+}
+.glow { box-shadow: 0 0 40px rgba(124,92,255,0.15); }
+.scrollbar::-webkit-scrollbar { width: 8px; height: 8px; }
+.scrollbar::-webkit-scrollbar-thumb { background: #22222e; border-radius: 4px; }

@@ -1,0 +1,223 @@
+import { publicClient, isConfigured } from "@/lib/db";
+import { SignalCard } from "@/components/SignalCard";
+import { LiveTicker } from "@/components/LiveTicker";
+import { Receipts } from "@/components/Receipts";
+import Link from "next/link";
+
+export const revalidate = 30;
+
+async function getRecentSignals() {
+  const sb = publicClient();
+  if (!sb) return [];
+  const { data } = await sb
+    .from("signals")
+    .select("*")
+    .order("detected_at", { ascending: false })
+    .limit(50);
+  return data || [];
+}
+
+async function getStats() {
+  const sb = publicClient();
+  if (!sb) return { signals24h: 0, walletCount: 0, hitRate: null, tradesToday: 0 };
+  const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const [{ count: signals24h }, { count: walletCount }, { count: tradesToday }, { data: recent }] = await Promise.all([
+    sb.from("signals").select("*", { count: "exact", head: true }).gte("detected_at", since24h),
+    sb.from("wallets").select("*", { count: "exact", head: true }),
+    sb.from("trades").select("*", { count: "exact", head: true }).gte("block_time", since24h),
+    sb.from("signals").select("pnl_pct").gte("detected_at", since24h).not("pnl_pct", "is", null)
+  ]);
+
+  const tracked = recent || [];
+  const winners = tracked.filter((s: any) => (s.pnl_pct || 0) > 0).length;
+  const hitRate = tracked.length ? Math.round((winners / tracked.length) * 100) : null;
+
+  return {
+    signals24h: signals24h || 0,
+    walletCount: walletCount || 0,
+    hitRate,
+    tradesToday: tradesToday || 0
+  };
+}
+
+async function getReceiptStats() {
+  const sb = publicClient();
+  if (!sb) {
+    return { signals_7d: 0, avg_pnl_pct: null, best_pct: null, best_symbol: null, hit_rate: null, median_buyers: 0 };
+  }
+  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const { data } = await sb
+    .from("signals")
+    .select("token_symbol, pnl_pct, buyer_count")
+    .gte("detected_at", since);
+
+  const all = data || [];
+  const tracked = all.filter((s: any) => s.pnl_pct != null);
+  const avg = tracked.length ? tracked.reduce((sum: number, s: any) => sum + s.pnl_pct, 0) / tracked.length : null;
+  const winners = tracked.filter((s: any) => (s.pnl_pct || 0) > 0).length;
+  const hitRate = tracked.length ? Math.round((winners / tracked.length) * 100) : null;
+
+  let best_pct: number | null = null;
+  let best_symbol: string | null = null;
+  for (const s of tracked) {
+    if (best_pct == null || (s.pnl_pct || 0) > best_pct) {
+      best_pct = s.pnl_pct;
+      best_symbol = s.token_symbol;
+    }
+  }
+
+  const buyers = all.map((s: any) => s.buyer_count).sort((a: number, b: number) => a - b);
+  const median = buyers.length ? buyers[Math.floor(buyers.length / 2)] : 0;
+
+  return {
+    signals_7d: all.length,
+    avg_pnl_pct: avg,
+    best_pct,
+    best_symbol,
+    hit_rate: hitRate,
+    median_buyers: median
+  };
+}
+
+async function getTickerItems() {
+  const sb = publicClient();
+  if (!sb) return [];
+  const { data } = await sb
+    .from("trades")
+    .select("wallet, side, token_address, token_symbol, volume_usd, block_time, wallets!inner(label, rank)")
+    .gte("volume_usd", 50)
+    .order("block_time", { ascending: false })
+    .limit(40);
+  return (
+    data?.map((t: any) => ({
+      wallet: t.wallet,
+      wallet_label: t.wallets?.label || null,
+      wallet_rank: t.wallets?.rank || null,
+      side: t.side,
+      token_address: t.token_address,
+      token_symbol: t.token_symbol,
+      volume_usd: t.volume_usd,
+      block_time: t.block_time
+    })) || []
+  );
+}
+
+export default async function Home() {
+  const [signals, stats, receipts, ticker] = await Promise.all([
+    getRecentSignals(),
+    getStats(),
+    getReceiptStats(),
+    getTickerItems()
+  ]);
+  const live = signals.filter((s: any) => Date.now() - new Date(s.detected_at).getTime() < 6 * 60 * 60 * 1000);
+  const configured = isConfigured();
+
+  return (
+    <div className="space-y-8">
+      {!configured && (
+        <div className="glass rounded-xl border-amber/30 bg-amber/5 p-4 text-sm">
+          <span className="font-semibold text-amber">Setup required:</span>{" "}
+          <span className="text-muted">
+            Add Supabase env vars to <code className="text-text">.env.local</code>, run{" "}
+            <code className="text-text">lib/schema.sql</code>, then{" "}
+            <code className="text-text">npm run seed</code>.
+          </span>
+        </div>
+      )}
+
+      <section className="glass glow relative overflow-hidden rounded-2xl p-8">
+        <div
+          className="pointer-events-none absolute inset-0 opacity-30"
+          style={{
+            background:
+              "radial-gradient(800px 400px at 80% 0%, rgba(124,92,255,0.25), transparent), radial-gradient(600px 300px at 20% 80%, rgba(34,211,238,0.2), transparent)"
+          }}
+        />
+        <div className="relative">
+          <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-border bg-panel/50 px-3 py-1 text-xs">
+            <span className="relative flex h-2 w-2">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green opacity-75"></span>
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-green"></span>
+            </span>
+            <span className="font-medium text-muted">Live · tracking {stats.walletCount} wallets</span>
+          </div>
+          <h1 className="text-4xl font-bold tracking-tight md:text-5xl">
+            Trade with the{" "}
+            <span className="bg-gradient-to-r from-accent via-accent2 to-green bg-clip-text text-transparent">
+              smart money
+            </span>
+          </h1>
+          <p className="mt-4 max-w-2xl text-base text-muted md:text-lg">
+            Real-time alpha from Solana&apos;s top-PnL wallets. We fire a signal the moment 2+ of them
+            independently buy the same token. Powered by{" "}
+            <a className="text-accent2 hover:underline" href="https://bds.birdeye.so">
+              Birdeye Data
+            </a>
+            .
+          </p>
+          <div className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+            <Hero label="Signals · 24h" value={stats.signals24h.toString()} />
+            <Hero label="Wallets" value={stats.walletCount.toString()} />
+            <Hero label="Trades · 24h" value={stats.tradesToday.toString()} />
+            <Hero label="Hit rate" value={stats.hitRate != null ? `${stats.hitRate}%` : "—"} accent />
+          </div>
+          <div className="mt-7 flex flex-wrap gap-3">
+            <a
+              href="https://t.me/smartmoneysolsignals"
+              target="_blank"
+              className="rounded-md bg-gradient-to-r from-accent to-accent2 px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90"
+            >
+              Join Telegram →
+            </a>
+            <Link
+              href="/leaderboard"
+              className="rounded-md border border-border bg-panel/80 px-5 py-2.5 text-sm font-medium hover:border-accent"
+            >
+              Wallet leaderboard
+            </Link>
+            <Link href="/about" className="rounded-md px-5 py-2.5 text-sm text-muted hover:text-text">
+              How it works →
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      <LiveTicker items={ticker} />
+
+      <Receipts stats={receipts} />
+
+      <section>
+        <div className="mb-4 flex items-baseline justify-between">
+          <h2 className="text-xl font-semibold">Live signals</h2>
+          <span className="text-xs text-muted">{live.length} active in last 6h · {signals.length} total</span>
+        </div>
+        {signals.length === 0 ? (
+          <div className="glass rounded-xl p-8 text-center text-muted">
+            No signals yet — give the cron a few minutes to poll wallets.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {signals.map((s: any) => (
+              <SignalCard key={s.id} s={s} />
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function Hero({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
+  return (
+    <div className="rounded-xl border border-border bg-panel/50 p-3.5 backdrop-blur">
+      <div className="text-[10px] uppercase tracking-wider text-muted">{label}</div>
+      <div
+        className={`mt-1 font-mono text-2xl font-bold ${
+          accent ? "bg-gradient-to-r from-accent2 to-green bg-clip-text text-transparent" : "text-text"
+        }`}
+      >
+        {value}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,195 @@
+/**
+ * Generates a 1200x630 PNG of a signal for sharing on X.
+ * Note: every div needs explicit `display: 'flex'` (Satori requirement).
+ */
+import { ImageResponse } from "next/og";
+import { publicClient } from "@/lib/db";
+
+const W = 1200;
+const H = 630;
+
+function fmtUSD(n: number | null | undefined) {
+  if (!n) return "—";
+  if (n >= 1e9) return `$${(n / 1e9).toFixed(1)}B`;
+  if (n >= 1e6) return `$${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `$${(n / 1e3).toFixed(1)}k`;
+  return `$${n.toFixed(0)}`;
+}
+
+export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  let s: any = null;
+  try {
+    const sb = publicClient();
+    if (sb) {
+      const { data } = await sb.from("signals").select("*").eq("id", parseInt(id)).single();
+      s = data;
+    }
+  } catch {}
+
+  const sym = s?.token_symbol || s?.token_address?.slice(0, 6) || "TOKEN";
+  const score = Math.round(s?.score || 0);
+  const buyers = s?.buyer_count || 0;
+  const vol = fmtUSD(s?.combined_volume_usd);
+  const liq = fmtUSD(s?.meta?.liquidity);
+  const pnl = s?.pnl_pct as number | null;
+  const scoreColor = score >= 80 ? "#22c55e" : score >= 60 ? "#f59e0b" : "#22d3ee";
+
+  return new ImageResponse(
+    (
+      <div
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          width: "100%",
+          height: "100%",
+          background: "#0a0a0f",
+          color: "#e7e7ee",
+          padding: 64,
+          fontFamily: "system-ui"
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+          <div
+            style={{
+              display: "flex",
+              width: 32,
+              height: 32,
+              borderRadius: 8,
+              background: "#7c5cff"
+            }}
+          />
+          <div style={{ display: "flex", fontSize: 22, fontWeight: 600 }}>Smart Money Signals</div>
+          <div
+            style={{
+              display: "flex",
+              padding: "4px 12px",
+              marginLeft: 12,
+              borderRadius: 999,
+              border: "1px solid #22222e",
+              fontSize: 13,
+              color: "#8a8a99"
+            }}
+          >
+            BIRDEYE API
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "flex-start",
+            marginTop: 50
+          }}
+        >
+          <div style={{ display: "flex", flexDirection: "column" }}>
+            <div style={{ display: "flex", fontSize: 26, color: "#8a8a99", marginBottom: 14 }}>
+              🚨 SMART MONEY SIGNAL
+            </div>
+            <div
+              style={{
+                display: "flex",
+                fontSize: 110,
+                fontWeight: 800,
+                color: "#ffffff",
+                lineHeight: 1
+              }}
+            >
+              ${sym}
+            </div>
+          </div>
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              width: 200,
+              height: 200,
+              borderRadius: 24,
+              border: `3px solid ${scoreColor}`,
+              background: "#11111a"
+            }}
+          >
+            <div style={{ display: "flex", fontSize: 90, fontWeight: 800, color: scoreColor }}>
+              {score}
+            </div>
+            <div style={{ display: "flex", fontSize: 16, color: "#8a8a99", letterSpacing: 2 }}>
+              SCORE
+            </div>
+          </div>
+        </div>
+
+        <div style={{ display: "flex", gap: 20, marginTop: 60 }}>
+          <Stat label="BUYERS" value={`${buyers}`} />
+          <Stat label="VOLUME" value={vol} />
+          <Stat label="LIQUIDITY" value={liq} />
+          {pnl != null && (
+            <Stat
+              label="PnL"
+              value={`${pnl > 0 ? "+" : ""}${pnl.toFixed(1)}%`}
+              color={pnl > 0 ? "#22c55e" : pnl < 0 ? "#ef4444" : undefined}
+            />
+          )}
+        </div>
+
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            marginTop: "auto",
+            color: "#8a8a99",
+            fontSize: 18
+          }}
+        >
+          <div style={{ display: "flex" }}>
+            {buyers} top-PnL Solana wallets accumulated this in the last 60 min
+          </div>
+          <div style={{ display: "flex", color: "#22d3ee" }}>smartmoneysignals.app</div>
+        </div>
+      </div>
+    ),
+    { width: W, height: H }
+  );
+}
+
+function Stat({
+  label,
+  value,
+  color
+}: {
+  label: string;
+  value: string;
+  color?: string;
+}) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        flex: 1,
+        padding: 20,
+        background: "#11111a",
+        border: "1px solid #22222e",
+        borderRadius: 16
+      }}
+    >
+      <div style={{ display: "flex", fontSize: 14, color: "#8a8a99", letterSpacing: 1.5 }}>
+        {label}
+      </div>
+      <div
+        style={{
+          display: "flex",
+          fontSize: 46,
+          fontWeight: 700,
+          marginTop: 4,
+          color: color || "#e7e7ee"
+        }}
+      >
+        {value}
+      </div>
+    </div>
+  );
+}
