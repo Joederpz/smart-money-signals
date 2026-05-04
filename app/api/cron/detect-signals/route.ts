@@ -5,7 +5,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { detectSignals, persistSignals, scoreSignal } from "@/lib/signals";
 import { adminClient } from "@/lib/db";
-import { tgSend, formatSignalMessage } from "@/lib/telegram";
+import { tgBroadcast, formatSignalMessage } from "@/lib/telegram";
 import { xPost, formatXSignal } from "@/lib/xpost";
 
 export const dynamic = "force-dynamic";
@@ -30,8 +30,8 @@ export async function GET(req: NextRequest) {
 
   const posted: any[] = [];
   for (const s of newSigs || []) {
-    const tgRes = await tgSend(formatSignalMessage(s as any));
-    if (tgRes.ok) {
+    const sent = await tgBroadcast(formatSignalMessage(s as any));
+    if (sent > 0) {
       await sb.from("posts").insert({ signal_id: s.id, channel: "telegram" });
     }
 

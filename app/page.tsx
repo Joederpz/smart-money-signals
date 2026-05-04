@@ -4,6 +4,7 @@ import { LiveTicker } from "@/components/LiveTicker";
 import { Receipts } from "@/components/Receipts";
 import { SignalFilters, applyFilters } from "@/components/SignalFilters";
 import { LiveSignalsBanner } from "@/components/LiveSignalsBanner";
+import { OnboardingBanner } from "@/components/OnboardingBanner";
 import Link from "next/link";
 
 export const revalidate = 30;
@@ -183,11 +184,11 @@ export default async function Home({
           </div>
           <div className="mt-7 flex flex-wrap gap-3">
             <a
-              href="https://t.me/smartmoneysolsignals"
+              href="https://t.me/PhantomEdgeSmartMoneyBot"
               target="_blank"
               className="rounded-md bg-gradient-to-r from-accent to-accent2 px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90"
             >
-              Join Telegram →
+              Open Telegram bot →
             </a>
             <Link
               href="/leaderboard"
@@ -201,6 +202,8 @@ export default async function Home({
           </div>
         </div>
       </section>
+
+      <OnboardingBanner />
 
       <LiveSignalsBanner />
 
@@ -219,8 +222,16 @@ export default async function Home({
           <SignalFilters />
         </div>
         {signals.length === 0 ? (
-          <div className="glass rounded-xl p-8 text-center text-muted">
-            No signals yet — give the cron a few minutes to poll wallets.
+          <div className="glass rounded-2xl p-10 text-center">
+            <div className="mb-2 text-3xl">🔍</div>
+            <div className="font-semibold text-text">
+              {Object.keys(sp).length ? "No signals match these filters" : "No signals yet"}
+            </div>
+            <div className="mt-1 text-sm text-muted">
+              {Object.keys(sp).length
+                ? "Try widening score, age, or risk."
+                : "Give the cron a few minutes to poll fresh trades."}
+            </div>
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">

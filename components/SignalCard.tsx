@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { formatDistanceToNow } from "date-fns";
 import { assessRisk, tierColor, tierLabel } from "@/lib/risk";
+import { QuickActions } from "./QuickActions";
+import { InfoTip } from "./Tooltip";
 
 type Signal = {
   id: number;
@@ -78,7 +80,10 @@ export function SignalCard({ s }: { s: Signal }) {
             {s.token_address.slice(0, 8)}…{s.token_address.slice(-6)}
           </div>
         </div>
-        <div className={`flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-xl border ${scoreColor(s.score)}`}>
+        <div
+          className={`flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-xl border ${scoreColor(s.score)}`}
+          title={`Score ${Math.round(s.score)}/100 — combined buyer rank, volume, and recency`}
+        >
           <div className="font-mono text-xl font-bold leading-none">{Math.round(s.score)}</div>
           <div className="text-[8px] uppercase tracking-wider opacity-70">score</div>
         </div>
@@ -93,17 +98,20 @@ export function SignalCard({ s }: { s: Signal }) {
 
       <div className="mt-4 flex items-center justify-between border-t border-border/50 pt-3 text-xs">
         <span className="text-muted">{formatDistanceToNow(new Date(s.detected_at))} ago</span>
-        {s.pnl_pct != null ? (
-          <span className={`flex items-center gap-1 font-mono font-semibold ${pnlColor(s.pnl_pct)}`}>
-            <span>{s.pnl_pct > 0 ? "▲" : s.pnl_pct < 0 ? "▼" : "—"}</span>
-            <span>
-              {s.pnl_pct > 0 ? "+" : ""}
-              {s.pnl_pct.toFixed(1)}% since signal
+        <div className="flex items-center gap-3">
+          {s.pnl_pct != null ? (
+            <span className={`flex items-center gap-1 font-mono font-semibold ${pnlColor(s.pnl_pct)}`}>
+              <span>{s.pnl_pct > 0 ? "▲" : s.pnl_pct < 0 ? "▼" : "—"}</span>
+              <span>
+                {s.pnl_pct > 0 ? "+" : ""}
+                {s.pnl_pct.toFixed(1)}%
+              </span>
             </span>
-          </span>
-        ) : (
-          <span className="text-muted">tracking…</span>
-        )}
+          ) : (
+            <span className="text-muted">tracking…</span>
+          )}
+          <QuickActions tokenAddress={s.token_address} symbol={s.token_symbol} signalId={s.id} />
+        </div>
       </div>
     </Link>
   );

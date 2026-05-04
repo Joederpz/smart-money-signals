@@ -60,22 +60,45 @@ export async function POST(req: NextRequest) {
 
   try {
     if (cmd === "/start" || cmd === "/help") {
+      // Capture chat_id as a global subscriber so we can broadcast new signals
+      try {
+        const sb = adminClient();
+        await sb
+          .from("subscriptions")
+          .upsert(
+            { chat_id: String(chatId), wallet: "*" }, // "*" means "all signals"
+            { onConflict: "chat_id,wallet" }
+          );
+      } catch {}
       await reply(
         chatId,
         [
-          "<b>Smart Money Signals Bot</b>",
+          "<b>Smart Money Signals</b>",
+          "Real-time alerts when 2+ top-PnL Solana wallets buy the same token.",
+          "",
+          "✅ You're subscribed — I'll DM you every new signal.",
           "",
           "<b>Commands:</b>",
           "/alpha — current top signal",
           "/risk &lt;token&gt; — risk read",
-          "/track &lt;wallet&gt; — alert me when this wallet buys",
-          "/untrack &lt;wallet&gt; — remove",
-          "/list — my subscriptions",
+          "/track &lt;wallet&gt; — alert when this specific wallet buys",
+          "/untrack &lt;wallet&gt; — stop alerts for a wallet",
+          "/list — your tracked wallets",
           "/stats — hit rate + receipts",
+          "/mute — pause global signal broadcasts",
+          "/unmute — resume them",
           "",
-          "Web: https://smart-money-sol.vercel.app"
+          "Dashboard: https://smart-money-sol.vercel.app"
         ].join("\n")
       );
+    } else if (cmd === "/mute") {
+      const sb = adminClient();
+      await sb.from("subscriptions").delete().eq("chat_id", String(chatId)).eq("wallet", "*");
+      await reply(chatId, "🔇 Paused. You won't get global signal broadcasts. Wallet tracks still active. /unmute to resume.");
+    } else if (cmd === "/unmute") {
+      const sb = adminClient();
+      await sb.from("subscriptions").upsert({ chat_id: String(chatId), wallet: "*" }, { onConflict: "chat_id,wallet" });
+      await reply(chatId, "🔔 Subscribed to global signal broadcasts.");
     } else if (cmd === "/alpha") {
       const sb = publicClient();
       const { data } = sb

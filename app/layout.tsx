@@ -2,6 +2,17 @@ import "./globals.css";
 import type { Metadata } from "next";
 import Link from "next/link";
 
+function NavLink({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <Link
+      href={href}
+      className="rounded-md px-2 py-1.5 hover:bg-panel hover:text-text md:px-3"
+    >
+      {children}
+    </Link>
+  );
+}
+
 export const metadata: Metadata = {
   title: "Smart Money Signals — Powered by Birdeye",
   description:
@@ -18,27 +29,26 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en">
       <body className="min-h-screen bg-bg text-text">
         <header className="sticky top-0 z-40 border-b border-border bg-bg/80 backdrop-blur">
-          <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4">
-            <Link href="/" className="flex items-center gap-2">
+          <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 md:px-6 md:py-4">
+            <Link href="/" className="flex shrink-0 items-center gap-2">
               <div className="h-7 w-7 rounded-md bg-gradient-to-br from-accent to-accent2 glow" />
-              <span className="font-semibold tracking-tight">Smart Money Signals</span>
-              <span className="ml-2 rounded-full border border-border px-2 py-0.5 text-[10px] uppercase tracking-wider text-muted">
+              <span className="hidden font-semibold tracking-tight sm:inline">Smart Money Signals</span>
+              <span className="font-semibold tracking-tight sm:hidden">SMS</span>
+              <span className="ml-1 hidden rounded-full border border-border px-2 py-0.5 text-[10px] uppercase tracking-wider text-muted lg:inline">
                 Birdeye API
               </span>
             </Link>
-            <nav className="flex items-center gap-5 text-sm text-muted">
-              <Link href="/" className="hover:text-text">Signals</Link>
-              <Link href="/leaderboard" className="hover:text-text">Leaderboard</Link>
-              <Link href="/stats" className="hover:text-text">Stats</Link>
-              <Link href="/search" className="hover:text-text">Search</Link>
-              <Link href="/about" className="hover:text-text hidden md:inline">About</Link>
-              <a
-                href="https://t.me/smartmoneysignals"
-                target="_blank"
-                className="rounded-md border border-border bg-panel px-3 py-1.5 text-text hover:border-accent"
+            <nav className="flex items-center gap-1 text-sm text-muted md:gap-3">
+              <NavLink href="/">Signals</NavLink>
+              <NavLink href="/leaderboard">Leaders</NavLink>
+              <NavLink href="/stats">Stats</NavLink>
+              <NavLink href="/search">Search</NavLink>
+              <Link
+                href="/about"
+                className="hidden rounded-md px-2 py-1.5 hover:text-text lg:inline"
               >
-                Telegram
-              </a>
+                About
+              </Link>
             </nav>
           </div>
         </header>
