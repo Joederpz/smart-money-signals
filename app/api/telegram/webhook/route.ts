@@ -49,7 +49,8 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ ok: true });
   }
-  const msg = update.message;
+  // Accept DM (message), channel posts, edits, etc.
+  const msg = update.message || update.edited_message || update.channel_post || update.edited_channel_post;
   if (!msg || !msg.text) return NextResponse.json({ ok: true });
 
   const chatId = msg.chat.id;
