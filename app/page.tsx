@@ -79,6 +79,14 @@ async function getReceiptStats() {
   };
 }
 
+const QUOTE_RE = /^(SOL|WSOL|WETH|WBTC|ETH|BTC|.*USD.*|.{0,3}SOL)$/i;
+const EXCLUDED_TOKEN_ADDRS = [
+  "So11111111111111111111111111111111111111112",
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+  "9BEcn9aPEmhSPbPQeFGjidRiEKki46fVQDyPpSQXPA2D"
+];
+
 async function getTickerItems() {
   const sb = publicClient();
   if (!sb) return [];
@@ -86,10 +94,14 @@ async function getTickerItems() {
     .from("trades")
     .select("wallet, side, token_address, token_symbol, volume_usd, block_time, wallets!inner(label, rank)")
     .gte("volume_usd", 50)
+    .not("token_address", "in", `(${EXCLUDED_TOKEN_ADDRS.map((a) => `"${a}"`).join(",")})`)
     .order("block_time", { ascending: false })
-    .limit(40);
+    .limit(80);
   return (
-    data?.map((t: any) => ({
+    data
+      ?.filter((t: any) => !t.token_symbol || !QUOTE_RE.test(t.token_symbol))
+      .slice(0, 40)
+      .map((t: any) => ({
       wallet: t.wallet,
       wallet_label: t.wallets?.label || null,
       wallet_rank: t.wallets?.rank || null,
