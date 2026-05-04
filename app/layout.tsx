@@ -46,6 +46,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <NavLink href="/stats">Stats</NavLink>
               <NavLink href="/heatmap">Heatmap</NavLink>
               <NavLink href="/compare">Compare</NavLink>
+              <NavLink href="/simulate">Simulate</NavLink>
               <NavLink href="/search">Search</NavLink>
               <Link
                 href="/about"

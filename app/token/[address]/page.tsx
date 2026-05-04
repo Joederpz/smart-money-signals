@@ -155,7 +155,7 @@ export default async function TokenPage({ params }: { params: Promise<{ address:
         <a
           href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(
             `🚨 Smart Money Signal: $${meta?.symbol || address.slice(0, 6)} — multiple top Solana wallets just bought.`
-          )}&url=${encodeURIComponent(`https://smartmoneysignals.app/token/${address}`)}`}
+          )}&url=${encodeURIComponent(`https://smart-money-sol.vercel.app/token/${address}`)}`}
           target="_blank"
           className="inline-flex items-center gap-2 rounded-md border border-border bg-panel px-4 py-2 hover:border-accent hover:text-text"
         >

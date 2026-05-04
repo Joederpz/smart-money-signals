@@ -38,26 +38,28 @@ score          = 25·buyer + 25·volume + 50·recency  (clamped 0–100)`}
       <Section title="4. Distribution">
         Signals are pushed to:
         <ul className="mt-2 list-disc pl-5">
-          <li>Telegram channel — every signal, instant</li>
-          <li>X/Twitter — score ≥70 only (free-tier rate-limited)</li>
-          <li>This dashboard — public read, ranked feed</li>
+          <li><a className="text-accent2" href="https://t.me/PhantomEdgeSmartMoneyBot" target="_blank">Telegram bot</a> — DM /start to subscribe, every signal arrives instantly</li>
+          <li>Discord — connect your server webhook with /discord in the bot</li>
+          <li>X/Twitter — score ≥75 only (free-tier rate-limited to 5/day)</li>
+          <li>This dashboard — public read, ranked feed with live SSE updates</li>
+          <li>Embeddable widget — drop <code>/embed/feed</code> in any iframe</li>
         </ul>
       </Section>
 
       <Section title="Birdeye endpoints used">
         <ul className="mt-2 list-disc pl-5 text-sm">
-          <li><code>/trader/txs/seek_by_time</code> — wallet trade history</li>
-          <li><code>/v1/wallet/token_list</code> — wallet portfolio</li>
-          <li><code>/defi/token_overview</code> — token meta + price</li>
-          <li><code>/defi/v3/token/holder</code> — holder concentration</li>
-          <li><code>/defi/ohlcv</code> — price chart data</li>
-          <li><code>/defi/token_trending</code> — discovery</li>
+          <li><code>/trader/txs/seek_by_time</code> — wallet trade history (primary data source)</li>
+          <li><code>/v1/wallet/token_list</code> — wallet portfolio / live holdings</li>
+          <li><code>/defi/token_overview</code> — token price, liquidity, market cap</li>
+          <li><code>/defi/v3/token/holder</code> — top-10 holder concentration (rug risk)</li>
+          <li><code>/defi/ohlcv</code> — price candles for signal backtest chart</li>
+          <li><code>/defi/v3/token/trade</code> — cross-wallet activity rotation</li>
         </ul>
       </Section>
 
       <Section title="Open source">
-        Full source is on <a className="text-accent2" href="https://github.com">GitHub</a>.
-        Built for the Birdeye <a className="text-accent2" href="https://bds.birdeye.so/blog/detail/birdeye-data-build-in-public-competition-7000-in-rewards-for-on-chain-builders">Build-in-Public</a> Sprint 3.
+        Full source is on <a className="text-accent2" href="https://github.com/Joederpz/smart-money-signals" target="_blank">GitHub</a>.
+        Built for the Birdeye <a className="text-accent2" href="https://bds.birdeye.so/blog/detail/birdeye-data-build-in-public-competition-7000-in-rewards-for-on-chain-builders" target="_blank">Build-in-Public</a> Sprint 3.
       </Section>
 
       <p className="border-t border-border pt-6 text-xs text-muted">

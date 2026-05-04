@@ -80,6 +80,7 @@ export async function POST(req: NextRequest) {
           "",
           "<b>Commands:</b>",
           "/alpha — current top signal",
+          "/top5 — top 5 signals last 24h",
           "/risk &lt;token&gt; — risk read",
           "/track &lt;wallet&gt; — alert when this specific wallet buys",
           "/untrack &lt;wallet&gt; — stop alerts for a wallet",
@@ -103,19 +104,23 @@ export async function POST(req: NextRequest) {
       const sb = adminClient();
       await sb.from("subscriptions").upsert({ chat_id: String(chatId), wallet: "*" }, { onConflict: "chat_id,wallet" });
       await reply(chatId, "🔔 Subscribed to global signal broadcasts.");
-    } else if (cmd === "/alpha") {
+    } else if (cmd === "/alpha" || cmd === "/top" || cmd === "/top5") {
       const sb = publicClient();
+      const limit = cmd === "/top5" ? 5 : 1;
+      const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
       const { data } = sb
         ? await sb
             .from("signals")
-            .select("id, token_symbol, token_address, score, buyer_count, combined_volume_usd, pnl_pct")
+            .select("id, token_symbol, token_address, score, buyer_count, combined_volume_usd, pnl_pct, kind")
+            .gte("detected_at", since24h)
             .order("score", { ascending: false })
-            .limit(1)
+            .limit(limit)
         : { data: null };
-      const s: any = data?.[0];
-      if (!s) {
-        await reply(chatId, "No signals fired yet today. Check back soon.");
-      } else {
+      const signals: any[] = data || [];
+      if (!signals.length) {
+        await reply(chatId, "No signals fired in the last 24h. Check back soon.");
+      } else if (limit === 1) {
+        const s = signals[0];
         await reply(
           chatId,
           [
@@ -128,6 +133,15 @@ export async function POST(req: NextRequest) {
             .filter(Boolean)
             .join("\n")
         );
+      } else {
+        const lines = [`🏆 <b>Top ${signals.length} signals — last 24h</b>`, ``];
+        for (const [i, s] of signals.entries()) {
+          const sym = s.token_symbol || s.token_address.slice(0, 6);
+          const pnl = s.pnl_pct != null ? ` · ${s.pnl_pct >= 0 ? "+" : ""}${s.pnl_pct.toFixed(1)}%` : "";
+          const tag = s.kind === "sell" ? " 🔴" : "";
+          lines.push(`${i + 1}. <a href="https://smart-money-sol.vercel.app/signal/${s.id}">${sym}</a> · ${Math.round(s.score)} pts · ${s.buyer_count} buyers${pnl}${tag}`);
+        }
+        await reply(chatId, lines.join("\n"));
       }
     } else if (cmd === "/risk") {
       const target = args[0];

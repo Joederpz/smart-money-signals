@@ -3,7 +3,7 @@
  * transparent-friendly, compact. Other crypto sites can drop this in.
  *
  * Usage:
- *   <iframe src="https://smartmoneysignals.app/embed/feed?theme=dark"
+ *   <iframe src="https://smart-money-sol.vercel.app/embed/feed?theme=dark"
  *           width="380" height="500" frameborder="0"></iframe>
  */
 import { publicClient } from "@/lib/db";
@@ -72,7 +72,7 @@ export default async function EmbedFeed({ searchParams }: { searchParams: Promis
           {signals.map((s: any) => (
             <a
               key={s.id}
-              href={`https://smartmoneysignals.app/token/${s.token_address}`}
+              href={`https://smart-money-sol.vercel.app/token/${s.token_address}`}
               target="_blank"
               style={{
                 display: "block",
@@ -129,8 +129,8 @@ export default async function EmbedFeed({ searchParams }: { searchParams: Promis
           ))}
 
           <div style={{ textAlign: "center", marginTop: 8, fontSize: 10, color: muted }}>
-            <a href="https://smartmoneysignals.app" target="_blank" style={{ color: muted }}>
-              smartmoneysignals.app →
+            <a href="https://smart-money-sol.vercel.app" target="_blank" style={{ color: muted }}>
+              smart-money-sol.vercel.app →
             </a>
           </div>
         </div>
