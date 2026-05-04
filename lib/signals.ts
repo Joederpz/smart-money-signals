@@ -120,9 +120,11 @@ export function scoreSignal(c: SignalCandidate): number {
   return Math.max(0, Math.min(100, raw));
 }
 
-export async function persistSignals(candidates: SignalCandidate[]) {
+export async function persistSignals(candidates: SignalCandidate[], side: "buy" | "sell" = "buy") {
   const sb = adminClient();
   const inserted: number[] = [];
+  const minScore = parseFloat(process.env.SIGNAL_MIN_SCORE || "20");
+  const kind = side;
 
   for (const c of candidates) {
     const score = scoreSignal(c);

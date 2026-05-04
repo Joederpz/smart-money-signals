@@ -102,7 +102,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     ok: true,
-    candidates: candidates.length,
+    candidates: buyCandidates.length + sellCandidates.length,
     persisted: ids.length,
     posted
   });
