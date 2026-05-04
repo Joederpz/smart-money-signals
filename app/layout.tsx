@@ -26,16 +26,18 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 Birdeye API
               </span>
             </Link>
-            <nav className="flex items-center gap-6 text-sm text-muted">
+            <nav className="flex items-center gap-5 text-sm text-muted">
               <Link href="/" className="hover:text-text">Signals</Link>
               <Link href="/leaderboard" className="hover:text-text">Leaderboard</Link>
-              <Link href="/about" className="hover:text-text">About</Link>
+              <Link href="/stats" className="hover:text-text">Stats</Link>
+              <Link href="/search" className="hover:text-text">Search</Link>
+              <Link href="/about" className="hover:text-text hidden md:inline">About</Link>
               <a
                 href="https://t.me/smartmoneysignals"
                 target="_blank"
                 className="rounded-md border border-border bg-panel px-3 py-1.5 text-text hover:border-accent"
               >
-                Join Telegram
+                Telegram
               </a>
             </nav>
           </div>

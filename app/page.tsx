@@ -2,6 +2,8 @@ import { publicClient, isConfigured } from "@/lib/db";
 import { SignalCard } from "@/components/SignalCard";
 import { LiveTicker } from "@/components/LiveTicker";
 import { Receipts } from "@/components/Receipts";
+import { SignalFilters, applyFilters } from "@/components/SignalFilters";
+import { LiveSignalsBanner } from "@/components/LiveSignalsBanner";
 import Link from "next/link";
 
 export const revalidate = 30;
@@ -114,13 +116,19 @@ async function getTickerItems() {
   );
 }
 
-export default async function Home() {
-  const [signals, stats, receipts, ticker] = await Promise.all([
+export default async function Home({
+  searchParams
+}: {
+  searchParams: Promise<Record<string, string>>;
+}) {
+  const sp = await searchParams;
+  const [allSignals, stats, receipts, ticker] = await Promise.all([
     getRecentSignals(),
     getStats(),
     getReceiptStats(),
     getTickerItems()
   ]);
+  const signals = applyFilters(allSignals as any, new URLSearchParams(sp as any));
   const live = signals.filter((s: any) => Date.now() - new Date(s.detected_at).getTime() < 6 * 60 * 60 * 1000);
   const configured = isConfigured();
 
@@ -194,6 +202,8 @@ export default async function Home() {
         </div>
       </section>
 
+      <LiveSignalsBanner />
+
       <LiveTicker items={ticker} />
 
       <Receipts stats={receipts} />
@@ -201,7 +211,12 @@ export default async function Home() {
       <section>
         <div className="mb-4 flex items-baseline justify-between">
           <h2 className="text-xl font-semibold">Live signals</h2>
-          <span className="text-xs text-muted">{live.length} active in last 6h · {signals.length} total</span>
+          <span className="text-xs text-muted">
+            {live.length} active in last 6h · {signals.length} {Object.keys(sp).length ? "filtered" : "total"}
+          </span>
+        </div>
+        <div className="mb-4">
+          <SignalFilters />
         </div>
         {signals.length === 0 ? (
           <div className="glass rounded-xl p-8 text-center text-muted">

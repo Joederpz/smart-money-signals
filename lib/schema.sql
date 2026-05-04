@@ -64,6 +64,18 @@ create table if not exists app_state (
   updated_at timestamptz default now()
 );
 
+-- Telegram subscriptions: alert chat_id when wallet buys.
+create table if not exists subscriptions (
+  id bigserial primary key,
+  chat_id text not null,
+  wallet text not null,
+  created_at timestamptz default now(),
+  last_alerted_at timestamptz,
+  unique (chat_id, wallet)
+);
+create index if not exists subscriptions_wallet_idx on subscriptions (wallet);
+alter table subscriptions enable row level security;
+
 -- Enable RLS but allow public read on signals/wallets for the dashboard.
 alter table wallets enable row level security;
 alter table trades enable row level security;

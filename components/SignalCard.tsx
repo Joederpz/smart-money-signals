@@ -51,7 +51,7 @@ export function SignalCard({ s }: { s: Signal }) {
 
   return (
     <Link
-      href={`/token/${s.token_address}`}
+      href={`/signal/${s.id}`}
       className="glass group relative block overflow-hidden rounded-2xl p-5 transition hover:border-accent/50 hover:bg-panel"
     >
       {s.score >= 70 && (

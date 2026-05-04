@@ -1,0 +1,205 @@
+/**
+ * Telegram bot webhook handler.
+ *
+ * Set up: register the webhook URL with Telegram once:
+ *   curl "https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://YOUR-DOMAIN/api/telegram/webhook?secret=<TG_WEBHOOK_SECRET>"
+ *
+ * Commands:
+ *   /start                — show help + capture chat_id
+ *   /alpha                — top current signal
+ *   /risk <token>         — risk read on a token (symbol or address)
+ *   /track <wallet>       — subscribe to alerts when this wallet buys
+ *   /untrack <wallet>     — remove a subscription
+ *   /list                 — show subscriptions
+ *   /stats                — overall hit rate
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { adminClient, publicClient } from "@/lib/db";
+import { tgSend } from "@/lib/telegram";
+import { assessRisk, tierLabel } from "@/lib/risk";
+import { safeTokenOverview, tokenHolders } from "@/lib/birdeye";
+
+export const dynamic = "force-dynamic";
+
+async function reply(chatId: number | string, text: string) {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) return;
+  await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      chat_id: chatId,
+      text,
+      parse_mode: "HTML",
+      disable_web_page_preview: true
+    })
+  }).catch(() => {});
+}
+
+export async function POST(req: NextRequest) {
+  // Optional secret guard
+  const secret = process.env.TG_WEBHOOK_SECRET;
+  if (secret && req.nextUrl.searchParams.get("secret") !== secret) {
+    return NextResponse.json({ ok: true }); // silently 200 to avoid retries
+  }
+
+  let update: any;
+  try {
+    update = await req.json();
+  } catch {
+    return NextResponse.json({ ok: true });
+  }
+  const msg = update.message;
+  if (!msg || !msg.text) return NextResponse.json({ ok: true });
+
+  const chatId = msg.chat.id;
+  const text: string = msg.text.trim();
+  const [cmdRaw, ...args] = text.split(/\s+/);
+  const cmd = cmdRaw.replace(/@\w+$/, "").toLowerCase();
+
+  try {
+    if (cmd === "/start" || cmd === "/help") {
+      await reply(
+        chatId,
+        [
+          "<b>Smart Money Signals Bot</b>",
+          "",
+          "<b>Commands:</b>",
+          "/alpha — current top signal",
+          "/risk &lt;token&gt; — risk read",
+          "/track &lt;wallet&gt; — alert me when this wallet buys",
+          "/untrack &lt;wallet&gt; — remove",
+          "/list — my subscriptions",
+          "/stats — hit rate + receipts",
+          "",
+          "Web: https://smart-money-sol.vercel.app"
+        ].join("\n")
+      );
+    } else if (cmd === "/alpha") {
+      const sb = publicClient();
+      const { data } = sb
+        ? await sb
+            .from("signals")
+            .select("id, token_symbol, token_address, score, buyer_count, combined_volume_usd, pnl_pct")
+            .order("score", { ascending: false })
+            .limit(1)
+        : { data: null };
+      const s: any = data?.[0];
+      if (!s) {
+        await reply(chatId, "No signals fired yet today. Check back soon.");
+      } else {
+        await reply(
+          chatId,
+          [
+            `🚨 <b>${s.token_symbol || s.token_address.slice(0, 6)}</b> · score ${Math.round(s.score)}/100`,
+            `${s.buyer_count} top wallets · $${Math.round(s.combined_volume_usd).toLocaleString()} combined`,
+            s.pnl_pct != null ? `${s.pnl_pct >= 0 ? "+" : ""}${s.pnl_pct.toFixed(1)}% since signal` : "",
+            ``,
+            `https://smart-money-sol.vercel.app/signal/${s.id}`
+          ]
+            .filter(Boolean)
+            .join("\n")
+        );
+      }
+    } else if (cmd === "/risk") {
+      const target = args[0];
+      if (!target) {
+        await reply(chatId, "Usage: /risk &lt;token symbol or address&gt;");
+      } else {
+        // Try as address; if symbol, look up via signals first
+        let address = target;
+        if (target.length < 32) {
+          const sb = publicClient();
+          const { data } = sb
+            ? await sb.from("signals").select("token_address").ilike("token_symbol", target).limit(1)
+            : { data: null };
+          if (data?.[0]?.token_address) address = data[0].token_address;
+          else {
+            await reply(chatId, `No tracked-wallet activity for $${target}.`);
+            return NextResponse.json({ ok: true });
+          }
+        }
+        const meta = await safeTokenOverview(address).catch(() => null);
+        let topPct: number | null = null;
+        try {
+          const h = await tokenHolders(address, 10);
+          const top = h.items.slice(0, 10).reduce((s, x) => s + (x.uiAmount || 0), 0);
+          const total = h.items.reduce((s, x) => s + (x.uiAmount || 0), 0);
+          topPct = total > 0 ? (top / total) * 100 : null;
+        } catch {}
+        const risk = assessRisk({
+          liquidity: meta?.liquidity,
+          topHolderPct: topPct,
+          v24hUSD: meta?.v24hUSD
+        });
+        await reply(
+          chatId,
+          [
+            `<b>${meta?.symbol || target}</b> risk: ${tierLabel(risk.tier)}`,
+            ``,
+            `Liquidity: $${Math.round(meta?.liquidity || 0).toLocaleString()}`,
+            `Top-10 holders: ${topPct?.toFixed(0) ?? "?"}%`,
+            `24h vol: $${Math.round(meta?.v24hUSD || 0).toLocaleString()}`,
+            ``,
+            `${risk.reasons.join(" · ")}`
+          ].join("\n")
+        );
+      }
+    } else if (cmd === "/track") {
+      const wallet = args[0];
+      if (!wallet || wallet.length < 32) {
+        await reply(chatId, "Usage: /track &lt;Solana wallet address&gt;");
+      } else {
+        const sb = adminClient();
+        await sb.from("subscriptions").upsert({ chat_id: String(chatId), wallet }, { onConflict: "chat_id,wallet" });
+        await reply(chatId, `✅ Tracking ${wallet.slice(0, 8)}…${wallet.slice(-4)}. You'll get an alert when this wallet buys.`);
+      }
+    } else if (cmd === "/untrack") {
+      const wallet = args[0];
+      if (!wallet) {
+        await reply(chatId, "Usage: /untrack &lt;wallet&gt;");
+      } else {
+        const sb = adminClient();
+        await sb.from("subscriptions").delete().eq("chat_id", String(chatId)).eq("wallet", wallet);
+        await reply(chatId, `Untracked ${wallet.slice(0, 8)}…${wallet.slice(-4)}.`);
+      }
+    } else if (cmd === "/list") {
+      const sb = publicClient();
+      const { data } = sb ? await sb.from("subscriptions").select("wallet").eq("chat_id", String(chatId)) : { data: null };
+      const wallets = (data || []).map((r: any) => r.wallet);
+      if (!wallets.length) await reply(chatId, "No subscriptions yet. Use /track to add one.");
+      else
+        await reply(
+          chatId,
+          `<b>Tracking ${wallets.length} wallets:</b>\n` + wallets.map((w: string) => `• <code>${w}</code>`).join("\n")
+        );
+    } else if (cmd === "/stats") {
+      const sb = publicClient();
+      const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+      const { data } = sb
+        ? await sb.from("signals").select("pnl_pct, score").gte("detected_at", since).not("pnl_pct", "is", null)
+        : { data: null };
+      const tracked = (data || []) as any[];
+      const winners = tracked.filter((s) => (s.pnl_pct || 0) > 0).length;
+      const hitRate = tracked.length ? Math.round((winners / tracked.length) * 100) : 0;
+      const avg = tracked.length ? tracked.reduce((s, x) => s + (x.pnl_pct || 0), 0) / tracked.length : 0;
+      await reply(
+        chatId,
+        [
+          `<b>7-day stats</b>`,
+          `Hit rate: ${hitRate}% (${winners}/${tracked.length})`,
+          `Avg PnL: ${avg > 0 ? "+" : ""}${avg.toFixed(1)}%`,
+          ``,
+          `Full stats: https://smart-money-sol.vercel.app/stats`
+        ].join("\n")
+      );
+    } else if (cmd.startsWith("/")) {
+      await reply(chatId, "Unknown command. Try /help.");
+    }
+  } catch (e: any) {
+    console.error("TG webhook error:", e);
+    await reply(chatId, "Something broke on my end. Try again in a sec.");
+  }
+
+  return NextResponse.json({ ok: true });
+}
