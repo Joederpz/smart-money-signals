@@ -9,7 +9,7 @@
  *   score          = clamp( 25 * buyer_weight + 25 * volume_weight + 50 * recency_weight, 0, 100 )
  */
 import { adminClient } from "./db";
-import { safeTokenOverview, tokenHolders } from "./birdeye";
+import { safeTokenOverview, tokenHolders, tokenPrice } from "./birdeye";
 
 export type SignalCandidate = {
   token_address: string;
@@ -167,7 +167,7 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
         buyers: c.buyers,
         buyer_count: c.buyer_count,
         combined_volume_usd: c.combined_volume_usd,
-        price_at_signal: meta?.price ?? null,
+        price_at_signal: meta?.price ?? (await tokenPrice(c.token_address).then(p => p.value).catch(() => null)),
         price_now: meta?.price ?? null,
         meta: {
           liquidity: meta?.liquidity,

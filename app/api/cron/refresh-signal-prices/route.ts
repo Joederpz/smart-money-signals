@@ -28,13 +28,24 @@ export async function GET(req: NextRequest) {
   for (const s of signals || []) {
     try {
       const p = await tokenPrice(s.token_address);
-      const pnl = s.price_at_signal ? ((p.value - s.price_at_signal) / s.price_at_signal) * 100 : null;
-      updates.push({ id: s.id, price_now: p.value, pnl_pct: pnl });
+      // Backfill price_at_signal if it was never captured (token had no price at detection time)
+      const priceAtSignal = s.price_at_signal ?? p.value;
+      const pnl = priceAtSignal ? ((p.value - priceAtSignal) / priceAtSignal) * 100 : null;
+      updates.push({
+        id: s.id,
+        price_now: p.value,
+        pnl_pct: pnl,
+        // Only write price_at_signal if it was missing
+        ...(s.price_at_signal == null ? { price_at_signal: p.value } : {})
+      });
     } catch {}
   }
 
   for (const u of updates) {
-    await sb.from("signals").update({ price_now: u.price_now, pnl_pct: u.pnl_pct }).eq("id", u.id);
+    const { price_at_signal, ...rest } = u;
+    const update: any = { price_now: rest.price_now, pnl_pct: rest.pnl_pct };
+    if (price_at_signal != null) update.price_at_signal = price_at_signal;
+    await sb.from("signals").update(update).eq("id", u.id);
   }
 
   return NextResponse.json({ ok: true, refreshed: updates.length });

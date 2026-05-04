@@ -10,3 +10,5 @@ out
 dist
 tsconfig.tsbuildinfo
 og-preview.png
+
+.env*.local
