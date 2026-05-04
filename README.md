@@ -4,6 +4,7 @@
 > Built for the [Birdeye Build-in-Public](https://bds.birdeye.so/blog/detail/birdeye-data-build-in-public-competition-7000-in-rewards-for-on-chain-builders) competition — Sprint 3.
 
 **🌐 Live: [smart-money-sol.vercel.app](https://smart-money-sol.vercel.app)**
+**📂 Repo: [github.com/Joederpz/smart-money-signals](https://github.com/Joederpz/smart-money-signals)**
 
 [![Birdeye API](https://img.shields.io/badge/Birdeye-API-7c5cff)](https://bds.birdeye.so)
 [![Next.js](https://img.shields.io/badge/Next.js-14-black)](https://nextjs.org)
