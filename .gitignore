@@ -8,5 +8,5 @@ out
 .vercel
 .turbo
 dist
-
-.vercel
+tsconfig.tsbuildinfo
+og-preview.png
