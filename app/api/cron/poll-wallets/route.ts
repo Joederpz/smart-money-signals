@@ -16,25 +16,51 @@ import { computePnL } from "@/lib/pnl";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const BATCH = 5;             // wallets polled per invocation
-const DELAY_MS = 1200;       // pause between wallets to respect Birdeye free tier (~1 req/sec)
+const BATCH = parseInt(process.env.POLL_BATCH_SIZE || "5");  // wallets per invocation
+const DELAY_MS = 1300;       // pause between wallets to respect Birdeye free tier (~1 req/sec)
+const STALE_MINUTES = parseInt(process.env.POLL_STALE_MINUTES || "90"); // skip if polled < N min ago
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function GET(req: NextRequest) {
   const auth = req.headers.get("authorization");
-  if (process.env.CRON_SECRET && auth !== `Bearer ${process.env.CRON_SECRET}`) {
+  const cronOk = process.env.CRON_SECRET && auth === `Bearer ${process.env.CRON_SECRET}`;
+  const debugOk = process.env.DEBUG_KEY && auth === `Bearer ${process.env.DEBUG_KEY}`;
+  if (!cronOk && !debugOk && (process.env.CRON_SECRET || process.env.DEBUG_KEY)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
   const sb = adminClient();
-  const { data: wallets, error } = await sb
+
+  // Skip wallets polled recently — avoids wasting quota on fresh data
+  const staleCutoff = new Date(Date.now() - STALE_MINUTES * 60 * 1000).toISOString();
+
+  // Priority 1: top-labeled wallets (PROVEN_ALPHA, ELITE, STRONG) that are stale
+  const { data: priority } = await sb
     .from("wallets")
-    .select("address, last_polled_at, rank")
+    .select("address, last_polled_at, rank, label")
+    .in("label", ["PROVEN_ALPHA", "ELITE", "STRONG"])
+    .or(`last_polled_at.is.null,last_polled_at.lt.${staleCutoff}`)
     .order("last_polled_at", { ascending: true, nullsFirst: true })
     .limit(BATCH);
 
+  // Priority 2: top-ranked or null-polled wallets to fill remaining slots
+  const remaining = BATCH - (priority?.length || 0);
+  const priorityAddrs = (priority || []).map((w: any) => w.address);
+
+  const { data: rest, error } = remaining > 0
+    ? await sb
+        .from("wallets")
+        .select("address, last_polled_at, rank, label")
+        .not("address", "in", `(${priorityAddrs.length ? priorityAddrs.map((a: string) => `"${a}"`).join(",") : '""'})`)
+        .or(`last_polled_at.is.null,last_polled_at.lt.${staleCutoff}`)
+        .order("last_polled_at", { ascending: true, nullsFirst: true })
+        .limit(remaining)
+    : { data: [], error: null };
+
+  const wallets = [...(priority || []), ...(rest || [])];
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  if (!wallets || !wallets.length) return NextResponse.json({ ok: true, polled: 0 });
+
+  if (!wallets || !wallets.length) return NextResponse.json({ ok: true, polled: 0, reason: "all wallets fresh" });
 
   const since = Math.floor((Date.now() - 30 * 24 * 60 * 60 * 1000) / 1000);
   const results: Array<{ wallet: string; trades: number; pnl: number; winRate: number }> = [];
