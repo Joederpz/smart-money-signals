@@ -9,7 +9,7 @@
  *   score          = clamp( 25 * buyer_weight + 25 * volume_weight + 50 * recency_weight, 0, 100 )
  */
 import { adminClient } from "./db";
-import { safeTokenOverview, tokenHolders, tokenPrice } from "./birdeye";
+import { safeTokenOverview, tokenHolders, tokenPrice, trendingTokens } from "./birdeye";
 
 export type SignalCandidate = {
   token_address: string;
@@ -24,6 +24,9 @@ export type SignalCandidate = {
 
 const WINDOW_MINUTES = parseInt(process.env.SIGNAL_WINDOW_MIN || "60");
 const MIN_BUYERS = parseInt(process.env.SIGNAL_MIN_BUYERS || "2");
+const MAX_WALLET_RANK = parseInt(process.env.SIGNAL_MAX_WALLET_RANK || "30");
+const MIN_WALLET_PNL_OVERRIDE = parseFloat(process.env.SIGNAL_MIN_WALLET_PNL_OVERRIDE || "10000");
+const FRESH_MINUTES = parseInt(process.env.SIGNAL_REQUIRE_FRESH_MINUTES || "60");
 
 /**
  * Tokens we never emit signals for — these are "money tokens" (stables, LSTs,
@@ -77,8 +80,18 @@ export async function detectSignals(side: "buy" | "sell" = "buy"): Promise<Signa
     wallets: { rank: number | null; pnl_30d_usd: number | null };
   };
 
+  // Quality cut: only count wallets that are top-ranked OR have high $ PnL
+  // (a wallet ranked 50 with $50k 30d PnL is still smart money)
+  const qualityRows = (data as unknown as Row[]).filter((r) => {
+    const rank = r.wallets?.rank ?? 9999;
+    const pnl = r.wallets?.pnl_30d_usd ?? 0;
+    return rank <= MAX_WALLET_RANK || pnl >= MIN_WALLET_PNL_OVERRIDE;
+  });
+
+  const freshCutoff = Date.now() - FRESH_MINUTES * 60 * 1000;
+
   const byToken = new Map<string, Row[]>();
-  for (const r of data as unknown as Row[]) {
+  for (const r of qualityRows) {
     const arr = byToken.get(r.token_address) || [];
     arr.push(r);
     byToken.set(r.token_address, arr);
@@ -90,6 +103,11 @@ export async function detectSignals(side: "buy" | "sell" = "buy"): Promise<Signa
     if (isLikelyQuoteToken(rows[0].token_symbol)) continue;
     const buyers = Array.from(new Set(rows.map((r) => r.wallet)));
     if (buyers.length < MIN_BUYERS) continue;
+
+    // Freshness: at least one buyer's trade must be within FRESH_MINUTES
+    const hasFreshTrade = rows.some((r) => new Date(r.block_time).getTime() >= freshCutoff);
+    if (!hasFreshTrade) continue;
+
     const combined_volume_usd = rows.reduce((s, r) => s + (r.volume_usd || 0), 0);
     const first_buy_time = new Date(rows[0].block_time);
     const buyer_ranks = buyers.map((w) => {
@@ -102,6 +120,95 @@ export async function detectSignals(side: "buy" | "sell" = "buy"): Promise<Signa
       token_name: null,
       buyers,
       buyer_count: buyers.length,
+      combined_volume_usd,
+      first_buy_time,
+      buyer_ranks
+    });
+  }
+
+  return candidates;
+}
+
+/**
+ * Hybrid signal: trending Birdeye tokens that ANY tracked top wallet has bought recently.
+ * Lowers the bar from 2+ wallets to 1 for trending tokens (different signal type).
+ * Returns candidates with buyer_count ≥ 1.
+ */
+export async function detectTrendingSignals(): Promise<SignalCandidate[]> {
+  const sb = adminClient();
+  const TREND_WINDOW = 12 * 60 * 60 * 1000; // look back 12h for wallet activity
+  const since = new Date(Date.now() - TREND_WINDOW).toISOString();
+
+  // Get trending tokens from Birdeye
+  let trendingAddresses: Set<string>;
+  try {
+    const { tokens } = await trendingTokens(20, 0);
+    trendingAddresses = new Set(tokens.map((t: any) => t.address).filter(Boolean));
+  } catch {
+    return [];
+  }
+
+  if (!trendingAddresses.size) return [];
+
+  // Find wallet buys of trending tokens in last 4h
+  const { data, error } = await sb
+    .from("trades")
+    .select("wallet, token_address, token_symbol, volume_usd, block_time, wallets!inner(rank, pnl_30d_usd)")
+    .eq("side", "buy")
+    .gte("block_time", since)
+    .in("token_address", [...trendingAddresses])
+    .order("block_time", { ascending: true });
+
+  if (error || !data) return [];
+
+  type Row = {
+    wallet: string;
+    token_address: string;
+    token_symbol: string | null;
+    volume_usd: number | null;
+    block_time: string;
+    wallets: { rank: number | null; pnl_30d_usd: number | null };
+  };
+
+  const byToken = new Map<string, Row[]>();
+  for (const r of data as unknown as Row[]) {
+    if (EXCLUDED_TOKENS.has(r.token_address)) continue;
+    if (isLikelyQuoteToken(r.token_symbol)) continue;
+    const arr = byToken.get(r.token_address) || [];
+    arr.push(r);
+    byToken.set(r.token_address, arr);
+  }
+
+  const candidates: SignalCandidate[] = [];
+  for (const [token, rows] of byToken) {
+    const buyers = Array.from(new Set(rows.map((r) => r.wallet)));
+    // For trending signals, require top-ranked wallet (rank ≤ 40) OR high PnL override
+    const topBuyers = buyers.filter((w) => {
+      const row = rows.find((r) => r.wallet === w);
+      const rank = row?.wallets.rank || 9999;
+      const pnl = row?.wallets.pnl_30d_usd || 0;
+      return rank <= 40 || pnl >= 5000;
+    });
+    if (!topBuyers.length) continue;
+    // Trending signals still need min volume to avoid dust
+    const trendVol = rows.filter(r => topBuyers.includes(r.wallet)).reduce((s, r) => s + (r.volume_usd || 0), 0);
+    if (trendVol < 500) continue;
+
+    const combined_volume_usd = rows
+      .filter(r => topBuyers.includes(r.wallet))
+      .reduce((s, r) => s + (r.volume_usd || 0), 0);
+    const first_buy_time = new Date(rows[0].block_time);
+    const buyer_ranks = topBuyers.map((w) => {
+      const row = rows.find((r) => r.wallet === w);
+      return row?.wallets.rank || 9999;
+    });
+
+    candidates.push({
+      token_address: token,
+      token_symbol: rows[0].token_symbol,
+      token_name: null,
+      buyers: topBuyers,
+      buyer_count: topBuyers.length,
       combined_volume_usd,
       first_buy_time,
       buyer_ranks
@@ -128,7 +235,10 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
 
   for (const c of candidates) {
     const score = scoreSignal(c);
-    if (score < minScore) continue;
+    if (score < minScore) {
+      console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} score=${score.toFixed(1)} < minScore=${minScore}`);
+      continue;
+    }
 
     // Dedupe: skip if we already emitted a same-kind signal for this token in last hour
     const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
@@ -139,14 +249,31 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
       .eq("kind", kind)
       .gte("detected_at", since)
       .limit(1);
-    if (dup && dup.length) continue;
+    if (dup && dup.length) {
+      console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} dedup (recent signal exists)`);
+      continue;
+    }
 
     // Enrich with token meta + holder concentration
     const meta = await safeTokenOverview(c.token_address).catch(() => null);
 
-    // Quality filter: skip dust tokens with negligible liquidity
-    const minLiq = parseFloat(process.env.SIGNAL_MIN_LIQUIDITY || "1000");
-    if (meta?.liquidity != null && meta.liquidity < minLiq) continue;
+    // Quality filters: skip dust tokens
+    const minLiq = parseFloat(process.env.SIGNAL_MIN_LIQUIDITY || "25000");
+    const minVol = parseFloat(process.env.SIGNAL_MIN_24H_VOL || "5000");
+    const minMcap = parseFloat(process.env.SIGNAL_MIN_MARKETCAP || "50000");
+
+    if (meta?.liquidity != null && meta.liquidity < minLiq) {
+      console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} liquidity=${meta.liquidity} < minLiq=${minLiq}`);
+      continue;
+    }
+    if (meta?.v24hUSD != null && meta.v24hUSD < minVol) {
+      console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} 24hVol=${meta.v24hUSD} < minVol=${minVol}`);
+      continue;
+    }
+    if (meta?.marketCap != null && meta.marketCap < minMcap) {
+      console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} mcap=${meta.marketCap} < minMcap=${minMcap}`);
+      continue;
+    }
 
     let topHolderPct: number | null = null;
     try {
