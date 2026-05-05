@@ -39,7 +39,7 @@ export function OnboardingBanner() {
             <span className="font-mono text-accent2">2.</span> When 2+ buy the same token in a short window, we fire a signal — scored 0–100.
           </li>
           <li>
-            <span className="font-mono text-accent2">3.</span> DM <a className="text-accent2 hover:underline" href="https://t.me/PhantomEdgeSmartMoneyBot" target="_blank">@PhantomEdgeSmartMoneyBot</a> with /start for instant signal alerts, or join <a className="text-accent2 hover:underline" href="https://t.me/SmartMoneyAlertsSol" target="_blank">@SmartMoneyAlertsSol</a> to chat with the community.
+            <span className="font-mono text-accent2">3.</span> DM <a className="text-accent2 hover:underline" href="https://t.me/PhantomEdgeSmartMoneyBot" target="_blank">@PhantomEdgeSmartMoneyBot</a> with /start for instant signal alerts, or join <a className="text-accent2 hover:underline" href="https://t.me/Smart_MoneySol" target="_blank">@Smart_MoneySol</a> for live signals.
           </li>
         </ol>
         <button

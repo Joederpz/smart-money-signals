@@ -43,13 +43,24 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </Link>
             <nav className="flex items-center gap-1 text-sm text-muted md:gap-3">
               <NavLink href="/">Signals</NavLink>
+              <NavLink href="/track-record">Track record</NavLink>
               <NavLink href="/trending">Trending</NavLink>
-              <NavLink href="/discover">Discover</NavLink>
               <NavLink href="/leaderboard">Leaders</NavLink>
               <NavLink href="/stats">Stats</NavLink>
-              <NavLink href="/heatmap">Heatmap</NavLink>
-              <NavLink href="/simulate">Simulate</NavLink>
+              <NavLink href="/discover">Discover</NavLink>
               <NavLink href="/search">Search</NavLink>
+              <Link
+                href="/api-docs"
+                className="hidden rounded-md px-2 py-1.5 hover:text-text xl:inline"
+              >
+                API
+              </Link>
+              <Link
+                href="/widget"
+                className="hidden rounded-md px-2 py-1.5 hover:text-text xl:inline"
+              >
+                Embed
+              </Link>
               <Link
                 href="/about"
                 className="hidden rounded-md px-2 py-1.5 hover:text-text lg:inline"
@@ -63,7 +74,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <main className="mx-auto max-w-7xl px-6 py-8">{children}</main>
         <footer className="mt-16 border-t border-border py-8 text-center text-xs text-muted">
           Built with <a className="text-accent2 hover:underline" href="https://bds.birdeye.so">Birdeye Data API</a> ·{" "}
-          <a className="text-accent2 hover:underline" href="https://t.me/SmartMoneyAlertsSol" target="_blank">Telegram community</a> ·{" "}
+          <Link className="text-accent2 hover:underline" href="/track-record">Track record</Link> ·{" "}
+          <Link className="text-accent2 hover:underline" href="/api-docs">API</Link> ·{" "}
+          <Link className="text-accent2 hover:underline" href="/widget">Embed</Link> ·{" "}
+          <a className="text-accent2 hover:underline" href="https://t.me/Smart_MoneySol" target="_blank">Telegram</a> ·{" "}
           <a className="text-accent2 hover:underline" href="https://t.me/PhantomEdgeSmartMoneyBot" target="_blank">Alerts bot</a> ·{" "}
           <a className="text-accent2 hover:underline" href="https://github.com/Joederpz/smart-money-signals" target="_blank">GitHub</a> ·{" "}
           <a className="text-accent2 hover:underline" href="/feed.xml">RSS</a> · Not financial advice

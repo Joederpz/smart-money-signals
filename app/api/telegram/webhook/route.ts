@@ -78,7 +78,7 @@ export async function POST(req: NextRequest) {
           "",
           "✅ You're subscribed — I'll DM you every new signal.",
           "",
-          "💬 Community: @SmartMoneyAlertsSol",
+          "💬 Channel: @Smart_MoneySol",
           "🌐 Dashboard: https://smart-money-sol.vercel.app",
           "",
           "<b>Commands:</b>",

@@ -191,8 +191,14 @@ export default async function Home({
             >
               Get alerts →
             </a>
+            <Link
+              href="/track-record"
+              className="rounded-md border border-green/40 bg-green/10 px-5 py-2.5 text-sm font-medium text-green hover:bg-green/20"
+            >
+              📊 Track record
+            </Link>
             <a
-              href="https://t.me/SmartMoneyAlertsSol"
+              href="https://t.me/Smart_MoneySol"
               target="_blank"
               className="rounded-md border border-accent/40 bg-accent/10 px-5 py-2.5 text-sm font-medium text-accent hover:bg-accent/20"
             >
@@ -233,13 +239,30 @@ export default async function Home({
           <div className="glass rounded-2xl p-10 text-center">
             <div className="mb-2 text-3xl">🔍</div>
             <div className="font-semibold text-text">
-              {Object.keys(sp).length ? "No signals match these filters" : "No signals yet"}
+              {Object.keys(sp).length ? "No signals match these filters" : "No fresh signals right now"}
             </div>
             <div className="mt-1 text-sm text-muted">
               {Object.keys(sp).length
                 ? "Try widening score, age, or risk."
-                : "Give the cron a few minutes to poll fresh trades."}
+                : "But here's our track record so you know what to expect when the next one fires:"}
             </div>
+            {!Object.keys(sp).length && (
+              <div className="mt-5 flex flex-wrap justify-center gap-3">
+                <Link
+                  href="/track-record"
+                  className="rounded-md bg-gradient-to-r from-green to-accent2 px-4 py-2 text-sm font-bold text-bg hover:opacity-90"
+                >
+                  📊 See track record
+                </Link>
+                <a
+                  href="https://t.me/PhantomEdgeSmartMoneyBot"
+                  target="_blank"
+                  className="rounded-md border border-accent/40 bg-accent/10 px-4 py-2 text-sm font-medium text-accent hover:bg-accent/20"
+                >
+                  Get alerts →
+                </a>
+              </div>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">

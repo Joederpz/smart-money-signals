@@ -39,7 +39,7 @@ score          = 25·buyer + 25·volume + 50·recency  (clamped 0–100)`}
         Signals are pushed to:
         <ul className="mt-2 list-disc pl-5">
           <li><a className="text-accent2" href="https://t.me/PhantomEdgeSmartMoneyBot" target="_blank">Telegram bot</a> — DM /start to subscribe, every signal arrives instantly</li>
-          <li><a className="text-accent2" href="https://t.me/SmartMoneyAlertsSol" target="_blank">Telegram community</a> — chat, discuss signals, share alpha</li>
+          <li><a className="text-accent2" href="https://t.me/Smart_MoneySol" target="_blank">Telegram channel</a> — live signal feed, chat, share alpha</li>
           <li>Discord — connect your server webhook with /discord in the bot</li>
           <li>X/Twitter — score ≥75 only (free-tier rate-limited to 5/day)</li>
           <li>This dashboard — public read, ranked feed with live SSE updates</li>

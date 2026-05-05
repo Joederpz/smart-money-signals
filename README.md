@@ -1,49 +1,104 @@
 # Smart Money Signals
 
 > Real-time alpha feed from Solana's top-performing wallets.
-> Built for the [Birdeye Build-in-Public](https://bds.birdeye.so/blog/detail/birdeye-data-build-in-public-competition-7000-in-rewards-for-on-chain-builders) competition — Sprint 3.
+> Submitted for the [Birdeye Build-in-Public](https://bds.birdeye.so/blog/detail/birdeye-data-build-in-public-competition-7000-in-rewards-for-on-chain-builders) competition.
 
-**🌐 Live: [smart-money-sol.vercel.app](https://smart-money-sol.vercel.app)**
-**📂 Repo: [github.com/Joederpz/smart-money-signals](https://github.com/Joederpz/smart-money-signals)**
+**🌐 Live:** [smart-money-sol.vercel.app](https://smart-money-sol.vercel.app)
+**📊 Track record:** [smart-money-sol.vercel.app/track-record](https://smart-money-sol.vercel.app/track-record)
+**🔌 Public API:** [smart-money-sol.vercel.app/api-docs](https://smart-money-sol.vercel.app/api-docs)
+**🧩 Embeddable widget:** [smart-money-sol.vercel.app/widget](https://smart-money-sol.vercel.app/widget)
+**📱 Telegram:** [t.me/Smart_MoneySol](https://t.me/Smart_MoneySol)
+**🐦 X:** [@Smart_MoneySOL](https://twitter.com/Smart_MoneySOL)
 
 [![Birdeye API](https://img.shields.io/badge/Birdeye-API-7c5cff)](https://bds.birdeye.so)
-[![Next.js](https://img.shields.io/badge/Next.js-14-black)](https://nextjs.org)
+[![Next.js](https://img.shields.io/badge/Next.js-16-black)](https://nextjs.org)
 [![Vercel](https://img.shields.io/badge/Deploy-Vercel-black)](https://vercel.com)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
+
+---
 
 ## What it does
 
-Smart Money Signals tracks ~200 high-PnL Solana wallets and fires a real-time signal whenever **two or more of them independently buy the same token within 60 minutes**. Each signal is scored 0–100 based on buyer rank, combined volume, and recency, then pushed to:
+Smart Money Signals tracks a curated set of high-PnL Solana wallets and fires a real-time signal whenever **two or more of them independently buy the same token**. Each signal is scored 0–100, enriched with token security data, and pushed everywhere a trader lives:
 
-- 🌐 **Web dashboard** — live ranked feed
-- 📱 **Telegram channel** — every signal, instant push
-- 🐦 **X/Twitter** — top signals (score ≥70), throttled for free tier
+- 🌐 **Web dashboard** — live ranked feed with one-click Jupiter swap
+- 📱 **Telegram channel + bot** — instant alerts, watchlists, custom alert rules
+- 🐦 **X/Twitter** — high-conviction signals (score ≥75), throttled
+- 💬 **Discord webhooks** — broadcast to your own server
+- 📲 **Web push** — browser notifications
+- 🔌 **Public API** — pull JSON or stream via SSE
+- 🧩 **Embeddable widget** — drop a live feed onto any site
 
-Every signal is auto-tracked: we refresh prices every 15 minutes and show `% since signal` so users (and judges) can see real PnL receipts.
+Every signal auto-tracks performance: we capture **1h / 6h / 24h price snapshots** and show real PnL receipts. No fake numbers, no cherry-picking — the [/track-record](https://smart-money-sol.vercel.app/track-record) page shows every signal we've fired with its actual return.
 
-## Why this approach
+## Why this approach beats the alternatives
 
-Most alpha tools either watch a single whale (noise) or try to ML the entire chain (no signal). Coordinated buys across multiple independently-profitable wallets cut through both — they're a strong proxy for real conviction trades that you can act on in a 5-15 minute window.
+| Approach | Problem |
+|---|---|
+| Watch a single whale | Noise, single point of failure, can be front-run |
+| ML the entire chain | Overfit, opaque, expensive |
+| Public sentiment / hype tracking | Lagging indicator, you're already late |
+| **Coordinated buys across multiple independently-profitable wallets** | **Strong signal of real conviction in a 5–15 min actionable window** |
+
+The hard part isn't detection — it's **wallet quality**. Most "smart money" tools track 500+ wallets indiscriminately and drown the real signal in noise. We do the opposite:
+
+### Wallet quality pipeline
+
+1. **Multi-window cross-reference** — daily auto-import from Birdeye gainers, but only keep wallets that appear in **2+ time windows** (today + yesterday + 1W + 1M). Filters out one-shot luck.
+2. **Active-trader cut** — wallets dormant 7+ days with <$5k 30d PnL get auto-culled.
+3. **Composite ranking** — `pnl_30d/1k + trades_7d×2 + win_rate×50` surfaces consistent winners over whales sitting on cash.
+4. **Self-healing** — daily cron refreshes the wallet set so it never goes stale.
+
+Result: ~25–60 active alpha generators, not 500 dormant whales.
+
+### Strict signal filters
+
+A buy cluster only becomes a signal if **all** are true:
+
+- ≥2 unique wallets, each ranked top-60 OR with $5k+ 30d PnL
+- At least one buyer's trade in last 24h (freshness)
+- Token liquidity ≥ $25k
+- Token 24h volume ≥ $5k
+- Token market cap ≥ $50k
+- Token isn't a quote/wrapper (SOL, USDC, mSOL, etc — auto-excluded)
+- Composite score ≥ 20 after weighting
+
+We'd rather fire 0 signals on a quiet day than spam losers.
 
 ## Architecture
 
 ```
-Birdeye API
-    │
-    ├─ /trader/txs/seek_by_time      ─┐
-    ├─ /v1/wallet/token_list         ─┼── poll-wallets cron (3 min)
-    ├─ /defi/token_overview          ─┤
-    ├─ /defi/v3/token/holder         ─┘
-    │
-Supabase (Postgres)
-    │
-    ├── wallets   (rank, pnl, win rate)
-    ├── trades    (idempotent upsert)
-    ├── signals   (scored, deduped)
-    └── posts     (telegram + x receipts)
-    │
-    ├─ Next.js dashboard (Vercel)
-    ├─ Telegram bot      (every signal)
-    └─ X/Twitter bot     (score ≥ 70)
+┌─────────────────────────────────────────────────────────────┐
+│                       Birdeye Data API                      │
+└──┬──────────────┬─────────────┬─────────────┬───────────────┘
+   │              │             │             │
+   │ /trader      │ /wallet     │ /defi       │ /defi
+   │ gainers-     │ portfolio   │ token_      │ ohlcv
+   │ losers       │             │ overview    │
+   ▼              ▼             ▼             ▼
+┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────┐
+│ auto-    │  │ poll-    │  │ refresh- │  │ snapshot │
+│ import   │  │ wallets  │  │ signal-  │  │ 1h/6h/24h│
+│ daily    │  │ 3 min    │  │ prices   │  │ capture  │
+└────┬─────┘  └────┬─────┘  └────┬─────┘  └────┬─────┘
+     │             │             │             │
+     ▼             ▼             ▼             ▼
+┌─────────────────────────────────────────────────────────────┐
+│                      Supabase (Postgres)                    │
+│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────────┐    │
+│  │ wallets  │ │ trades   │ │ signals  │ │ posts        │    │
+│  │ + ranks  │ │ idempo-  │ │ + 1h/6h/ │ │ tg/x/discord │    │
+│  │ + PnL    │ │ tent     │ │ 24h pnl  │ │ receipts     │    │
+│  └──────────┘ └──────────┘ └──────────┘ └──────────────┘    │
+└──────────┬──────────────────────────────────────────────────┘
+           │
+   ┌───────┴───────────────┬───────────────────┬───────────┐
+   ▼                       ▼                   ▼           ▼
+┌─────────┐  ┌──────────────────┐  ┌──────────────┐  ┌───────────┐
+│ Next.js │  │ Telegram bot     │  │ X bot        │  │ Public API│
+│ web app │  │ /alert /watch    │  │ score ≥75    │  │ + SSE +   │
+│ + push  │  │ /pnl etc.        │  │ throttled    │  │ widget    │
+└─────────┘  └──────────────────┘  └──────────────┘  └───────────┘
 ```
 
 ## Signal scoring
@@ -52,15 +107,58 @@ Supabase (Postgres)
 buyer_weight   = Σ 1 / sqrt(rank)              # rewards top-ranked buyers
 volume_weight  = log10(1 + USD volume) / 5
 recency_weight = 1 / (1 + minutes / 30)
-score          = 25·buyer + 25·volume + 50·recency   (clamped 0–100)
+score = 25·buyer + 25·volume + 50·recency      # clamped 0–100
 ```
 
 PnL is computed locally from raw trades using average-cost basis — no third-party PnL service.
 
-## Setup
+## Public API
+
+All endpoints are read-only, no auth required, free.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/signals?limit=50` | Recent signals JSON |
+| GET | `/api/signals/:id/performance` | Full PnL receipts (1h/6h/24h/live) |
+| GET | `/api/signals/stats?days=30` | Aggregate hit rate, avg PnL, score buckets |
+| GET | `/api/signals/stream` | Server-sent events stream of new signals |
+| GET | `/api/wallets` | Ranked wallet leaderboard |
+| GET | `/api/wallets/top-traders?type=today` | Birdeye gainers + our tracking overlay |
+| GET | `/api/tokens/new?limit=20` | Trending tokens × smart-money signals |
+| GET | `/api/health` | Pipeline status (use for uptime monitoring) |
+
+Full reference with curl/Python/Node examples: [/api-docs](https://smart-money-sol.vercel.app/api-docs)
+
+## Embeddable widget
+
+```html
+<iframe
+  src="https://smart-money-sol.vercel.app/embed/feed?theme=dark"
+  width="520" height="640" frameborder="0"
+  style="border-radius: 16px;"
+></iframe>
+```
+
+Drop into any blog, Substack, or personal site. No API key. Live preview + size/theme picker at [/widget](https://smart-money-sol.vercel.app/widget).
+
+## Birdeye endpoints used
+
+- `/trader/gainers-losers` — multi-window wallet discovery (today/yesterday/1W/1M)
+- `/trader/txs/seek_by_time` — wallet trade history (every poll)
+- `/v1/wallet/token_list` — wallet portfolio (per-wallet detail)
+- `/defi/token_overview` — token meta, liquidity, market cap
+- `/defi/price` — fast price refresh + snapshots
+- `/defi/multi_price` — batched price fetch
+- `/defi/v3/token/holder` — top-holder concentration (security flag)
+- `/defi/ohlcv` — price chart on signal detail page
+- `/defi/token_trending` — trending overlay + discovery
+- `/defi/v2/markets` — DEX market detail
+- `/defi/v3/token/trade` — recent token trades
+
+## Setup (run it yourself)
 
 ```bash
-git clone https://github.com/YOU/smart-money-signals
+git clone https://github.com/Joederpz/smart-money-signals
 cd smart-money-signals
 npm install
 cp .env.example .env.local
@@ -69,23 +167,28 @@ cp .env.example .env.local
 Fill in:
 - `BIRDEYE_API_KEY` — free at [bds.birdeye.so](https://bds.birdeye.so)
 - `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` — free at [supabase.com](https://supabase.com)
-- `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHANNEL_ID` — create via [@BotFather](https://t.me/BotFather), add the bot as channel admin
+- `TELEGRAM_BOT_TOKEN` — optional, create via [@BotFather](https://t.me/BotFather)
 - `CRON_SECRET` — random string for cron auth
-- `X_API_KEY` / `X_API_SECRET` / `X_ACCESS_TOKEN` / `X_ACCESS_SECRET` — optional, OAuth 1.0a, free tier
 
-Run the SQL in `lib/schema.sql` in your Supabase SQL editor, then:
+Run the SQL in `lib/schema.sql` in Supabase, then:
 
 ```bash
-npm run seed       # insert seed wallets
+npm run seed       # seed initial wallet set
 npm run dev        # start local dashboard
 ```
 
-To trigger crons locally:
+### Schedule the crons
 
-```bash
-curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron/poll-wallets
-curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron/detect-signals
-```
+The system has 4 production crons. Schedule each on [cron-job.org](https://cron-job.org) (or Vercel Cron if you have Pro):
+
+| Cron | Schedule | Purpose |
+|---|---|---|
+| `/api/cron/poll-wallets` | every 3 min | Pull trades, recompute PnL/ranks |
+| `/api/cron/detect-signals` | every 3 min | Detect clusters, persist, post |
+| `/api/cron/refresh-signal-prices` | every 15 min | Live PnL + 1h/6h/24h snapshots |
+| `/api/cron/auto-import-wallets` | daily 00:00 UTC | Refresh wallet set from Birdeye |
+
+All accept `Authorization: Bearer ${CRON_SECRET}`.
 
 ## Deploy
 
@@ -93,56 +196,56 @@ curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron/dete
 vercel --prod
 ```
 
-`vercel.json` already declares the cron schedule. Set the same env vars in the Vercel dashboard.
-
-## Public API
-
-| Endpoint | Description |
-|---|---|
-| `GET /api/signals?limit=50&min_score=60` | Recent signals JSON |
-| `GET /api/wallets` | Ranked wallet leaderboard |
-
-## Birdeye endpoints used
-
-- `/trader/txs/seek_by_time` — wallet trade history
-- `/v1/wallet/token_list` — wallet portfolio
-- `/defi/token_overview` — token meta + price
-- `/defi/price` — fast price refresh
-- `/defi/v3/token/holder` — holder concentration
-- `/defi/ohlcv` — price chart
-- `/defi/token_trending` — discovery (used in seeding flow)
+Set env vars in the Vercel dashboard. That's it.
 
 ## Project structure
 
 ```
 app/
-├── page.tsx                    # signal feed
-├── leaderboard/page.tsx        # wallet ranking
-├── token/[address]/page.tsx    # token detail
-├── wallet/[address]/page.tsx   # wallet detail
-├── about/page.tsx              # how it works
+├── page.tsx                       # live signal feed
+├── track-record/page.tsx          # equity curve + interactive backtester
+├── signal/[id]/page.tsx           # signal detail with 1h/6h/24h receipts
+├── wallet/[address]/page.tsx      # wallet bio + signal track record
+├── token/[address]/page.tsx       # token detail
+├── trending/page.tsx              # Birdeye trending × smart-money overlay
+├── leaderboard/page.tsx           # wallet ranking
+├── stats/page.tsx                 # aggregate stats by score bucket
+├── discover/page.tsx              # untracked wallets from Birdeye
+├── widget/page.tsx                # embed code generator
+├── api-docs/page.tsx              # public API documentation
+├── about/page.tsx                 # how it works
+├── embed/feed/page.tsx            # iframe widget
 └── api/
-    ├── signals/route.ts        # public signals API
-    ├── wallets/route.ts        # public wallets API
-    └── cron/
-        ├── poll-wallets/        # pull trades + recompute PnL
-        ├── detect-signals/      # detect + persist + post
-        └── refresh-signal-prices/  # update PnL receipts
+    ├── signals/                   # public read API
+    ├── wallets/                   # public read API
+    ├── tokens/                    # trending + security
+    ├── health/                    # pipeline status
+    ├── cron/                      # 4 production crons
+    └── debug/                     # candidates, audit, cull (DEBUG_KEY)
 
 lib/
-├── birdeye.ts                  # API client
-├── db.ts                       # Supabase client
-├── schema.sql                  # DB schema
-├── pnl.ts                      # avg-cost PnL
-├── signals.ts                  # detection + scoring
-├── telegram.ts                 # TG poster
-└── xpost.ts                    # X OAuth 1.0a poster
+├── birdeye.ts                     # typed API client
+├── db.ts                          # Supabase client (public + admin)
+├── schema.sql                     # full DB schema
+├── pnl.ts                         # avg-cost PnL
+├── signals.ts                     # detection + scoring + persistence
+├── telegram.ts                    # TG bot + watchlists + alert rules
+├── xpost.ts                       # X OAuth posting
+└── discord.ts                     # webhook broadcaster
 
 components/
-├── SignalCard.tsx
-└── PriceChart.tsx
+├── SignalCard.tsx                 # feed card with rank badges + buy CTA
+├── EquityCurve.tsx                # SVG equity curve on track-record
+├── BacktestSimulator.tsx          # interactive strategy backtester
+├── WalletScorecard.tsx            # per-wallet signal track record
+├── SignalReplay.tsx               # candle chart with signal marker
+└── ...
 ```
 
 ## License
 
-MIT
+MIT — fork it, run it, modify it. If you ship something with it, drop a star.
+
+## Author
+
+Built by **Joseph Armienti** — [@Smart_MoneySOL](https://twitter.com/Smart_MoneySOL) on X.
