@@ -2,6 +2,7 @@
  * Trending × Smart Money crossover.
  * Pulls Birdeye's top trending tokens, then cross-references with our
  * signals + recent trades to surface "trending AND smart money touched" tokens.
+ * Falls back to recent signals when Birdeye is unavailable.
  */
 import { trendingTokens } from "@/lib/birdeye";
 import { publicClient } from "@/lib/db";
@@ -11,33 +12,65 @@ export const revalidate = 60;
 
 async function load() {
   const [trendRaw, sb] = await Promise.all([
-    trendingTokens(50, 0).catch(() => ({ tokens: [] as any[] })),
+    trendingTokens(50, 0).catch(() => null),
     Promise.resolve(publicClient())
   ]);
 
-  const tokens: any[] = (trendRaw as any).items ?? (trendRaw as any).tokens ?? [];
+  const tokens: any[] = trendRaw
+    ? ((trendRaw as any).items ?? (trendRaw as any).tokens ?? [])
+    : [];
 
-  if (!tokens.length || !sb) return { tokens: [], enriched: [] };
+  const birdeyeDown = tokens.length === 0;
 
-  const addresses = tokens.map((t: any) => t.address);
+  if (!sb) return { withSignal: [], withoutSignal: [], birdeyeDown };
+
   const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-  const [{ data: signals }, { data: trades }] = await Promise.all([
-    sb.from("signals").select("token_address, id, score, buyer_count, detected_at").in("token_address", addresses).order("detected_at", { ascending: false }),
-    sb.from("trades").select("token_address, wallet, volume_usd, wallets!inner(rank)").in("token_address", addresses).gte("block_time", since24h).eq("side", "buy")
-  ]);
+  // Always load recent signals from DB
+  const { data: recentSignals } = await sb
+    .from("signals")
+    .select("token_address, token_symbol, token_name, id, score, buyer_count, detected_at, price_at_signal, meta")
+    .order("detected_at", { ascending: false })
+    .limit(50);
 
   const signalMap = new Map<string, any>();
-  for (const s of signals || []) {
+  for (const s of recentSignals || []) {
     if (!signalMap.has(s.token_address)) signalMap.set(s.token_address, s);
   }
 
+  // When Birdeye is down, show recent signal tokens as fallback
+  if (birdeyeDown) {
+    const sigTokens = (recentSignals || []).map((s: any) => ({
+      address: s.token_address,
+      symbol: s.token_symbol,
+      name: s.token_name,
+      price: s.price_at_signal,
+      priceChange24hPercent: s.meta?.priceChange24h ?? null,
+      liquidity: s.meta?.liquidity ?? null,
+      v24hUSD: s.meta?.v24hUSD ?? null,
+      rank: null,
+      signal: s,
+      smartMoneyBuys: null
+    }));
+    return { withSignal: sigTokens, withoutSignal: [], birdeyeDown };
+  }
+
+  // Normal path: Birdeye trending available
+  const addresses = tokens.map((t: any) => t.address);
+
+  const { data: trades } = await sb
+    .from("trades")
+    .select("token_address, wallet, volume_usd, wallets!inner(rank)")
+    .in("token_address", addresses)
+    .gte("block_time", since24h)
+    .eq("side", "buy");
+
   const tradeMap = new Map<string, { wallets: number; volume: number }>();
   for (const t of trades || []) {
-    const cur = tradeMap.get(t.token_address) || { wallets: 0, volume: 0 };
+    const cur = tradeMap.get((t as any).token_address) || { wallets: 0, volume: 0 };
     cur.wallets += 1;
-    cur.volume += t.volume_usd || 0;
-    tradeMap.set(t.token_address, cur);
+    cur.volume += (t as any).volume_usd || 0;
+    tradeMap.set((t as any).token_address, cur);
   }
 
   const enriched = tokens.map((t: any) => ({
@@ -46,7 +79,6 @@ async function load() {
     smartMoneyBuys: tradeMap.get(t.address) ?? null
   }));
 
-  // Sort: has signal first, then has SM buys, then by rank
   enriched.sort((a: any, b: any) => {
     const aScore = (a.signal ? 2 : 0) + (a.smartMoneyBuys ? 1 : 0);
     const bScore = (b.signal ? 2 : 0) + (b.smartMoneyBuys ? 1 : 0);
@@ -57,27 +89,34 @@ async function load() {
   const withSignal = enriched.filter((t: any) => t.signal || t.smartMoneyBuys);
   const withoutSignal = enriched.filter((t: any) => !t.signal && !t.smartMoneyBuys);
 
-  return { tokens: enriched, withSignal, withoutSignal };
+  return { withSignal, withoutSignal, birdeyeDown };
 }
 
 export default async function TrendingPage() {
-  const { withSignal = [], withoutSignal = [] } = await load();
+  const { withSignal = [], withoutSignal = [], birdeyeDown = false } = await load();
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold">Trending × Smart Money</h1>
         <p className="mt-1 text-sm text-muted">
-          Birdeye&apos;s top 50 trending tokens cross-referenced with our tracked wallet activity.
-          Tokens flagged below have been touched by smart money in the last 24h.
+          {birdeyeDown
+            ? "Showing recent smart money signals — Birdeye trending data temporarily unavailable."
+            : "Birdeye's top 50 trending tokens cross-referenced with our tracked wallet activity. Tokens flagged below have been touched by smart money in the last 24h."}
         </p>
+        {birdeyeDown && (
+          <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-yellow-500/30 bg-yellow-500/10 px-3 py-1 text-xs text-yellow-400">
+            <span className="h-1.5 w-1.5 rounded-full bg-yellow-400" />
+            Birdeye trending unavailable · showing signal history
+          </div>
+        )}
       </div>
 
       {withSignal.length > 0 && (
         <section>
           <div className="mb-3 flex items-center gap-2">
             <span className="rounded-full bg-accent/20 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-accent">
-              Smart Money Active
+              {birdeyeDown ? "Recent Signals" : "Smart Money Active"}
             </span>
             <span className="text-xs text-muted">{withSignal.length} tokens</span>
           </div>
@@ -105,7 +144,7 @@ export default async function TrendingPage() {
 
       {withSignal.length === 0 && withoutSignal.length === 0 && (
         <div className="glass rounded-xl p-10 text-center text-muted">
-          No trending token data available right now.
+          No data available right now — check back shortly.
         </div>
       )}
     </div>
