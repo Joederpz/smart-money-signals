@@ -10,19 +10,41 @@ import Link from "next/link";
 
 export const revalidate = 60;
 
-async function load() {
-  const [trendRaw, sb] = await Promise.all([
-    trendingTokens(50, 0).catch(() => null),
-    Promise.resolve(publicClient())
-  ]);
+async function getTrendingTokens(sb: ReturnType<typeof publicClient>): Promise<{ tokens: any[]; fromCache: boolean }> {
+  // 1. Try Supabase cache first (fast, no rate limit)
+  if (sb) {
+    const { data: cached } = await sb
+      .from("api_cache")
+      .select("value, updated_at")
+      .eq("key", "trending_tokens")
+      .single();
 
-  const tokens: any[] = trendRaw
-    ? ((trendRaw as any).items ?? (trendRaw as any).tokens ?? [])
-    : [];
+    if (cached?.value) {
+      const ageMs = Date.now() - new Date(cached.updated_at).getTime();
+      if (ageMs < 20 * 60 * 1000) { // fresh if < 20 min old
+        const tokens = (cached.value as any).tokens ?? [];
+        return { tokens, fromCache: true };
+      }
+    }
+  }
+
+  // 2. Fall back to live Birdeye call
+  try {
+    const raw = await trendingTokens(50, 0);
+    const tokens: any[] = (raw as any).items ?? (raw as any).tokens ?? [];
+    return { tokens, fromCache: false };
+  } catch {
+    return { tokens: [], fromCache: false };
+  }
+}
+
+async function load() {
+  const sb = publicClient();
+  const { tokens, fromCache } = await getTrendingTokens(sb);
 
   const birdeyeDown = tokens.length === 0;
 
-  if (!sb) return { withSignal: [], withoutSignal: [], birdeyeDown };
+  if (!sb) return { withSignal: [], withoutSignal: [], birdeyeDown, fromCache };
 
   const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
@@ -89,11 +111,11 @@ async function load() {
   const withSignal = enriched.filter((t: any) => t.signal || t.smartMoneyBuys);
   const withoutSignal = enriched.filter((t: any) => !t.signal && !t.smartMoneyBuys);
 
-  return { withSignal, withoutSignal, birdeyeDown };
+  return { withSignal, withoutSignal, birdeyeDown, fromCache };
 }
 
 export default async function TrendingPage() {
-  const { withSignal = [], withoutSignal = [], birdeyeDown = false } = await load();
+  const { withSignal = [], withoutSignal = [], birdeyeDown = false, fromCache = false } = await load();
 
   return (
     <div className="space-y-6">
