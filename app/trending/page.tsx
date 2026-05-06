@@ -30,7 +30,7 @@ async function getTrendingTokens(sb: ReturnType<typeof publicClient>): Promise<{
 
   // 2. Fall back to live Birdeye call
   try {
-    const raw = await trendingTokens(50, 0);
+    const raw = await trendingTokens(20, 0);
     const tokens: any[] = (raw as any).items ?? (raw as any).tokens ?? [];
     return { tokens, fromCache: false };
   } catch {

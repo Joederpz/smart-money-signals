@@ -89,9 +89,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ address:
     bio = ruleBio(buys.length, sells.length, medianHold, symbols);
   }
 
-  // Cache to wallets table (best effort)
+  // Cache bio to a dedicated column — never overwrite the label (that's a human-set name)
   try {
-    await adminClient().from("wallets").update({ label: bio.slice(0, 60) }).eq("address", address);
+    await adminClient().from("wallets").update({ bio: bio }).eq("address", address);
   } catch {}
 
   return NextResponse.json({ bio, summary });

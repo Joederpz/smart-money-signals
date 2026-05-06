@@ -1,46 +1,92 @@
 import { publicClient } from "@/lib/db";
 import Link from "next/link";
 
-export const revalidate = 120;
+export const revalidate = 60;
 
 async function loadStats() {
   const sb = publicClient();
   if (!sb) return null;
 
-  const [{ count: walletCount }, { count: tradeCount }, { count: signalCount }, { data: signals }, { data: topWallets }] =
+  const [{ count: walletCount }, { count: tradeCount }, { count: signalCount }, sigResult, { data: topWallets }] =
     await Promise.all([
       sb.from("wallets").select("*", { count: "exact", head: true }),
       sb.from("trades").select("*", { count: "exact", head: true }),
       sb.from("signals").select("*", { count: "exact", head: true }),
-      sb.from("signals").select("id, token_symbol, score, pnl_pct, detected_at, buyer_count").order("detected_at", { ascending: false }).limit(500),
-      sb.from("wallets").select("address, label, rank, pnl_30d_usd, win_rate").order("rank").limit(10)
+      // Try with snapshot columns, fall back gracefully
+      sb.from("signals")
+        .select("id, token_symbol, score, pnl_pct, pnl_1h_pct, pnl_6h_pct, pnl_24h_pct, detected_at, buyer_count, kind")
+        .order("detected_at", { ascending: false })
+        .limit(500),
+      sb.from("wallets").select("address, label, rank, pnl_30d_usd, win_rate, trades_30d").order("rank").limit(10)
     ]);
 
-  const tracked = (signals || []).filter((s: any) => s.pnl_pct != null);
+  // If pnl_1h_pct column doesn't exist yet, fall back to basic columns
+  let signals: any[] | null = sigResult.data;
+  if (sigResult.error) {
+    const { data: basicData } = await sb
+      .from("signals")
+      .select("id, token_symbol, score, pnl_pct, detected_at, buyer_count, kind")
+      .order("detected_at", { ascending: false })
+      .limit(500);
+    signals = basicData as any;
+  }
+
+  const allSigs = signals || [];
+  const tracked = allSigs.filter((s: any) => s.pnl_pct != null);
+  const with1h = allSigs.filter((s: any) => s.pnl_1h_pct != null);
+  const with6h = allSigs.filter((s: any) => s.pnl_6h_pct != null);
+  const with24h = allSigs.filter((s: any) => s.pnl_24h_pct != null);
+
   const winners = tracked.filter((s: any) => (s.pnl_pct || 0) > 0).length;
-  const hitRate = tracked.length ? Math.round((winners / tracked.length) * 100) : 0;
-  const avgPnl = tracked.length ? tracked.reduce((s: number, x: any) => s + (x.pnl_pct || 0), 0) / tracked.length : 0;
+  const hitRate = tracked.length ? Math.round((winners / tracked.length) * 100) : null;
+  const avgPnl = tracked.length
+    ? tracked.reduce((acc: number, x: any) => acc + (x.pnl_pct || 0), 0) / tracked.length
+    : null;
+
+  // Interval averages
+  const avg1h = with1h.length
+    ? with1h.reduce((acc: number, x: any) => acc + (x.pnl_1h_pct || 0), 0) / with1h.length
+    : null;
+  const avg6h = with6h.length
+    ? with6h.reduce((acc: number, x: any) => acc + (x.pnl_6h_pct || 0), 0) / with6h.length
+    : null;
+  const avg24h = with24h.length
+    ? with24h.reduce((acc: number, x: any) => acc + (x.pnl_24h_pct || 0), 0) / with24h.length
+    : null;
+
+  // Hit rates per interval
+  const hitRate1h = with1h.length
+    ? Math.round((with1h.filter((s: any) => (s.pnl_1h_pct || 0) > 0).length / with1h.length) * 100)
+    : null;
+  const hitRate6h = with6h.length
+    ? Math.round((with6h.filter((s: any) => (s.pnl_6h_pct || 0) > 0).length / with6h.length) * 100)
+    : null;
+  const hitRate24h = with24h.length
+    ? Math.round((with24h.filter((s: any) => (s.pnl_24h_pct || 0) > 0).length / with24h.length) * 100)
+    : null;
 
   // Hit rate by score bucket
-  const bucket = (sc: number) => (sc >= 70 ? "70+" : sc >= 50 ? "50-69" : sc >= 30 ? "30-49" : "<30");
-  const buckets: Record<string, { total: number; wins: number; avgPnl: number }> = {
-    "70+": { total: 0, wins: 0, avgPnl: 0 },
-    "50-69": { total: 0, wins: 0, avgPnl: 0 },
-    "30-49": { total: 0, wins: 0, avgPnl: 0 },
-    "<30": { total: 0, wins: 0, avgPnl: 0 }
+  const bucket = (sc: number) => (sc >= 70 ? "70+" : sc >= 50 ? "50–69" : sc >= 30 ? "30–49" : "<30");
+  const buckets: Record<string, { total: number; wins: number; pnlSum: number }> = {
+    "70+": { total: 0, wins: 0, pnlSum: 0 },
+    "50–69": { total: 0, wins: 0, pnlSum: 0 },
+    "30–49": { total: 0, wins: 0, pnlSum: 0 },
+    "<30": { total: 0, wins: 0, pnlSum: 0 }
   };
   for (const s of tracked) {
     const k = bucket(s.score || 0);
     buckets[k].total += 1;
     if ((s.pnl_pct || 0) > 0) buckets[k].wins += 1;
-    buckets[k].avgPnl += s.pnl_pct || 0;
-  }
-  for (const k in buckets) {
-    if (buckets[k].total > 0) buckets[k].avgPnl = buckets[k].avgPnl / buckets[k].total;
+    buckets[k].pnlSum += s.pnl_pct || 0;
   }
 
-  // Top 5 best calls
-  const bestCalls = [...tracked].sort((a: any, b: any) => (b.pnl_pct || 0) - (a.pnl_pct || 0)).slice(0, 5);
+  // Best and worst calls
+  const bestCalls = [...tracked].sort((a: any, b: any) => (b.pnl_pct || 0) - (a.pnl_pct || 0)).slice(0, 6);
+  const worstCalls = [...tracked].sort((a: any, b: any) => (a.pnl_pct || 0) - (b.pnl_pct || 0)).slice(0, 3);
+
+  // Buy vs sell breakdown
+  const buySigs = allSigs.filter((s: any) => s.kind === "buy" || !s.kind);
+  const sellSigs = allSigs.filter((s: any) => s.kind === "sell");
 
   return {
     walletCount: walletCount || 0,
@@ -48,11 +94,33 @@ async function loadStats() {
     signalCount: signalCount || 0,
     hitRate,
     avgPnl,
+    avg1h,
+    avg6h,
+    avg24h,
+    hitRate1h,
+    hitRate6h,
+    hitRate24h,
     buckets,
     bestCalls,
+    worstCalls,
     topWallets: topWallets || [],
-    tracked: tracked.length
+    tracked: tracked.length,
+    with1h: with1h.length,
+    with6h: with6h.length,
+    with24h: with24h.length,
+    buySigCount: buySigs.length,
+    sellSigCount: sellSigs.length
   };
+}
+
+function pnlColor(v: number | null) {
+  if (v == null) return "text-muted";
+  return v > 0 ? "text-green" : v < 0 ? "text-red" : "text-muted";
+}
+
+function fmtPnl(v: number | null) {
+  if (v == null) return "—";
+  return `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
 }
 
 export default async function StatsPage() {
@@ -63,37 +131,84 @@ export default async function StatsPage() {
 
   return (
     <div className="space-y-6">
+      {/* Hero */}
       <div className="glass glow rounded-2xl p-6">
-        <h1 className="text-2xl font-bold">Stats</h1>
-        <p className="mt-1 text-sm text-muted">Aggregate performance across the entire signal history.</p>
+        <h1 className="text-2xl font-bold">Signal performance</h1>
+        <p className="mt-1 text-sm text-muted">
+          Aggregate stats across all {s.signalCount} signals. Hit rate = % profitable at current price.
+        </p>
         <div className="mt-6 grid grid-cols-2 gap-4 md:grid-cols-4">
           <Hero label="Wallets tracked" value={s.walletCount.toString()} />
           <Hero label="Trades indexed" value={s.tradeCount.toLocaleString()} />
           <Hero label="Signals fired" value={s.signalCount.toString()} />
-          <Hero label="Hit rate" value={`${s.hitRate}%`} accent />
+          <Hero
+            label="Hit rate (now)"
+            value={s.hitRate != null ? `${s.hitRate}%` : "—"}
+            sub={s.tracked ? `${s.tracked} tracked` : undefined}
+            accent={s.hitRate != null && s.hitRate > 50}
+          />
         </div>
       </div>
 
+      {/* Interval performance */}
       <div className="glass rounded-2xl p-6">
-        <h2 className="mb-4 text-lg font-semibold">Hit rate by score bucket</h2>
-        <p className="mb-4 text-xs text-muted">Higher scores should win more — that&apos;s how we know the model works.</p>
+        <h2 className="mb-1 text-lg font-semibold">Performance by interval</h2>
+        <p className="mb-4 text-xs text-muted">
+          Avg return and hit rate measured at each time-lock after signal fires.
+        </p>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <IntervalCard
+            label="1h after"
+            avgPnl={s.avg1h}
+            hitRate={s.hitRate1h}
+            n={s.with1h}
+          />
+          <IntervalCard
+            label="6h after"
+            avgPnl={s.avg6h}
+            hitRate={s.hitRate6h}
+            n={s.with6h}
+          />
+          <IntervalCard
+            label="24h after"
+            avgPnl={s.avg24h}
+            hitRate={s.hitRate24h}
+            n={s.with24h}
+          />
+          <IntervalCard
+            label="Now (rolling)"
+            avgPnl={s.avgPnl}
+            hitRate={s.hitRate}
+            n={s.tracked}
+            accent
+          />
+        </div>
+      </div>
+
+      {/* Score bucket breakdown */}
+      <div className="glass rounded-2xl p-6">
+        <h2 className="mb-1 text-lg font-semibold">Hit rate by score</h2>
+        <p className="mb-4 text-xs text-muted">Higher scores should win more — that validates the scoring model.</p>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           {Object.entries(s.buckets).map(([k, v]) => (
             <div key={k} className="rounded-lg border border-border bg-panel2 p-4">
               <div className="text-xs text-muted">Score {k}</div>
-              <div className="mt-1 font-mono text-2xl font-bold">{v.total ? `${Math.round((v.wins / v.total) * 100)}%` : "—"}</div>
-              <div className="mt-1 text-xs text-muted">
-                {v.total} signals · avg {v.avgPnl > 0 ? "+" : ""}
-                {v.avgPnl.toFixed(1)}%
+              <div className="mt-1 font-mono text-2xl font-bold">
+                {v.total ? `${Math.round((v.wins / v.total) * 100)}%` : "—"}
               </div>
+              <div className={`mt-0.5 font-mono text-sm ${pnlColor(v.total ? v.pnlSum / v.total : null)}`}>
+                {v.total ? fmtPnl(v.pnlSum / v.total) : "—"} avg
+              </div>
+              <div className="mt-1 text-[10px] text-muted">{v.total} signals</div>
             </div>
           ))}
         </div>
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        {/* Best calls */}
         <div className="glass rounded-2xl p-6">
-          <h2 className="mb-4 text-lg font-semibold">Best calls</h2>
+          <h2 className="mb-4 text-lg font-semibold">🏆 Best calls</h2>
           {s.bestCalls.length === 0 ? (
             <div className="text-sm text-muted">Not enough tracked signals yet.</div>
           ) : (
@@ -101,37 +216,77 @@ export default async function StatsPage() {
               {s.bestCalls.map((c: any) => (
                 <li key={c.id} className="flex items-center justify-between border-b border-border/50 pb-2">
                   <Link href={`/signal/${c.id}`} className="hover:text-accent">
-                    <span className="font-mono font-bold">{Math.round(c.score)}</span>
-                    <span className="ml-3">${c.token_symbol || "?"}</span>
+                    <span className="rounded bg-panel2 px-1.5 py-0.5 font-mono text-xs">{Math.round(c.score)}</span>
+                    <span className="ml-2 font-medium">${c.token_symbol || "?"}</span>
                     <span className="ml-2 text-xs text-muted">{c.buyer_count} buyers</span>
                   </Link>
-                  <span className="font-mono font-bold text-green">+{(c.pnl_pct || 0).toFixed(0)}%</span>
+                  <span className={`font-mono font-bold ${pnlColor(c.pnl_pct)}`}>
+                    {fmtPnl(c.pnl_pct)}
+                  </span>
                 </li>
               ))}
             </ul>
           )}
         </div>
 
+        {/* Top wallets */}
         <div className="glass rounded-2xl p-6">
-          <h2 className="mb-4 text-lg font-semibold">Top wallets</h2>
+          <h2 className="mb-4 text-lg font-semibold">🧠 Top wallets</h2>
           <ul className="space-y-2 text-sm">
             {s.topWallets.map((w: any) => (
               <li key={w.address} className="flex items-center justify-between border-b border-border/50 pb-2">
                 <Link href={`/wallet/${w.address}`} className="hover:text-accent">
-                  <span className="font-mono">#{w.rank}</span>
-                  <span className="ml-3">{w.label || "Top trader"}</span>
+                  <span className="rounded bg-panel2 px-1.5 py-0.5 font-mono text-xs text-muted">#{w.rank}</span>
+                  <span className="ml-2">{w.label || w.address.slice(0, 8) + "…"}</span>
                 </Link>
-                <span className="font-mono text-green">${Math.round(w.pnl_30d_usd || 0).toLocaleString()}</span>
+                <div className="text-right">
+                  <div className="font-mono text-sm font-semibold text-green">
+                    ${Math.round(w.pnl_30d_usd || 0).toLocaleString()}
+                  </div>
+                  <div className="text-[10px] text-muted">{Math.round((w.win_rate || 0) * 100)}% win · {w.trades_30d || 0}t</div>
+                </div>
               </li>
             ))}
           </ul>
+        </div>
+      </div>
+
+      {/* Buy vs Sell breakdown */}
+      <div className="glass rounded-2xl p-6">
+        <h2 className="mb-4 text-lg font-semibold">Signal breakdown</h2>
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
+          <div className="rounded-lg border border-border bg-panel2 p-4">
+            <div className="text-xs text-muted">Buy signals</div>
+            <div className="mt-1 font-mono text-2xl font-bold text-green">{s.buySigCount}</div>
+          </div>
+          <div className="rounded-lg border border-border bg-panel2 p-4">
+            <div className="text-xs text-muted">Sell/exit signals</div>
+            <div className="mt-1 font-mono text-2xl font-bold text-red">{s.sellSigCount}</div>
+          </div>
+          <div className="rounded-lg border border-border bg-panel2 p-4">
+            <div className="text-xs text-muted">Total with PnL</div>
+            <div className="mt-1 font-mono text-2xl font-bold">{s.tracked}</div>
+            <div className="mt-1 text-xs text-muted">
+              1h: {s.with1h} · 6h: {s.with6h} · 24h: {s.with24h}
+            </div>
+          </div>
         </div>
       </div>
     </div>
   );
 }
 
-function Hero({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
+function Hero({
+  label,
+  value,
+  sub,
+  accent
+}: {
+  label: string;
+  value: string;
+  sub?: string;
+  accent?: boolean;
+}) {
   return (
     <div className="rounded-xl border border-border bg-panel/50 p-4">
       <div className="text-[10px] uppercase tracking-wider text-muted">{label}</div>
@@ -141,6 +296,35 @@ function Hero({ label, value, accent }: { label: string; value: string; accent?:
         }`}
       >
         {value}
+      </div>
+      {sub && <div className="mt-0.5 text-[10px] text-muted">{sub}</div>}
+    </div>
+  );
+}
+
+function IntervalCard({
+  label,
+  avgPnl,
+  hitRate,
+  n,
+  accent
+}: {
+  label: string;
+  avgPnl: number | null;
+  hitRate: number | null;
+  n: number;
+  accent?: boolean;
+}) {
+  const pnlStr = fmtPnl(avgPnl);
+  const color = pnlColor(avgPnl);
+
+  return (
+    <div className={`rounded-lg border ${accent ? "border-accent/40" : "border-border"} bg-panel2 p-4`}>
+      <div className="text-[10px] uppercase tracking-wider text-muted">{label}</div>
+      <div className={`mt-1 font-mono text-2xl font-bold ${color}`}>{pnlStr}</div>
+      <div className="mt-1 text-xs text-muted">
+        {hitRate != null ? `${hitRate}% win` : "—"}
+        {n > 0 && <span className="ml-1">· {n} signals</span>}
       </div>
     </div>
   );

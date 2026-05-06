@@ -13,8 +13,8 @@ async function loadDiscovery() {
   const apiKey = process.env.BIRDEYE_API_KEY;
   if (!apiKey) return { candidates: [], trackedCount: 0 };
 
-  // Pull top traders from Birdeye gainers-losers leaderboard
-  const res = await fetch(`${BASE}/trader/gainers-losers?type=today&sort_by=PnL&sort_type=desc&offset=0&limit=50`, {
+  // Pull top traders from Birdeye gainers-losers leaderboard (max 10 per request on free tier)
+  const res = await fetch(`${BASE}/trader/gainers-losers?type=today&sort_by=PnL&sort_type=desc&offset=0&limit=10`, {
     headers: { "x-api-key": apiKey, "x-chain": "solana" },
     next: { revalidate: 300 }
   }).catch(() => null);

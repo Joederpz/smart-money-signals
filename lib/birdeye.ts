@@ -192,15 +192,32 @@ export async function walletTradeHistory(
     // Side from the asset leg's swap direction
     const side: "buy" | "sell" = asset.type_swap === "to" ? "buy" : "sell";
 
+    const amount = Math.abs(asset.ui_change_amount || asset.ui_amount || 0);
+    const priceUsd = asset.price;
+
+    // volume_usd is null on free tier — compute from amount × price as fallback,
+    // then try the quote leg (SOL/USDC) amount × price as last resort
+    let volumeUsd: number = s.volume_usd || 0;
+    if (!volumeUsd && amount && priceUsd) {
+      volumeUsd = amount * priceUsd;
+    }
+    if (!volumeUsd) {
+      const quoteLeg = QUOTE_TOKENS.has(s.quote.address) ? s.quote : s.base;
+      const quoteAmt = Math.abs(quoteLeg.ui_change_amount || quoteLeg.ui_amount || 0);
+      if (quoteAmt && quoteLeg.price) volumeUsd = quoteAmt * quoteLeg.price;
+    }
+
+    if (!volumeUsd && !amount) continue; // skip truly empty rows
+
     items.push({
       txHash: s.tx_hash,
       blockUnixTime: s.block_unix_time,
       side,
       tokenAddress: asset.address,
       tokenSymbol: asset.symbol,
-      amount: Math.abs(asset.ui_change_amount || asset.ui_amount || 0),
-      priceUsd: asset.price,
-      volumeUsd: s.volume_usd
+      amount,
+      priceUsd,
+      volumeUsd
     });
   }
   return { items };
@@ -218,4 +235,125 @@ export async function safeTokenOverview(address: string): Promise<TokenMeta | nu
       return null;
     }
   }
+}
+
+// ---- Additional Birdeye endpoints ----
+
+export type TokenSecurity = {
+  mintAuthority: string | null;
+  freezeAuthority: string | null;
+  isToken2022?: boolean;
+  mutableMetadata?: boolean;
+  transferFeeEnable?: boolean | null;
+  transferFeeData?: { newerTransferFee?: { transferFeeBasisPoints?: number } } | null;
+  top10HolderPercent?: number;
+  top10UserPercent?: number;
+  creatorAddress?: string | null;
+  creatorBalance?: number;
+  creationTx?: string;
+  creationTime?: number;
+  ownerAddress?: string | null;
+};
+
+export async function tokenSecurity(address: string): Promise<TokenSecurity> {
+  return get<TokenSecurity>("/defi/token_security", { address });
+}
+
+export type MarketInfo = {
+  address: string;
+  name: string;
+  source: string;
+  base: { address: string; symbol?: string; decimals?: number };
+  quote: { address: string; symbol?: string; decimals?: number };
+  liquidity?: number;
+  price?: number;
+  trade24h?: number;
+  trade24hChangePercent?: number;
+  volume24h?: number;
+  volume24hChangePercent?: number;
+};
+
+export async function tokenMarkets(
+  address: string,
+  limit = 5
+): Promise<{ items: MarketInfo[] }> {
+  return get<{ items: MarketInfo[] }>("/defi/v2/markets", { address, limit, sort_by: "liquidity", sort_type: "desc" });
+}
+
+export type TradeItem = {
+  txHash: string;
+  blockUnixTime: number;
+  side: "buy" | "sell";
+  price: number;
+  priceNative?: number;
+  volumeUsd: number;
+  from: { address: string; symbol?: string; decimals?: number; amount?: number; uiAmount?: number };
+  to: { address: string; symbol?: string; decimals?: number; amount?: number; uiAmount?: number };
+  source?: string;
+};
+
+export async function tokenTrades(
+  address: string,
+  limit = 20
+): Promise<{ items: TradeItem[] }> {
+  return get<{ items: TradeItem[] }>("/defi/v3/token/trade", { address, limit, sort_type: "desc" });
+}
+
+export async function multipleTokenPrices(
+  addresses: string[]
+): Promise<Record<string, { value: number; updateUnixTime?: number; liquidity?: number }>> {
+  if (!addresses.length) return {};
+  const list = addresses.slice(0, 100).join(","); // max 100
+  return get<Record<string, { value: number; updateUnixTime?: number; liquidity?: number }>>(
+    "/defi/multi_price",
+    { list_address: list }
+  );
+}
+
+export type TopTrader = {
+  address: string;
+  pnl?: number;
+  PnL?: number;
+  winRate?: number;
+  tradeCount?: number;
+  numTrade?: number;
+  volumeBuy?: number;
+  volumeSell?: number;
+};
+
+export async function topTraders(
+  type: "today" | "yesterday" | "weekly" | "monthly" = "today",
+  sortBy: "PnL" | "volume" = "PnL",
+  limit = 10  // Birdeye free tier: max 10 per call
+): Promise<{ items: TopTrader[] }> {
+  // Free tier caps at 10 — fetch in pages if more needed
+  const cap = Math.min(limit, 10);
+  const res = await get<{ items: TopTrader[] }>(
+    "/trader/gainers-losers",
+    { type, sort_by: sortBy, sort_type: "desc", offset: 0, limit: cap }
+  );
+  return res;
+}
+
+export type NewToken = {
+  address: string;
+  symbol?: string;
+  name?: string;
+  decimals?: number;
+  createdTime?: number;
+  liquidity?: number;
+  price?: number;
+  marketCap?: number;
+};
+
+export async function newTokens(
+  limit = 20,
+  minLiquidity = 1000
+): Promise<{ items: NewToken[] }> {
+  return get<{ items: NewToken[] }>("/defi/v3/token/new_listing", {
+    limit,
+    min_liquidity: minLiquidity,
+    time_to: Math.floor(Date.now() / 1000),
+    time_from: Math.floor(Date.now() / 1000) - 24 * 60 * 60
+  });
 }

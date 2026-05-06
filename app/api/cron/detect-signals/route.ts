@@ -3,7 +3,7 @@
  * Schedule every 2-5 min after poll-wallets.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { detectSignals, persistSignals, scoreSignal } from "@/lib/signals";
+import { detectSignals, detectTrendingSignals, persistSignals, scoreSignal } from "@/lib/signals";
 import { adminClient } from "@/lib/db";
 import { tgBroadcast, formatSignalMessage } from "@/lib/telegram";
 import { xPost, formatXSignal } from "@/lib/xpost";
@@ -14,14 +14,34 @@ export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
   const auth = req.headers.get("authorization");
-  if (process.env.CRON_SECRET && auth !== `Bearer ${process.env.CRON_SECRET}`) {
+  const cronOk = process.env.CRON_SECRET && auth === `Bearer ${process.env.CRON_SECRET}`;
+  const debugOk = process.env.DEBUG_KEY && auth === `Bearer ${process.env.DEBUG_KEY}`;
+  if (!cronOk && !debugOk && (process.env.CRON_SECRET || process.env.DEBUG_KEY)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  // Detect both buy and sell clusters in parallel
-  const [buyCandidates, sellCandidates] = await Promise.all([detectSignals("buy"), detectSignals("sell")]);
-  const [buyIds, sellIds] = await Promise.all([persistSignals(buyCandidates, "buy"), persistSignals(sellCandidates, "sell")]);
-  const ids = [...buyIds, ...sellIds];
+  // Detect both buy and sell clusters + trending overlay in parallel
+  const [buyCandidates, sellCandidates, trendingCandidates] = await Promise.all([
+    detectSignals("buy"),
+    detectSignals("sell"),
+    detectTrendingSignals()
+  ]);
+  console.log(`[detect-signals] buy=${buyCandidates.length} sell=${sellCandidates.length} trending=${trendingCandidates.length}`);
+  buyCandidates.forEach(c => console.log(`  BUY  ${c.token_symbol || c.token_address.slice(0,8)} buyers=${c.buyer_count} vol=$${Math.round(c.combined_volume_usd)}`));
+  sellCandidates.forEach(c => console.log(`  SELL ${c.token_symbol || c.token_address.slice(0,8)} sellers=${c.buyer_count} vol=$${Math.round(c.combined_volume_usd)}`));
+  trendingCandidates.forEach(c => console.log(`  TREND ${c.token_symbol || c.token_address.slice(0,8)} buyers=${c.buyer_count} vol=$${Math.round(c.combined_volume_usd)}`));
+
+  // Merge: trending candidates that aren't already in buy candidates
+  const buyAddresses = new Set(buyCandidates.map(c => c.token_address));
+  const newTrending = trendingCandidates.filter(c => !buyAddresses.has(c.token_address));
+
+  const [buyIds, sellIds, trendIds] = await Promise.all([
+    persistSignals(buyCandidates, "buy"),
+    persistSignals(sellCandidates, "sell"),
+    persistSignals(newTrending, "buy")  // trending signals stored as buy kind
+  ]);
+  console.log(`[detect-signals] persisted buy=${buyIds.length} sell=${sellIds.length} trend=${trendIds.length}`);
+  const ids = [...buyIds, ...sellIds, ...trendIds];
 
   // Post the new signals (highest score first)
   const sb = adminClient();

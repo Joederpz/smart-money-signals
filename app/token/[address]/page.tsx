@@ -1,7 +1,9 @@
 import { publicClient } from "@/lib/db";
-import { safeTokenOverview, ohlcv } from "@/lib/birdeye";
+import { safeTokenOverview, ohlcv, tokenSecurity } from "@/lib/birdeye";
+import { assessRisk } from "@/lib/risk";
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import Anthropic from "@anthropic-ai/sdk";
 import { PriceChart } from "@/components/PriceChart";
 import { Commentary } from "@/components/Commentary";
 import { Rotation } from "@/components/Rotation";
@@ -35,13 +37,85 @@ export async function generateMetadata({ params }: { params: Promise<{ address: 
 }
 
 async function getToken(address: string) {
-  const meta = await safeTokenOverview(address).catch(() => null);
-  let candles: any[] = [];
+  const [metaResult, candlesResult, secResult] = await Promise.allSettled([
+    safeTokenOverview(address),
+    ohlcv(address, "15m", 96),
+    tokenSecurity(address)
+  ]);
+  const meta = metaResult.status === "fulfilled" ? metaResult.value : null;
+  const candles = candlesResult.status === "fulfilled"
+    ? (candlesResult.value.items || []).map((c) => ({ t: c.unixTime * 1000, c: c.c }))
+    : [];
+  const security = secResult.status === "fulfilled" ? secResult.value : null;
+  return { meta, candles, security };
+}
+
+async function getTokenAiSummary(params: {
+  symbol: string;
+  name: string;
+  liquidity?: number | null;
+  marketCap?: number | null;
+  v24hUSD?: number | null;
+  priceChange24h?: number | null;
+  signalCount: number;
+  buyerCount: number;
+  totalBuyVol: number;
+  riskTier: string;
+  mintAuthActive: boolean;
+  freezeAuthActive: boolean;
+}): Promise<string> {
+  const prompt = `You are a sharp Solana on-chain analyst. Summarize this token for a trader in 2 sentences.
+
+Token: $${params.symbol} (${params.name})
+Liquidity: ${params.liquidity ? "$" + Math.round(params.liquidity).toLocaleString() : "unknown"}
+Market cap: ${params.marketCap ? "$" + Math.round(params.marketCap).toLocaleString() : "unknown"}
+24h volume: ${params.v24hUSD ? "$" + Math.round(params.v24hUSD).toLocaleString() : "unknown"}
+24h price change: ${params.priceChange24h != null ? params.priceChange24h.toFixed(1) + "%" : "unknown"}
+Smart money signals fired: ${params.signalCount}
+Tracked wallets that bought (24h): ${params.buyerCount}
+Their combined buy volume: $${Math.round(params.totalBuyVol).toLocaleString()}
+Risk tier: ${params.riskTier}
+Mint authority active: ${params.mintAuthActive ? "YES" : "no"}
+Freeze authority active: ${params.freezeAuthActive ? "YES" : "no"}
+
+Write 2 sentences: (1) what the smart money data and token fundamentals tell us, (2) overall verdict — is this worth a position? Be direct, use numbers, no hedging, no emoji.`;
+
   try {
-    const o = await ohlcv(address, "15m", 96);
-    candles = (o.items || []).map((c) => ({ t: c.unixTime * 1000, c: c.c }));
+    if (process.env.ANTHROPIC_API_KEY) {
+      const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+      const msg = await client.messages.create({
+        model: "claude-haiku-4-5-20251001",
+        max_tokens: 180,
+        messages: [{ role: "user", content: prompt }]
+      });
+      const block = msg.content[0];
+      if (block.type === "text" && block.text.trim()) return block.text.trim();
+    }
   } catch {}
-  return { meta, candles };
+
+  try {
+    if (process.env.GROQ_API_KEY) {
+      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: { authorization: `Bearer ${process.env.GROQ_API_KEY}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "llama-3.3-70b-versatile", max_tokens: 180, temperature: 0.3,
+          messages: [{ role: "user", content: prompt }]
+        })
+      });
+      if (res.ok) {
+        const j = await res.json() as { choices: Array<{ message: { content: string } }> };
+        const text = j.choices?.[0]?.message?.content?.trim();
+        if (text) return text;
+      }
+    }
+  } catch {}
+
+  // Rule-based fallback
+  if (params.signalCount === 0 && params.buyerCount === 0) {
+    return `No tracked smart-money wallets have bought $${params.symbol} in the last 24 hours, suggesting little elite-trader interest. ${params.riskTier === "rug" ? "The risk profile is concerning — thin liquidity and concentrated holders make this high-risk." : "Monitor for fresh wallet accumulation before entering."}`;
+  }
+  return `${params.buyerCount} tracked smart-money wallet${params.buyerCount === 1 ? "" : "s"} bought $${Math.round(params.totalBuyVol / 1000)}k of $${params.symbol} in the last 24 hours across ${params.signalCount} signal${params.signalCount === 1 ? "" : "s"}. ${params.riskTier === "safe" ? "Token structure looks clean — this is one of the stronger setups in the feed." : params.riskTier === "rug" ? "Despite wallet activity, rug-tier risk flags warrant caution." : "Treat as speculative; size accordingly."}`;
 }
 
 async function getSignalsForToken(address: string) {
@@ -73,13 +147,37 @@ async function getBuyersForToken(address: string) {
 
 export default async function TokenPage({ params }: { params: Promise<{ address: string }> }) {
   const { address } = await params;
-  const [{ meta, candles }, signals, buyers] = await Promise.all([
+  const [{ meta, candles, security }, signals, buyers] = await Promise.all([
     getToken(address),
     getSignalsForToken(address),
     getBuyersForToken(address)
   ]);
 
   if (!meta && signals.length === 0) notFound();
+
+  // Risk + AI summary
+  const mintAuthActive = !!(security?.mintAuthority);
+  const freezeAuthActive = !!(security?.freezeAuthority);
+  const risk = assessRisk({ liquidity: meta?.liquidity, v24hUSD: meta?.v24hUSD });
+  const totalBuyVol = buyers.reduce((s: number, b: any) => s + (b.volume_usd || 0), 0);
+
+  const aiSummary = await Promise.race([
+    getTokenAiSummary({
+      symbol: meta?.symbol || address.slice(0, 6),
+      name: meta?.name || "",
+      liquidity: meta?.liquidity,
+      marketCap: meta?.marketCap,
+      v24hUSD: meta?.v24hUSD,
+      priceChange24h: meta?.priceChange24hPercent,
+      signalCount: signals.length,
+      buyerCount: buyers.length,
+      totalBuyVol,
+      riskTier: risk.tier,
+      mintAuthActive,
+      freezeAuthActive
+    }),
+    new Promise<string>(r => setTimeout(() => r(""), 4000))
+  ]);
 
   const sym = meta?.symbol || address.slice(0, 6);
   const name = meta?.name || "";
@@ -140,6 +238,23 @@ export default async function TokenPage({ params }: { params: Promise<{ address:
         </div>
       </div>
 
+      {/* AI Token Summary */}
+      {aiSummary && (
+        <div className="relative glass overflow-hidden rounded-2xl border border-accent/20 p-5" style={{ background: "rgba(124,92,255,0.04)" }}>
+          <div className="absolute inset-x-0 top-0 h-px" style={{ background: "linear-gradient(90deg,transparent,#7c5cff55,transparent)" }} />
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent/20 text-sm text-accent">✦</div>
+            <div className="flex-1 min-w-0">
+              <div className="mb-1.5 flex items-center gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-accent">AI Summary</span>
+                <span className="text-[10px] text-muted">{process.env.ANTHROPIC_API_KEY ? "Claude" : process.env.GROQ_API_KEY ? "Groq" : "Rule-based"}</span>
+              </div>
+              <p className="text-sm leading-relaxed">{aiSummary}</p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {signals[0]?.id && <Commentary signalId={signals[0].id} />}
 
       {candles.length > 0 && (
@@ -154,7 +269,7 @@ export default async function TokenPage({ params }: { params: Promise<{ address:
       <div className="glass rounded-2xl p-4 text-center text-sm text-muted">
         <a
           href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(
-            `🚨 Smart Money Signal: $${meta?.symbol || address.slice(0, 6)} — multiple top Solana wallets just bought.`
+            `🚨 Smart Money Signal: $${meta?.symbol || address.slice(0, 6)} — multiple top Solana wallets just bought.\n\n#Birdeye #${meta?.symbol || address.slice(0, 6)} #Solana`
           )}&url=${encodeURIComponent(`https://smart-money-sol.vercel.app/token/${address}`)}`}
           target="_blank"
           className="inline-flex items-center gap-2 rounded-md border border-border bg-panel px-4 py-2 hover:border-accent hover:text-text"

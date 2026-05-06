@@ -240,8 +240,8 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
       continue;
     }
 
-    // Dedupe: skip if we already emitted a same-kind signal for this token in last hour
-    const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    // Dedupe: skip if we already emitted a same-kind signal for this token in last 6 hours
+    const since = new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString();
     const { data: dup } = await sb
       .from("signals")
       .select("id")

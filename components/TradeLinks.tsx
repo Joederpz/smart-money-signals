@@ -39,6 +39,24 @@ const TOOLS: Tool[] = [
   }
 ];
 
+export function PrimaryBuyButton({ tokenAddress, symbol }: { tokenAddress: string; symbol?: string | null }) {
+  const sym = symbol ? `$${symbol}` : "this token";
+  return (
+    <a
+      href={`https://jup.ag/swap/SOL-${tokenAddress}`}
+      target="_blank"
+      rel="noreferrer"
+      onClick={(e) => e.stopPropagation()}
+      className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-green to-accent2 px-4 py-2 text-sm font-bold text-bg hover:opacity-90"
+    >
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M5 12l4-4v3h10v2H9v3z" transform="rotate(-90 12 12)" />
+      </svg>
+      Buy {sym}
+    </a>
+  );
+}
+
 export function TradeLinks({ tokenAddress, compact }: { tokenAddress: string; compact?: boolean }) {
   if (compact) {
     return (

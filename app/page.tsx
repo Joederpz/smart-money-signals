@@ -15,10 +15,31 @@ async function getRecentSignals() {
   if (!sb) return [];
   const { data } = await sb
     .from("signals")
-    .select("*")
+    .select("*, peak_pct")
     .order("detected_at", { ascending: false })
-    .limit(50);
-  return data || [];
+    .limit(100);
+
+  // Deduplicate: show max 1 signal per token (most recent), but carry forward the best peak_pct
+  const bestPeak = new Map<string, number>();
+  for (const s of data || []) {
+    if (s.peak_pct != null) {
+      const existing = bestPeak.get(s.token_address);
+      if (existing == null || s.peak_pct > existing) {
+        bestPeak.set(s.token_address, s.peak_pct);
+      }
+    }
+  }
+  const seen = new Set<string>();
+  return (data || []).filter((s: any) => {
+    if (seen.has(s.token_address)) return false;
+    seen.add(s.token_address);
+    // Attach the best peak across all signals for this token
+    const bp = bestPeak.get(s.token_address);
+    if (bp != null && (s.peak_pct == null || bp > s.peak_pct)) {
+      s.peak_pct = bp;
+    }
+    return true;
+  }).slice(0, 30);
 }
 
 async function getStats() {

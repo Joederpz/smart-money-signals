@@ -48,6 +48,16 @@ create table if not exists signals (
 );
 -- Migration for existing tables: add kind if missing
 alter table signals add column if not exists kind text not null default 'buy';
+-- Performance snapshots (run this migration in Supabase SQL editor)
+alter table signals add column if not exists price_1h numeric;
+alter table signals add column if not exists price_6h numeric;
+alter table signals add column if not exists price_24h numeric;
+alter table signals add column if not exists pnl_1h_pct numeric;
+alter table signals add column if not exists pnl_6h_pct numeric;
+alter table signals add column if not exists pnl_24h_pct numeric;
+alter table signals add column if not exists snapshot_1h_at timestamptz;
+alter table signals add column if not exists snapshot_6h_at timestamptz;
+alter table signals add column if not exists snapshot_24h_at timestamptz;
 create index if not exists signals_detected_idx on signals (detected_at desc);
 create index if not exists signals_token_idx on signals (token_address);
 create index if not exists signals_score_idx on signals (score desc);

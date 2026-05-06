@@ -5,6 +5,21 @@ import { assessRisk, tierColor, tierLabel } from "@/lib/risk";
 import { QuickActions } from "./QuickActions";
 import { InfoTip } from "./Tooltip";
 
+function MiniBuyButton({ tokenAddress, sym }: { tokenAddress: string; sym: string }) {
+  return (
+    <a
+      href={`https://jup.ag/swap/SOL-${tokenAddress}`}
+      target="_blank"
+      rel="noreferrer"
+      onClick={(e) => e.stopPropagation()}
+      title={`Buy $${sym} on Jupiter`}
+      className="inline-flex items-center gap-1 rounded-md bg-gradient-to-r from-green to-accent2 px-2.5 py-1 text-[11px] font-bold text-bg hover:opacity-90"
+    >
+      Buy
+    </a>
+  );
+}
+
 function ShareButton({ id, sym, score }: { id: number; sym: string; score: number }) {
   function share() {
     const url = `https://smart-money-sol.vercel.app/signal/${id}`;
@@ -42,6 +57,11 @@ type Signal = {
   price_at_signal: number | null;
   price_now: number | null;
   pnl_pct: number | null;
+  pnl_1h_pct?: number | null;
+  pnl_6h_pct?: number | null;
+  pnl_24h_pct?: number | null;
+  peak_pct?: number | null;
+  kind?: string | null;
   meta: any;
 };
 
@@ -124,22 +144,83 @@ export function SignalCard({ s }: { s: Signal }) {
         <Stat label="Mkt Cap" value={mcap} />
       </div>
 
-      <div className="relative z-10 mt-4 flex items-center justify-between border-t border-border/50 pt-3 text-xs">
-        <span className="text-muted">{formatDistanceToNow(new Date(s.detected_at))} ago</span>
-        <div className="flex items-center gap-3">
-          {s.pnl_pct != null ? (
-            <span className={`flex items-center gap-1 font-mono font-semibold ${pnlColor(s.pnl_pct)}`}>
-              <span>{s.pnl_pct > 0 ? "▲" : s.pnl_pct < 0 ? "▼" : "—"}</span>
-              <span>
-                {s.pnl_pct > 0 ? "+" : ""}
-                {s.pnl_pct.toFixed(1)}%
-              </span>
+      {/* Buyer rank badges */}
+      {s.meta?.buyerRanks && Array.isArray(s.meta.buyerRanks) && s.meta.buyerRanks.length > 0 && (
+        <div className="relative z-10 mt-2 flex flex-wrap gap-1">
+          {(s.meta.buyerRanks as number[]).slice(0, 5).map((rank: number, i: number) => (
+            <span
+              key={i}
+              className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                rank <= 10 ? "bg-green/20 text-green" :
+                rank <= 30 ? "bg-accent2/20 text-accent2" :
+                rank <= 60 ? "bg-accent/20 text-accent" :
+                "bg-panel2 text-muted"
+              }`}
+            >
+              #{rank}
             </span>
-          ) : (
-            <span className="text-muted">tracking…</span>
-          )}
-          <ShareButton id={s.id} sym={sym} score={s.score} />
-          <QuickActions tokenAddress={s.token_address} symbol={s.token_symbol} signalId={s.id} />
+          ))}
+        </div>
+      )}
+
+      <div className="relative z-10 mt-4 border-t border-border/50 pt-3">
+        {/* Interval PnL row */}
+        {(s.pnl_1h_pct != null || s.pnl_6h_pct != null || s.pnl_24h_pct != null) && (
+          <div className="mb-2 flex gap-3 text-xs">
+            {s.pnl_1h_pct != null && (
+              <span className={`font-mono ${pnlColor(s.pnl_1h_pct)}`}>
+                1h {s.pnl_1h_pct > 0 ? "+" : ""}{s.pnl_1h_pct.toFixed(1)}%
+              </span>
+            )}
+            {s.pnl_6h_pct != null && (
+              <span className={`font-mono ${pnlColor(s.pnl_6h_pct)}`}>
+                6h {s.pnl_6h_pct > 0 ? "+" : ""}{s.pnl_6h_pct.toFixed(1)}%
+              </span>
+            )}
+            {s.pnl_24h_pct != null && (
+              <span className={`font-mono font-semibold ${pnlColor(s.pnl_24h_pct)}`}>
+                24h {s.pnl_24h_pct > 0 ? "+" : ""}{s.pnl_24h_pct.toFixed(1)}%
+              </span>
+            )}
+          </div>
+        )}
+        <div className="flex items-center justify-between text-xs">
+          <div className="flex items-center gap-2">
+            <span className="text-muted">{formatDistanceToNow(new Date(s.detected_at))} ago</span>
+            {s.kind === "sell" && (
+              <span className="rounded-full bg-red/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-red">exit</span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {/* Peak badge — shown when peak is meaningfully above current price */}
+            {s.peak_pct != null && s.peak_pct > 5 && (s.pnl_pct == null || s.peak_pct > (s.pnl_pct ?? 0) + 10) && (
+              <span
+                className="flex items-center gap-1 rounded-md border border-green/30 bg-green/10 px-2 py-0.5 font-mono text-xs font-semibold text-green"
+                title={`Peak return since signal: +${s.peak_pct.toFixed(1)}%`}
+              >
+                🏔 +{s.peak_pct.toFixed(0)}%
+              </span>
+            )}
+            {s.pnl_pct != null ? (
+              <span
+                className={`flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-sm font-bold ${
+                  s.pnl_pct > 5 ? "bg-green/15 text-green" :
+                  s.pnl_pct > 0 ? "bg-green/10 text-green" :
+                  s.pnl_pct < -5 ? "bg-red/15 text-red" :
+                  s.pnl_pct < 0 ? "bg-red/10 text-red" :
+                  "bg-panel2 text-muted"
+                }`}
+              >
+                <span>{s.pnl_pct > 0 ? "▲" : s.pnl_pct < 0 ? "▼" : "—"}</span>
+                <span>{s.pnl_pct > 0 ? "+" : ""}{s.pnl_pct.toFixed(1)}%</span>
+              </span>
+            ) : (
+              <span className="text-[10px] text-muted italic">tracking…</span>
+            )}
+            {s.kind !== "sell" && <MiniBuyButton tokenAddress={s.token_address} sym={sym} />}
+            <ShareButton id={s.id} sym={sym} score={s.score} />
+            <QuickActions tokenAddress={s.token_address} symbol={s.token_symbol} signalId={s.id} />
+          </div>
         </div>
       </div>
     </div>

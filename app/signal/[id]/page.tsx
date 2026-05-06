@@ -4,11 +4,11 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { SignalReplay } from "@/components/SignalReplay";
 import { Commentary } from "@/components/Commentary";
-import { TradeLinks } from "@/components/TradeLinks";
+import { TradeLinks, PrimaryBuyButton } from "@/components/TradeLinks";
 import { assessRisk, tierColor, tierLabel } from "@/lib/risk";
 import { formatDistanceToNow } from "date-fns";
 
-export const revalidate = 120;
+export const revalidate = 30;
 
 async function getSignal(id: number) {
   const sb = publicClient();
@@ -27,14 +27,36 @@ async function getBuyers(signal: any) {
   return (data || []).sort((a: any, b: any) => (a.rank || 9999) - (b.rank || 9999));
 }
 
+async function getTokenSecurity(address: string): Promise<any> {
+  const apiKey = process.env.BIRDEYE_API_KEY;
+  if (!apiKey) return null;
+  try {
+    const res = await fetch(
+      `https://public-api.birdeye.so/defi/token_security?address=${address}`,
+      { headers: { "x-api-key": apiKey, "x-chain": "solana" }, next: { revalidate: 300 } }
+    );
+    if (!res.ok) return null;
+    const json = await res.json();
+    return json?.data || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const sb = publicClient();
   if (!sb) return {};
-  const { data: s } = await sb.from("signals").select("token_symbol, score, buyer_count, pnl_pct").eq("id", parseInt(id)).single();
+  const { data: s } = await sb
+    .from("signals")
+    .select("token_symbol, score, buyer_count, pnl_pct, pnl_1h_pct, pnl_6h_pct, pnl_24h_pct")
+    .eq("id", parseInt(id))
+    .single();
   if (!s) return {};
   const sym = s.token_symbol || "TOKEN";
-  const pnl = s.pnl_pct != null ? ` · ${s.pnl_pct > 0 ? "+" : ""}${s.pnl_pct.toFixed(1)}%` : "";
+  // Use best available PnL for meta
+  const pnlVal = s.pnl_24h_pct ?? s.pnl_6h_pct ?? s.pnl_1h_pct ?? s.pnl_pct;
+  const pnl = pnlVal != null ? ` · ${pnlVal > 0 ? "+" : ""}${pnlVal.toFixed(1)}%` : "";
   const title = `$${sym} — Smart Money Signal · score ${Math.round(s.score)}${pnl}`;
   const desc = `${s.buyer_count} top-PnL Solana wallets bought $${sym}. See the full backtest.`;
   return {
@@ -45,17 +67,23 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   };
 }
 
+function fmtPnl(v: number | null | undefined) {
+  if (v == null) return null;
+  return `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
+}
+
 export default async function SignalReplayPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const signal = await getSignal(parseInt(id));
   if (!signal) notFound();
 
-  const [meta, buyers] = await Promise.all([
+  const [meta, buyers, security] = await Promise.all([
     safeTokenOverview(signal.token_address).catch(() => null),
-    getBuyers(signal)
+    getBuyers(signal),
+    getTokenSecurity(signal.token_address)
   ]);
 
-  // Pull OHLCV from -6h to +24h around the signal time, 15m candles
+  // OHLCV chart data
   const signalTime = new Date(signal.detected_at).getTime();
   let candles: { unixTime: number; o: number; h: number; l: number; c: number; v: number }[] = [];
   try {
@@ -70,8 +98,8 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
     v24hUSD: signal.meta?.v24hUSD
   });
 
-  // Compute interval PnLs from OHLCV
-  function pnlAt(deltaMs: number): number | null {
+  // Prefer DB snapshots, fall back to OHLCV interpolation
+  function ohlcvPnl(deltaMs: number): number | null {
     const target = signalTime + deltaMs;
     if (!candles.length || !signal.price_at_signal) return null;
     const c = candles.find((c) => c.unixTime * 1000 >= target);
@@ -79,60 +107,139 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
     return ((c.c - signal.price_at_signal) / signal.price_at_signal) * 100;
   }
 
+  const H1 = 60 * 60 * 1000;
   const pnls = {
-    "1h": pnlAt(60 * 60 * 1000),
-    "6h": pnlAt(6 * 60 * 60 * 1000),
-    "24h": pnlAt(24 * 60 * 60 * 1000),
+    "1h": signal.pnl_1h_pct ?? ohlcvPnl(H1),
+    "6h": signal.pnl_6h_pct ?? ohlcvPnl(6 * H1),
+    "24h": signal.pnl_24h_pct ?? ohlcvPnl(24 * H1),
     now: signal.pnl_pct
   };
 
+  // Has each interval snapshot been taken yet?
+  const ageMs = Date.now() - signalTime;
+  const has1h = ageMs >= H1;
+  const has6h = ageMs >= 6 * H1;
+  const has24h = ageMs >= 24 * H1;
+
   return (
     <div className="space-y-6">
+      {/* Header */}
       <div className="glass rounded-2xl p-6">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <Link href={`/token/${signal.token_address}`} className="text-3xl font-bold hover:text-accent">
-              ${sym}
-            </Link>
-            {signal.token_name && <span className="ml-2 text-muted">{signal.token_name}</span>}
-            <div className="mt-2 flex items-center gap-2">
+            <div className="flex items-center gap-3">
+              <Link href={`/token/${signal.token_address}`} className="text-3xl font-bold hover:text-accent">
+                ${sym}
+              </Link>
+              {signal.token_name && <span className="text-muted">{signal.token_name}</span>}
               <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${tierColor(risk.tier)} border-current/30`}>
                 {tierLabel(risk.tier)}
               </span>
-              <span className="text-xs text-muted">
-                Signal fired {formatDistanceToNow(new Date(signal.detected_at))} ago
-              </span>
+              {signal.kind === "sell" && (
+                <span className="rounded-full bg-red/20 px-2 py-0.5 text-[10px] font-bold text-red">EXIT</span>
+              )}
+            </div>
+            <div className="mt-2 flex flex-wrap gap-3 text-sm text-muted">
+              <span>Signal fired {formatDistanceToNow(new Date(signal.detected_at))} ago</span>
+              <span>·</span>
+              <span>{signal.buyer_count} smart wallets</span>
+              {signal.combined_volume_usd > 0 && (
+                <>
+                  <span>·</span>
+                  <span>${Math.round(signal.combined_volume_usd).toLocaleString()} volume</span>
+                </>
+              )}
             </div>
           </div>
-          <div className="text-right">
-            <div className="font-mono text-3xl font-bold text-accent">{Math.round(signal.score)}</div>
-            <div className="text-[10px] uppercase tracking-wider text-muted">score</div>
+          <div className="flex flex-col items-end gap-3">
+            <div className="text-right">
+              <div className="font-mono text-4xl font-bold text-accent">{Math.round(signal.score)}</div>
+              <div className="text-[10px] uppercase tracking-wider text-muted">score</div>
+            </div>
+            {signal.kind !== "sell" && (
+              <PrimaryBuyButton tokenAddress={signal.token_address} symbol={signal.token_symbol} />
+            )}
           </div>
         </div>
+
+        {/* Token stats row */}
+        {meta && (
+          <div className="mt-4 grid grid-cols-2 gap-2 border-t border-border pt-4 text-sm md:grid-cols-5">
+            {meta.price != null && (
+              <div>
+                <div className="text-[10px] uppercase text-muted">Price now</div>
+                <div className="font-mono font-semibold">${meta.price < 0.001 ? meta.price.toExponential(2) : meta.price.toFixed(6)}</div>
+              </div>
+            )}
+            {signal.price_at_signal != null && (
+              <div>
+                <div className="text-[10px] uppercase text-muted">At signal</div>
+                <div className="font-mono font-semibold text-muted">${signal.price_at_signal < 0.001 ? signal.price_at_signal.toExponential(2) : signal.price_at_signal.toFixed(6)}</div>
+              </div>
+            )}
+            {meta.liquidity != null && (
+              <div>
+                <div className="text-[10px] uppercase text-muted">Liquidity</div>
+                <div className="font-mono font-semibold">{meta.liquidity >= 1e6 ? `$${(meta.liquidity/1e6).toFixed(1)}M` : `$${(meta.liquidity / 1000).toFixed(0)}k`}</div>
+              </div>
+            )}
+            {meta.marketCap != null && (
+              <div>
+                <div className="text-[10px] uppercase text-muted">Market cap</div>
+                <div className="font-mono font-semibold">
+                  {meta.marketCap >= 1e6 ? `$${(meta.marketCap / 1e6).toFixed(1)}M` : `$${(meta.marketCap / 1000).toFixed(0)}k`}
+                </div>
+              </div>
+            )}
+            {meta.v24hUSD != null && (
+              <div>
+                <div className="text-[10px] uppercase text-muted">24h volume</div>
+                <div className="font-mono font-semibold">
+                  {meta.v24hUSD >= 1e6 ? `$${(meta.v24hUSD / 1e6).toFixed(1)}M` : `$${(meta.v24hUSD / 1000).toFixed(0)}k`}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
+      {/* Performance receipts */}
       <div className="glass rounded-2xl p-6">
-        <h2 className="mb-4 text-lg font-semibold">Performance receipts</h2>
+        <h2 className="mb-1 text-lg font-semibold">Performance receipts</h2>
+        <p className="mb-4 text-xs text-muted">
+          Measured from signal price (${signal.price_at_signal != null ? signal.price_at_signal.toExponential(4) : "—"}).
+        </p>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <PnlTile label="1h after" value={pnls["1h"]} />
-          <PnlTile label="6h after" value={pnls["6h"]} />
-          <PnlTile label="24h after" value={pnls["24h"]} />
+          <PnlTile label="1h after" value={pnls["1h"]} pending={!has1h} />
+          <PnlTile label="6h after" value={pnls["6h"]} pending={!has6h} />
+          <PnlTile label="24h after" value={pnls["24h"]} pending={!has24h} />
           <PnlTile label="Now" value={pnls.now} highlight />
         </div>
       </div>
 
+      {/* Chart */}
       <div className="glass rounded-2xl p-6">
-        <h2 className="mb-4 text-lg font-semibold">Price action with signal marker</h2>
+        <h2 className="mb-4 text-lg font-semibold">Price action</h2>
         <SignalReplay candles={candles} signalTime={signalTime} priceAtSignal={signal.price_at_signal} />
       </div>
 
       <Commentary signalId={signal.id} />
 
+      {/* Security info */}
+      {security && (
+        <div className="glass rounded-2xl p-6">
+          <h2 className="mb-4 text-lg font-semibold">Token security</h2>
+          <SecurityPanel sec={security} topHolderPct={signal.meta?.topHolderPct} />
+        </div>
+      )}
+
+      {/* Trade links */}
       <div className="glass rounded-2xl p-6">
         <div className="mb-3 text-xs uppercase tracking-wider text-muted">Trade ${sym}</div>
         <TradeLinks tokenAddress={signal.token_address} />
       </div>
 
+      {/* Buyers */}
       <div className="glass rounded-2xl p-6">
         <h2 className="mb-4 text-lg font-semibold">Who bought ({buyers.length})</h2>
         <ul className="space-y-2 text-sm">
@@ -145,8 +252,11 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
                 </div>
               </Link>
               <div className="text-right text-xs">
-                <div className="font-mono text-text">#{w.rank}</div>
+                <div className="font-mono font-semibold text-text">#{w.rank || "?"}</div>
                 <div className="font-mono text-muted">{Math.round((w.win_rate || 0) * 100)}% win</div>
+                <div className="font-mono text-muted text-[10px]">
+                  ${Math.round(w.pnl_30d_usd || 0).toLocaleString()} 30d
+                </div>
               </div>
             </li>
           ))}
@@ -156,13 +266,76 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
   );
 }
 
-function PnlTile({ label, value, highlight }: { label: string; value: number | null; highlight?: boolean }) {
-  const color = value == null ? "text-muted" : value > 0 ? "text-green" : value < 0 ? "text-red" : "text-muted";
+function PnlTile({
+  label,
+  value,
+  highlight,
+  pending
+}: {
+  label: string;
+  value: number | null | undefined;
+  highlight?: boolean;
+  pending?: boolean;
+}) {
+  const v = value ?? null;
+  const color = v == null ? "text-muted" : v > 0 ? "text-green" : v < 0 ? "text-red" : "text-muted";
+  const bgColor = v == null ? "" : v > 10 ? "bg-green/10" : v > 0 ? "bg-green/5" : v < -10 ? "bg-red/10" : v < 0 ? "bg-red/5" : "";
+  const barWidth = v == null ? 0 : Math.min(100, Math.abs(v) * 2);
+  const barColor = v != null && v > 0 ? "bg-green" : "bg-red";
+
   return (
-    <div className={`rounded-lg border ${highlight ? "border-accent/40" : "border-border"} bg-panel2 p-3`}>
+    <div className={`rounded-lg border ${highlight ? "border-accent/40" : "border-border"} ${bgColor} bg-panel2 p-3 overflow-hidden relative`}>
       <div className="text-[10px] uppercase tracking-wider text-muted">{label}</div>
       <div className={`mt-1 font-mono text-xl font-bold ${color}`}>
-        {value == null ? "—" : `${value > 0 ? "+" : ""}${value.toFixed(1)}%`}
+        {pending && v == null ? (
+          <span className="text-sm text-muted italic">pending…</span>
+        ) : v == null ? (
+          "—"
+        ) : (
+          `${v > 0 ? "+" : ""}${v.toFixed(1)}%`
+        )}
+      </div>
+      {v != null && (
+        <div className="mt-1.5 h-1 w-full rounded-full bg-border/50">
+          <div
+            className={`h-1 rounded-full ${barColor} transition-all`}
+            style={{ width: `${barWidth}%` }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SecurityPanel({ sec, topHolderPct }: { sec: any; topHolderPct?: number | null }) {
+  const checks = [
+    { label: "Mint authority", ok: !sec.mintAuthority, value: sec.mintAuthority ? "⚠ Active" : "✓ Disabled" },
+    { label: "Freeze authority", ok: !sec.freezeAuthority, value: sec.freezeAuthority ? "⚠ Active" : "✓ Disabled" },
+    { label: "Mutable metadata", ok: !sec.mutableMetadata, value: sec.mutableMetadata ? "⚠ Mutable" : "✓ Immutable" },
+    {
+      label: "Top 10 holders",
+      ok: topHolderPct == null || topHolderPct < 80,
+      value: topHolderPct != null ? `${topHolderPct.toFixed(0)}%` : "—"
+    }
+  ];
+
+  const risks = checks.filter((c) => !c.ok);
+
+  return (
+    <div className="space-y-2">
+      {risks.length === 0 && (
+        <div className="rounded-lg bg-green/10 px-4 py-2 text-sm text-green">No major security risks detected</div>
+      )}
+      {risks.length > 0 && (
+        <div className="rounded-lg bg-red/10 px-4 py-2 text-sm text-red">{risks.length} risk flag(s) detected</div>
+      )}
+      <div className="grid grid-cols-2 gap-2 pt-2 md:grid-cols-4">
+        {checks.map((c) => (
+          <div key={c.label} className={`rounded-lg border p-3 ${c.ok ? "border-green/30 bg-green/5" : "border-red/30 bg-red/5"}`}>
+            <div className="text-[10px] uppercase tracking-wider text-muted">{c.label}</div>
+            <div className={`mt-1 text-sm font-semibold ${c.ok ? "text-green" : "text-red"}`}>{c.value}</div>
+          </div>
+        ))}
       </div>
     </div>
   );

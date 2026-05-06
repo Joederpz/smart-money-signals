@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const raw = await trendingTokens(50, 0);
+    const raw = await trendingTokens(20, 0);
     const tokens: any[] = (raw as any).items ?? (raw as any).tokens ?? [];
 
     if (!tokens.length) {

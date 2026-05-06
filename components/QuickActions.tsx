@@ -20,8 +20,9 @@ export function QuickActions({
     setTimeout(() => setCopied(false), 1200);
   }
 
+  const sym = symbol || tokenAddress.slice(0, 6);
   const tweetText = encodeURIComponent(
-    `🚨 Smart Money Signal: $${symbol || tokenAddress.slice(0, 6)} — multiple top Solana wallets just bought.`
+    `🚨 Smart Money Signal: $${sym} — multiple top Solana wallets just bought.\n\n#Birdeye #${sym} #Solana`
   );
   const tweetUrl = encodeURIComponent(
     `https://smart-money-sol.vercel.app/${signalId ? `signal/${signalId}` : `token/${tokenAddress}`}`
