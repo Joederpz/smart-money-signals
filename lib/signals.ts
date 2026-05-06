@@ -219,11 +219,16 @@ export async function detectTrendingSignals(): Promise<SignalCandidate[]> {
 }
 
 export function scoreSignal(c: SignalCandidate): number {
+  // buyer_weight: sum of 1/sqrt(rank) — rank 1 = 1.0, rank 10 = 0.32, rank 50 = 0.14, rank 100 = 0.10
   const buyerWeight = c.buyer_ranks.reduce((s, r) => s + 1 / Math.sqrt(Math.max(1, r)), 0);
+  // Bonus: extra weight if top buyer is elite (rank ≤ 10)
+  const eliteBonus = c.buyer_ranks.some((r) => r <= 10) ? 1.5 : c.buyer_ranks.some((r) => r <= 25) ? 0.75 : 0;
+  // volume_weight: logarithmic, $1k → 0.6, $10k → 0.8, $100k → 1.0
   const volumeWeight = Math.log10(1 + c.combined_volume_usd) / 5;
+  // recency: decays over 30 min — signals older than 1h score < 0.33
   const minsSince = (Date.now() - c.first_buy_time.getTime()) / 60000;
   const recencyWeight = 1 / (1 + minsSince / 30);
-  const raw = 25 * buyerWeight + 25 * volumeWeight + 50 * recencyWeight;
+  const raw = 30 * (buyerWeight + eliteBonus) + 20 * volumeWeight + 50 * recencyWeight;
   return Math.max(0, Math.min(100, raw));
 }
 
@@ -282,6 +287,19 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
       const total = h.items.reduce((s, x) => s + (x.uiAmount || 0), 0);
       topHolderPct = total > 0 ? (top / total) * 100 : null;
     } catch {}
+
+    // Rug filter: skip if top 10 wallets hold >60% of supply (high concentration = rug risk)
+    if (topHolderPct != null && topHolderPct > 60) {
+      console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} topHolderPct=${topHolderPct.toFixed(1)}% > 60% (rug risk)`);
+      continue;
+    }
+
+    // Quality gate: require at least one buyer in the top 40 wallets
+    const hasTopBuyer = c.buyer_ranks.some((r) => r <= 40);
+    if (!hasTopBuyer) {
+      console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} no top-40 wallet in buyers (ranks: ${c.buyer_ranks.join(",")})`);
+      continue;
+    }
 
     const { data, error } = await sb
       .from("signals")
