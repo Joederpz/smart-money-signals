@@ -10,7 +10,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { adminClient } from "@/lib/db";
-import { walletTradeHistory } from "@/lib/birdeye";
+import { walletTradeHistoryBest } from "@/lib/birdeye";
 import { computePnL } from "@/lib/pnl";
 
 export const dynamic = "force-dynamic";
@@ -69,7 +69,7 @@ export async function GET(req: NextRequest) {
     const w = wallets[i];
     if (i > 0) await sleep(DELAY_MS);
     try {
-      const hist = await walletTradeHistory(w.address, { limit: 100, after_time: since });
+      const hist = await walletTradeHistoryBest(w.address, { limit: 100, after_time: since });
       const trades = hist.items || [];
 
       // Insert trades (idempotent via unique constraint)

@@ -5,7 +5,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { adminClient } from "@/lib/db";
-import { walletTradeHistory } from "@/lib/birdeye";
+import { walletTradeHistoryBest } from "@/lib/birdeye";
 import { computePnL } from "@/lib/pnl";
 
 export const dynamic = "force-dynamic";
@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
   const since = Math.floor((Date.now() - 7 * 24 * 60 * 60 * 1000) / 1000); // 7 days
 
   try {
-    const hist = await walletTradeHistory(address, { limit: 100, after_time: since });
+    const hist = await walletTradeHistoryBest(address, { limit: 100, after_time: since });
     const trades = hist.items || [];
 
     if (trades.length) {

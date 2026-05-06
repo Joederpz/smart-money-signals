@@ -3,7 +3,7 @@
  * Schedule every 2-5 min after poll-wallets.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { detectSignals, detectTrendingSignals, persistSignals, scoreSignal } from "@/lib/signals";
+import { detectSignals, detectTrendingSignals, detectEliteSignals, persistSignals, scoreSignal } from "@/lib/signals";
 import { adminClient } from "@/lib/db";
 import { tgBroadcast, formatSignalMessage } from "@/lib/telegram";
 import { xPost, formatXSignal } from "@/lib/xpost";
@@ -20,28 +20,30 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  // Detect both buy and sell clusters + trending overlay in parallel
-  const [buyCandidates, sellCandidates, trendingCandidates] = await Promise.all([
+  // Detect clusters, elite single-wallet, sells, and trending in parallel
+  const [buyCandidates, sellCandidates, trendingCandidates, eliteCandidates] = await Promise.all([
     detectSignals("buy"),
     detectSignals("sell"),
-    detectTrendingSignals()
+    detectTrendingSignals(),
+    detectEliteSignals()
   ]);
-  console.log(`[detect-signals] buy=${buyCandidates.length} sell=${sellCandidates.length} trending=${trendingCandidates.length}`);
-  buyCandidates.forEach(c => console.log(`  BUY  ${c.token_symbol || c.token_address.slice(0,8)} buyers=${c.buyer_count} vol=$${Math.round(c.combined_volume_usd)}`));
-  sellCandidates.forEach(c => console.log(`  SELL ${c.token_symbol || c.token_address.slice(0,8)} sellers=${c.buyer_count} vol=$${Math.round(c.combined_volume_usd)}`));
-  trendingCandidates.forEach(c => console.log(`  TREND ${c.token_symbol || c.token_address.slice(0,8)} buyers=${c.buyer_count} vol=$${Math.round(c.combined_volume_usd)}`));
+  console.log(`[detect-signals] buy=${buyCandidates.length} sell=${sellCandidates.length} trending=${trendingCandidates.length} elite=${eliteCandidates.length}`);
+  buyCandidates.forEach(c => console.log(`  BUY   ${c.token_symbol || c.token_address.slice(0,8)} buyers=${c.buyer_count} ranks=[${c.buyer_ranks}] vol=$${Math.round(c.combined_volume_usd)}`));
+  eliteCandidates.forEach(c => console.log(`  ELITE ${c.token_symbol || c.token_address.slice(0,8)} rank=${c.buyer_ranks[0]} vol=$${Math.round(c.combined_volume_usd)}`));
 
-  // Merge: trending candidates that aren't already in buy candidates
+  // Merge: elite & trending that aren't already in buy candidates
   const buyAddresses = new Set(buyCandidates.map(c => c.token_address));
   const newTrending = trendingCandidates.filter(c => !buyAddresses.has(c.token_address));
+  const newElite = eliteCandidates.filter(c => !buyAddresses.has(c.token_address));
 
-  const [buyIds, sellIds, trendIds] = await Promise.all([
+  const [buyIds, sellIds, trendIds, eliteIds] = await Promise.all([
     persistSignals(buyCandidates, "buy"),
     persistSignals(sellCandidates, "sell"),
-    persistSignals(newTrending, "buy")  // trending signals stored as buy kind
+    persistSignals(newTrending, "buy"),
+    persistSignals(newElite, "buy")
   ]);
-  console.log(`[detect-signals] persisted buy=${buyIds.length} sell=${sellIds.length} trend=${trendIds.length}`);
-  const ids = [...buyIds, ...sellIds, ...trendIds];
+  console.log(`[detect-signals] persisted buy=${buyIds.length} sell=${sellIds.length} trend=${trendIds.length} elite=${eliteIds.length}`);
+  const ids = [...buyIds, ...sellIds, ...trendIds, ...eliteIds];
 
   // Post the new signals (highest score first)
   const sb = adminClient();

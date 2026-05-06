@@ -223,6 +223,124 @@ export async function walletTradeHistory(
   return { items };
 }
 
+/**
+ * Helius Enhanced Transaction API — alternative to Birdeye /trader/txs
+ * for wallet swap history. Free tier: 1M credits/month (vs Birdeye's compute-unit cap).
+ * Falls back to Birdeye automatically if HELIUS_API_KEY is not set.
+ *
+ * Docs: https://docs.helius.dev/enhanced-transactions-api/parsed-transaction-history
+ */
+const HELIUS_BASE = "https://api.helius.xyz/v0";
+
+const SOLANA_QUOTE_MINTS = new Set([
+  "So11111111111111111111111111111111111111112", // SOL/wSOL
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
+  "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So", // mSOL
+  "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", // jitoSOL
+  "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1", // bSOL
+]);
+
+export async function walletTradeHistoryHelius(
+  wallet: string,
+  opts: { limit?: number; before?: string; after_time?: number } = {}
+): Promise<{ items: WalletTrade[] }> {
+  const heliusKey = process.env.HELIUS_API_KEY;
+  if (!heliusKey) throw new Error("HELIUS_API_KEY not set");
+
+  const url = new URL(`${HELIUS_BASE}/addresses/${wallet}/transactions`);
+  url.searchParams.set("api-key", heliusKey);
+  url.searchParams.set("type", "SWAP");
+  url.searchParams.set("limit", String(Math.min(opts.limit ?? 100, 100)));
+  if (opts.before) url.searchParams.set("before", opts.before);
+
+  const res = await fetch(url.toString(), { next: { revalidate: 0 } });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`Helius /addresses/${wallet}/transactions ${res.status}: ${body.slice(0, 200)}`);
+  }
+
+  const txs: any[] = await res.json();
+  const items: WalletTrade[] = [];
+
+  for (const tx of txs || []) {
+    if (!tx || tx.type !== "SWAP") continue;
+    if (opts.after_time && tx.timestamp < opts.after_time) continue;
+
+    const transfers: any[] = tx.tokenTransfers || [];
+    // Find the non-quote token being swapped
+    const assetTransfer = transfers.find((t: any) => !SOLANA_QUOTE_MINTS.has(t.mint));
+    if (!assetTransfer) continue;
+
+    const tokenAddress: string = assetTransfer.mint;
+    const tokenSymbol: string | null = null; // Helius doesn't return symbol inline
+
+    // Side: if asset flows TO wallet → buy, FROM wallet → sell
+    const side: "buy" | "sell" = assetTransfer.toUserAccount === wallet ? "buy" : "sell";
+
+    // Volume: SOL native transfer value, or USDC/USDT token transfer
+    let volumeUsd = 0;
+    for (const t of transfers) {
+      if (!SOLANA_QUOTE_MINTS.has(t.mint)) continue;
+      const tokenAmt = t.tokenAmount || 0;
+      // USDC/USDT: 1:1 USD; SOL: approximate via nativeTransfers
+      if (t.mint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" ||
+          t.mint === "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB") {
+        volumeUsd = tokenAmt; // USDC/USDT is already USD
+      }
+    }
+    // Fallback: SOL native transfers (rough estimate at $150/SOL — better than nothing)
+    if (!volumeUsd && tx.nativeTransfers?.length) {
+      const lamports = tx.nativeTransfers.reduce((s: number, t: any) => {
+        if (side === "buy" && t.fromUserAccount === wallet) return s + (t.amount || 0);
+        if (side === "sell" && t.toUserAccount === wallet) return s + (t.amount || 0);
+        return s;
+      }, 0);
+      if (lamports) {
+        // Use a conservative SOL price estimate; actual price pulled separately
+        const solAmt = lamports / 1e9;
+        const solPriceEst = 150; // rough fallback; real price fetched during signal enrichment
+        volumeUsd = solAmt * solPriceEst;
+      }
+    }
+
+    const amount = Math.abs(assetTransfer.tokenAmount || 0);
+    if (!amount && !volumeUsd) continue;
+
+    items.push({
+      txHash: tx.signature,
+      blockUnixTime: tx.timestamp,
+      side,
+      tokenAddress,
+      tokenSymbol: tokenSymbol ?? undefined,
+      amount,
+      priceUsd: amount && volumeUsd ? volumeUsd / amount : undefined,
+      volumeUsd: volumeUsd || undefined,
+    });
+  }
+
+  return { items };
+}
+
+/**
+ * Unified wallet trade history: tries Helius first (cheaper), falls back to Birdeye.
+ */
+export async function walletTradeHistoryBest(
+  wallet: string,
+  opts: { limit?: number; after_time?: number } = {}
+): Promise<{ items: WalletTrade[]; source: "helius" | "birdeye" }> {
+  if (process.env.HELIUS_API_KEY) {
+    try {
+      const result = await walletTradeHistoryHelius(wallet, opts);
+      return { ...result, source: "helius" };
+    } catch (e: any) {
+      console.warn(`[walletTradeHistoryBest] Helius failed for ${wallet.slice(0, 8)}: ${e.message} — falling back to Birdeye`);
+    }
+  }
+  const result = await walletTradeHistory(wallet, opts);
+  return { ...result, source: "birdeye" };
+}
+
 // Convenience: best-effort fallbacks across API versions
 export async function safeTokenOverview(address: string): Promise<TokenMeta | null> {
   try {

@@ -130,6 +130,77 @@ export async function detectSignals(side: "buy" | "sell" = "buy"): Promise<Signa
 }
 
 /**
+ * Elite single-wallet signals: fires when a rank 1-10 wallet makes a significant buy.
+ * Lower conviction than multi-wallet, but high quality due to wallet caliber.
+ */
+export async function detectEliteSignals(): Promise<SignalCandidate[]> {
+  const sb = adminClient();
+  const since = new Date(Date.now() - WINDOW_MINUTES * 60 * 1000).toISOString();
+
+  const { data } = await sb
+    .from("trades")
+    .select("wallet, token_address, token_symbol, volume_usd, block_time, wallets!inner(rank, pnl_30d_usd)")
+    .eq("side", "buy")
+    .gte("block_time", since)
+    .order("block_time", { ascending: true });
+
+  if (!data) return [];
+
+  type Row = {
+    wallet: string;
+    token_address: string;
+    token_symbol: string | null;
+    volume_usd: number | null;
+    block_time: string;
+    wallets: { rank: number | null; pnl_30d_usd: number | null };
+  };
+
+  const freshCutoff = Date.now() - FRESH_MINUTES * 60 * 1000;
+  const candidates: SignalCandidate[] = [];
+
+  // Group by token, find single elite wallet buys
+  const byToken = new Map<string, Row[]>();
+  for (const r of data as unknown as Row[]) {
+    const rank = r.wallets?.rank ?? 9999;
+    if (rank > 10) continue; // only top-10 wallets for elite signals
+    if (EXCLUDED_TOKENS.has(r.token_address)) continue;
+    if (isLikelyQuoteToken(r.token_symbol)) continue;
+    const arr = byToken.get(r.token_address) || [];
+    arr.push(r);
+    byToken.set(r.token_address, arr);
+  }
+
+  for (const [token, rows] of byToken) {
+    const hasFreshTrade = rows.some((r) => new Date(r.block_time).getTime() >= freshCutoff);
+    if (!hasFreshTrade) continue;
+
+    const buyers = Array.from(new Set(rows.map((r) => r.wallet)));
+    const combined_volume_usd = rows.reduce((s, r) => s + (r.volume_usd || 0), 0);
+
+    // Require minimum volume for elite single signal ($500 USD)
+    if (combined_volume_usd < 500) continue;
+
+    const buyer_ranks = buyers.map((w) => {
+      const row = rows.find((r) => r.wallet === w);
+      return row?.wallets.rank || 9999;
+    });
+
+    candidates.push({
+      token_address: token,
+      token_symbol: rows[0].token_symbol,
+      token_name: null,
+      buyers,
+      buyer_count: buyers.length,
+      combined_volume_usd,
+      first_buy_time: new Date(rows[0].block_time),
+      buyer_ranks
+    });
+  }
+
+  return candidates;
+}
+
+/**
  * Hybrid signal: trending Birdeye tokens that ANY tracked top wallet has bought recently.
  * Lowers the bar from 2+ wallets to 1 for trending tokens (different signal type).
  * Returns candidates with buyer_count ≥ 1.
