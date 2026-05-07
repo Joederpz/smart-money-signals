@@ -313,6 +313,12 @@ export default async function Home({
             >
               Leaderboard
             </Link>
+            <Link
+              href="/callers"
+              className="rounded-md border border-border bg-panel/80 px-5 py-2.5 text-sm font-medium transition-all hover:border-accent hover:bg-panel active:scale-95"
+            >
+              🎯 Top callers
+            </Link>
             <Link href="/about" className="rounded-md px-5 py-2.5 text-sm text-muted transition-colors hover:text-text">
               How it works →
             </Link>
