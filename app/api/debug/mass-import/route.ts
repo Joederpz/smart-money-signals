@@ -11,7 +11,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { adminClient } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 300; // 5min — 40 pages × 1.2s + import = ~60s, generous headroom
 
 const BASE = "https://public-api.birdeye.so";
 
@@ -24,14 +24,16 @@ export async function POST(req: NextRequest) {
   }
 
   const body = await req.json().catch(() => ({}));
-  const target = Math.min(body.target || 150, 250);
+  const target = Math.min(body.target || 500, 1000); // raised cap from 250 → 1000
+  const minPnl = body.minPnl ?? 50000;               // quality floor — only wallets with $50k+ PnL
 
   const apiKey = process.env.BIRDEYE_API_KEY;
   if (!apiKey) return NextResponse.json({ error: "BIRDEYE_API_KEY not set" }, { status: 500 });
 
   const headers = { "x-api-key": apiKey, "x-chain": "solana" };
   const windows = ["today", "yesterday", "1W", "1M"];
-  const pages = [0, 10, 20, 30, 40]; // 5 pages of 10 = top 50 per window
+  // Deeper paging: top-100 per window now (was top-50). 4 × 10 = 40 fetches at 1.2s = ~48s.
+  const pages = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90];
 
   // Sequential fetch to respect rate limit
   const allCandidates: Record<string, any> = {};
@@ -87,8 +89,10 @@ export async function POST(req: NextRequest) {
     }))
     .sort((a: any, b: any) => b.score - a.score);
 
+  // Quality gate: must have at least $minPnl in PnL across the windows
   const toAdd = ranked
     .filter((c: any) => !existingSet.has(c.address))
+    .filter((c: any) => c.pnl >= minPnl)
     .slice(0, target - existingSet.size);
 
   if (!toAdd.length) {
