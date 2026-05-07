@@ -178,85 +178,81 @@ export default async function CallersPage() {
         </div>
       </div>
 
-      {/* Leaderboard */}
+      {/* Leaderboard — flex-based, no table = no overflow */}
       <div className="glass overflow-hidden rounded-2xl">
         <div className="border-b border-border bg-panel2 px-5 py-3">
           <h2 className="text-sm font-semibold uppercase tracking-wider text-muted">
             Top {Math.min(50, callers.length)} callers · sorted by best peak return
           </h2>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead className="border-b border-border bg-panel/30 text-left text-[10px] uppercase tracking-wider text-muted">
-              <tr>
-                <th className="hidden px-2 py-2 sm:table-cell">#</th>
-                <th className="px-2 py-2">Wallet</th>
-                <th className="hidden px-2 py-2 text-right sm:table-cell">Sigs</th>
-                <th className="px-2 py-2 text-right">Hit</th>
-                <th className="hidden px-2 py-2 text-right lg:table-cell">Avg peak</th>
-                <th className="px-2 py-2 text-right">Best</th>
-                <th className="hidden px-2 py-2 text-right xl:table-cell">30d PnL</th>
-              </tr>
-            </thead>
-            <tbody>
-              {callers.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="px-4 py-12 text-center text-muted">
-                    No caller data yet — once signals fire we&apos;ll start tracking each wallet&apos;s
-                    performance here.
-                  </td>
-                </tr>
-              )}
-              {callers.slice(0, 50).map((c, i) => (
-                <tr
+
+        {callers.length === 0 ? (
+          <div className="px-4 py-12 text-center text-sm text-muted">
+            No caller data yet — once signals fire we&apos;ll start tracking each wallet&apos;s performance here.
+          </div>
+        ) : (
+          <div className="divide-y divide-border/50">
+            {callers.slice(0, 50).map((c, i) => {
+              const peak = c.best_peak;
+              const peakColor = peak > 0 ? "text-green" : peak < 0 ? "text-red" : "text-muted";
+              return (
+                <Link
                   key={c.address}
-                  className={`border-b border-border/50 transition-colors hover:bg-panel/50 ${
+                  href={`/wallet/${c.address}`}
+                  className={`flex items-center gap-3 px-3 py-2.5 text-xs transition-colors hover:bg-panel/40 sm:px-4 ${
                     i < 3 ? "bg-green/5" : ""
                   }`}
                 >
-                  <td className="hidden px-2 py-2 font-mono text-muted sm:table-cell">{i + 1}</td>
-                  <td className="px-2 py-2">
-                    <Link
-                      href={`/wallet/${c.address}`}
-                      className="flex items-center gap-2 hover:text-accent"
-                    >
-                      <WalletTier rank={c.rank || 999} size="sm" />
-                      <div className="min-w-0">
-                        <div className="truncate text-xs font-medium">
-                          {c.label || `Wallet #${c.rank ?? "?"}`}
-                        </div>
-                        <div className="font-mono text-[9px] text-muted">
-                          {c.address.slice(0, 5)}…{c.address.slice(-3)}
-                        </div>
+                  {/* Rank # */}
+                  <div className="w-6 shrink-0 text-center font-mono text-muted">{i + 1}</div>
+
+                  {/* Wallet tier + label */}
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <WalletTier rank={c.rank || 999} size="sm" />
+                    <div className="min-w-0">
+                      <div className="truncate font-medium">
+                        {c.label || `Wallet #${c.rank ?? "?"}`}
                       </div>
-                    </Link>
-                  </td>
-                  <td className="hidden px-2 py-2 text-right font-mono sm:table-cell">{c.signals_in}</td>
-                  <td
-                    className={`px-2 py-2 text-right font-mono font-semibold ${
+                      <div className="truncate font-mono text-[9px] text-muted">
+                        {c.address.slice(0, 6)}…{c.address.slice(-4)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Hit rate */}
+                  <div
+                    className={`w-12 shrink-0 text-right font-mono font-semibold ${
                       c.hit_rate >= 50 ? "text-green" : "text-amber"
                     }`}
                     title={`${c.wins} wins / ${c.signals_in} signals`}
                   >
                     {c.hit_rate}%
-                  </td>
-                  <td className={`hidden px-2 py-2 text-right font-mono lg:table-cell ${pnlColor(c.avg_peak)}`}>
-                    {fmtPnl(c.avg_peak)}
-                  </td>
-                  <td className={`px-2 py-2 text-right font-mono font-bold ${pnlColor(c.best_peak)}`}>
+                  </div>
+
+                  {/* Sigs (hide on mobile) */}
+                  <div className="hidden w-12 shrink-0 text-right font-mono text-muted sm:block">
+                    {c.signals_in}<span className="text-[8px]"> sig</span>
+                  </div>
+
+                  {/* Best call */}
+                  <div className={`w-20 shrink-0 text-right font-mono font-bold ${peakColor} sm:w-24`}>
                     🏔 {fmtPnl(c.best_peak)}
                     {c.best_symbol && (
-                      <div className="text-[9px] text-muted">${c.best_symbol}</div>
+                      <div className="truncate text-[9px] font-normal text-muted">
+                        ${c.best_symbol}
+                      </div>
                     )}
-                  </td>
-                  <td className="hidden px-2 py-2 text-right font-mono text-muted xl:table-cell">
+                  </div>
+
+                  {/* 30d PnL (hide on mobile/medium) */}
+                  <div className="hidden w-20 shrink-0 text-right font-mono text-muted lg:block">
                     {fmt$(c.pnl_30d_usd)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       <div className="glass rounded-2xl border-amber/30 bg-amber/5 p-6 text-sm">
