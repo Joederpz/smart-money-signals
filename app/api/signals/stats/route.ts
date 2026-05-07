@@ -114,12 +114,8 @@ export async function GET(req: NextRequest) {
       "1h": stats(quality.filter((s: any) => s.pnl_1h_pct != null), "pnl_1h_pct"),
       peak: peakStats(quality)
     },
-    byScoreTier: {
-      "70+": peakStats(buys.filter((s: any) => s.score >= 70)),
-      "50-69": peakStats(buys.filter((s: any) => s.score >= 50 && s.score < 70)),
-      "30-49": peakStats(buys.filter((s: any) => s.score >= 30 && s.score < 50)),
-      "<30": peakStats(buys.filter((s: any) => s.score < 30))
-    },
+    // byScoreTier intentionally omitted until we have ≥50 buy signals;
+    // current sample sizes are too sparse for tier comparisons to be meaningful.
     avgBuyers: quality.length
       ? Math.round((quality.reduce((a: number, s: any) => a + (s.buyer_count || 0), 0) / quality.length) * 10) / 10
       : 0

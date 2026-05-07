@@ -203,33 +203,11 @@ export default async function StatsPage() {
         </p>
       </div>
 
-      {/* Score bucket breakdown — peak-based, validates the scoring model */}
-      <div className="glass rounded-2xl p-6">
-        <h2 className="mb-1 text-lg font-semibold">Peak hit rate by score band</h2>
-        <p className="mb-4 text-xs text-muted">
-          Higher scores should win more — that validates the scoring model. Stats use{" "}
-          <em>peak_pct</em>, the best achievable exit per signal.
-        </p>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          {Object.entries(s.buckets).map(([k, v]) => (
-            <div
-              key={k}
-              className={`rounded-lg border p-4 ${
-                k === "70+" ? "border-green/30 bg-green/5" : k === "<30" ? "border-border bg-panel2 opacity-60" : "border-border bg-panel2"
-              }`}
-            >
-              <div className="text-xs text-muted">Score {k}</div>
-              <div className="mt-1 font-mono text-2xl font-bold">
-                {v.total ? `${Math.round((v.wins / v.total) * 100)}%` : "—"}
-              </div>
-              <div className={`mt-0.5 font-mono text-sm ${pnlColor(v.total ? v.pnlSum / v.total : null)}`}>
-                {v.total ? fmtPnl(v.pnlSum / v.total) : "—"} avg peak
-              </div>
-              <div className="mt-1 text-[10px] text-muted">{v.total} signals</div>
-            </div>
-          ))}
-        </div>
-      </div>
+      {/* Score bucket breakdown removed: small-sample noise made the
+          inverse correlation look like the model was broken. With ~10
+          signals the bucket counts (1, 3, 4, 3) are too sparse for the
+          tier framing to read as anything other than misleading. Once
+          we have 50+ buy signals it becomes useful again. */}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Best calls — peak-based */}
