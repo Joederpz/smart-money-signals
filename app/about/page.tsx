@@ -47,15 +47,64 @@ score          = 25·buyer + 25·volume + 50·recency  (clamped 0–100)`}
         </ul>
       </Section>
 
-      <Section title="Birdeye endpoints used">
-        <ul className="mt-2 list-disc pl-5 text-sm">
-          <li><code>/trader/txs/seek_by_time</code> — wallet trade history (primary data source)</li>
-          <li><code>/v1/wallet/token_list</code> — wallet portfolio / live holdings</li>
-          <li><code>/defi/token_overview</code> — token price, liquidity, market cap</li>
-          <li><code>/defi/v3/token/holder</code> — top-10 holder concentration (rug risk)</li>
-          <li><code>/defi/ohlcv</code> — price candles for signal backtest chart</li>
-          <li><code>/defi/v3/token/trade</code> — cross-wallet activity rotation</li>
-        </ul>
+      <Section title="Built on Birdeye Data API">
+        <p className="mb-4 text-muted">
+          Smart Money Signals is a Birdeye-native product. We use{" "}
+          <strong className="text-text">13 different Birdeye endpoints</strong> across the stack —
+          discovery, signal detection, enrichment, risk scoring, and live tracking all flow
+          through the Birdeye Data API.
+        </p>
+
+        <div className="space-y-4">
+          <div>
+            <div className="text-xs uppercase tracking-wider text-muted">Wallet discovery</div>
+            <ul className="mt-1 list-disc pl-5 text-sm">
+              <li><code>/trader/gainers-losers</code> — pulls top-PnL wallets across today/yesterday/1W/1M (4 windows × 200 pages = up to 8,000 candidates)</li>
+            </ul>
+          </div>
+
+          <div>
+            <div className="text-xs uppercase tracking-wider text-muted">Trade ingestion</div>
+            <ul className="mt-1 list-disc pl-5 text-sm">
+              <li><code>/trader/txs/seek_by_time</code> — wallet trade history (Birdeye fallback when Helius is exhausted)</li>
+              <li><code>/v1/wallet/token_list</code> — wallet portfolio / live holdings on /wallet/[address] pages</li>
+            </ul>
+          </div>
+
+          <div>
+            <div className="text-xs uppercase tracking-wider text-muted">Token data &amp; pricing</div>
+            <ul className="mt-1 list-disc pl-5 text-sm">
+              <li><code>/defi/token_overview</code> — symbol, name, price, liquidity, market cap, 24h volume (every signal enriched)</li>
+              <li><code>/defi/price</code> — single-token live price</li>
+              <li><code>/defi/multi_price</code> — batch price refresh for live PnL tracking</li>
+              <li><code>/defi/ohlcv</code> — price candles for signal performance chart</li>
+            </ul>
+          </div>
+
+          <div>
+            <div className="text-xs uppercase tracking-wider text-muted">Risk &amp; security</div>
+            <ul className="mt-1 list-disc pl-5 text-sm">
+              <li><code>/defi/v3/token/holder</code> — top-10 holder concentration (rug detection: blocks signals when top10 &gt; 60%)</li>
+              <li><code>/defi/token_security</code> — mint authority, freeze authority, transfer fee checks</li>
+              <li><code>/defi/v2/markets</code> — DEX market depth and liquidity sources</li>
+            </ul>
+          </div>
+
+          <div>
+            <div className="text-xs uppercase tracking-wider text-muted">Discovery &amp; trending</div>
+            <ul className="mt-1 list-disc pl-5 text-sm">
+              <li><code>/defi/token_trending</code> — Birdeye trending list, used for hybrid signal type</li>
+              <li><code>/defi/v3/token/trade</code> — cross-wallet activity rotation feature</li>
+              <li><code>/defi/v3/token/new_listing</code> — new-token discovery for /tokens/new feed</li>
+            </ul>
+          </div>
+        </div>
+
+        <p className="mt-4 text-xs text-muted">
+          Polling is split across Helius (1M credits/mo) for high-frequency wallet history and
+          Birdeye for everything else. This keeps Birdeye CU usage focused on the high-value
+          enrichment calls that power the core product.
+        </p>
       </Section>
 
       <Section title="Open source">

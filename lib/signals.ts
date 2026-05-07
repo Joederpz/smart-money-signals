@@ -43,17 +43,42 @@ const EXCLUDED_TOKENS = new Set<string>([
   "jlsolaceyzjzbqfdMzZmKHzvSHk2NKQ4TttsWkSeKeZ", // jlSOL (placeholder)
   "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1", // bSOL
   "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs", // ETH (Wormhole)
-  "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh"  // wBTC
+  "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh", // wBTC
+  // Liquid staking SOL derivatives — these are not "smart money" plays
+  "vSoLxydx6akxyMD9XEcPvGYNGq6Nn66oqVb3UkGkei7",  // vSOL (The Vault)
+  "BULKoNSGzxtCu5DvKsFB1QMJxxA9XtwmKMZHd91dB2N",  // BulkSOL (placeholder pattern)
+  "hy1oXYgrBW6PwbANXPJZb7e5oysJX2hQzBVj2gbvMu5",  // hyloSOL (placeholder pattern)
+  "5oVNBeEEQvYi1cX3ir8Dx5n1P7pdxydbGF2X4TxVusJm", // INF (Sanctum LSD index)
+  "LSTxxxnJzKDFSLr4dUkPcmCf5VyryEqzPLz5j4bpxFp",  // LST
+  "DriFtupJYLTosbwoN8koMbEYSx54aFAVLddWsbksjwg7", // dSOL (Drift)
+  "27G8MtK7VtTcCHkpASjSDdkWWYfoqT6ggEuKidVJidD4", // jupSOL
+  // Stablecoin variants — none are interesting smart-money plays
+  "CB9dDufT3ZuQXqqSfa1c5kY935TEreyBw9XJXxHKpump", // USDUC (unstable coin meme)
 ]);
 
 /** Heuristic: skip tokens whose symbol screams "money" (USD*, *USD, *SOL, etc.) */
 function isLikelyQuoteToken(symbol: string | null | undefined): boolean {
   if (!symbol) return false;
   const s = symbol.toUpperCase();
+
+  // Anything with USD anywhere in the name is a stablecoin or stablecoin variant
   if (s.includes("USD")) return true;
+
+  // SOL itself
   if (s === "SOL" || s === "WSOL") return true;
-  if (s.endsWith("SOL") && s.length <= 6) return true; // mSOL, jSOL, bSOL, etc.
+
+  // ANY symbol ending in SOL is almost certainly an LSD (vSOL, mSOL, jitoSOL,
+  // BulkSOL, hyloSOL, jupSOL, dSOL, etc.). Removed the length cap that was
+  // letting BulkSOL/hyloSOL through.
+  if (s.endsWith("SOL")) return true;
+
+  // ETH/BTC and their wrappers
   if (s === "WETH" || s === "WBTC" || s === "ETH" || s === "BTC") return true;
+  if (s.endsWith("ETH") && s.length <= 6) return true; // wETH, jitoETH variants
+
+  // LST patterns (liquid staking tokens)
+  if (s === "LST" || s === "INF" || s === "JITOSOL" || s === "MSOL") return true;
+
   return false;
 }
 
@@ -337,6 +362,15 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
 
     // Enrich with token meta + holder concentration
     const meta = await safeTokenOverview(c.token_address).catch(() => null);
+
+    // Final symbol check after meta lookup — Birdeye returns the canonical symbol,
+    // which is more reliable than what was stored in the trade row at swap time.
+    // This catches LSDs and stablecoins where the trade row had null/wrong symbol.
+    const canonicalSymbol = meta?.symbol || c.token_symbol;
+    if (isLikelyQuoteToken(canonicalSymbol)) {
+      console.log(`[persistSignals] skip ${canonicalSymbol || c.token_address.slice(0,8)} — quote/LSD/stablecoin token`);
+      continue;
+    }
 
     // Quality filters: skip dust tokens
     const minLiq = parseFloat(process.env.SIGNAL_MIN_LIQUIDITY || "25000");

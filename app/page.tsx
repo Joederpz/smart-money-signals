@@ -187,12 +187,29 @@ export default async function Home({
           }}
         />
         <div className="relative">
-          <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-border bg-panel/50 px-3 py-1 text-xs">
-            <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green opacity-75"></span>
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-green"></span>
-            </span>
-            <span className="font-medium text-muted">Live · tracking {stats.walletCount} wallets</span>
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-2 rounded-full border border-border bg-panel/50 px-3 py-1 text-xs">
+              <span className="relative flex h-2 w-2">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green opacity-75"></span>
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-green"></span>
+              </span>
+              <span className="font-medium text-muted">Live · tracking {stats.walletCount} wallets</span>
+            </div>
+            <a
+              href="https://bds.birdeye.so"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-full border border-accent2/30 bg-accent2/10 px-3 py-1 text-xs font-medium text-accent2 hover:bg-accent2/20"
+            >
+              <span>🦅</span>
+              <span>Built on Birdeye Data API</span>
+            </a>
+            <Link
+              href="/about"
+              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-panel/50 px-3 py-1 text-xs text-muted hover:text-text"
+            >
+              13 endpoints used →
+            </Link>
           </div>
           <h1 className="text-4xl font-bold tracking-tight md:text-5xl">
             Trade with the{" "}
