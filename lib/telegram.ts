@@ -9,6 +9,7 @@
  */
 
 import { adminClient, publicClient } from "./db";
+import { assessRisk } from "./risk";
 
 const API = "https://api.telegram.org";
 
@@ -82,12 +83,16 @@ export async function tgBroadcast(payload: string | TgPayload): Promise<number> 
 
 // ─── Risk helpers ─────────────────────────────────────────────────────────────
 
-function getRiskTier(meta: any): { label: string; emoji: string; color: string } {
-  const liq = meta?.liquidity || 0;
-  const top = meta?.topHolderPct || 0;
-  if (liq < 1000 || top >= 90) return { label: "HIGH RISK", emoji: "🚨", color: "red" };
-  if (liq < 50000 || top >= 50) return { label: "CAUTION", emoji: "⚠️", color: "amber" };
-  return { label: "SAFE", emoji: "✅", color: "green" };
+function getRiskDisplay(meta: any): { label: string; emoji: string } {
+  const risk = assessRisk({
+    liquidity: meta?.liquidity,
+    topHolderPct: meta?.topHolderPct,
+    v24hUSD: meta?.v24hUSD,
+    marketCap: meta?.marketCap,
+  });
+  const emojis: Record<string, string> = { safe: "✅", caution: "⚠️", risky: "🔶", rug: "🚨" };
+  const labels: Record<string, string> = { safe: "LOW RISK", caution: "CAUTION", risky: "RISKY", rug: "HIGH RISK" };
+  return { label: labels[risk.tier] ?? "UNKNOWN", emoji: emojis[risk.tier] ?? "❓" };
 }
 
 function fmtPrice(p: number | null): string {
@@ -135,7 +140,7 @@ export function buildSignalPayload(s: SignalForMessage): TgPayload {
   const name = s.token_name ? ` — ${s.token_name}` : "";
   const addr = s.token_address;
   const isExit = s.kind === "sell";
-  const risk = getRiskTier(s.meta);
+  const risk = getRiskDisplay(s.meta);
 
   // Score bar
   const bar = scoreBar(s.score);

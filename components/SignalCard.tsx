@@ -92,7 +92,8 @@ export function SignalCard({ s }: { s: Signal }) {
   const risk = assessRisk({
     liquidity: s.meta?.liquidity,
     topHolderPct: s.meta?.topHolderPct,
-    v24hUSD: s.meta?.v24hUSD
+    v24hUSD: s.meta?.v24hUSD,
+    marketCap: s.meta?.marketCap
   });
   const liq = formatLiq(s.meta?.liquidity);
   const mcap = formatLiq(s.meta?.marketCap);
