@@ -227,9 +227,9 @@ export default async function Home({
           </p>
           <div className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
             <Hero label="Signals · 24h" value={stats.signals24h.toString()} />
-            <Hero label="Wallets" value={stats.walletCount.toString()} />
+            <Hero label="Wallets tracked" value={stats.walletCount.toString()} />
             <Hero label="Trades · 24h" value={stats.tradesToday.toString()} />
-            <Hero label="Hit rate" value={stats.hitRate != null ? `${stats.hitRate}%` : "—"} accent />
+            <Hero label="Peak hit rate · 7d" value={stats.hitRate != null ? `${stats.hitRate}%` : "—"} accent />
           </div>
           <div className="mt-7 flex flex-wrap gap-3">
             <a

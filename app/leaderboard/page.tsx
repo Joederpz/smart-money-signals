@@ -6,13 +6,22 @@ export const revalidate = 60;
 
 async function getWallets() {
   const sb = publicClient();
-  if (!sb) return [];
-  const { data } = await sb
-    .from("wallets")
-    .select("address, label, pnl_30d_usd, win_rate, trades_30d, rank, last_polled_at")
-    .order("rank", { ascending: true })
-    .limit(100);
-  return data || [];
+  if (!sb) return { wallets: [] as any[], totalCount: 0, totalPnl: 0, top10Pnl: 0 };
+  const [{ count }, { data: top100 }, { data: all }] = await Promise.all([
+    sb.from("wallets").select("*", { count: "exact", head: true }),
+    sb
+      .from("wallets")
+      .select("address, label, pnl_30d_usd, win_rate, trades_30d, rank, last_polled_at")
+      .order("rank", { ascending: true })
+      .limit(100),
+    sb.from("wallets").select("pnl_30d_usd, rank")
+  ]);
+  const allWallets = (all || []) as any[];
+  const totalPnl = allWallets.reduce((s, w) => s + (w.pnl_30d_usd || 0), 0);
+  const top10Pnl = allWallets
+    .filter((w) => w.rank && w.rank <= 10)
+    .reduce((s, w) => s + (w.pnl_30d_usd || 0), 0);
+  return { wallets: top100 || [], totalCount: count || 0, totalPnl, top10Pnl };
 }
 
 function fmt$(n: number) {
@@ -22,15 +31,38 @@ function fmt$(n: number) {
 }
 
 export default async function Leaderboard() {
-  const wallets = await getWallets();
+  const { wallets, totalCount, totalPnl, top10Pnl } = await getWallets();
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold">Wallet leaderboard</h1>
         <p className="mt-1 text-muted">
-          Ranked by realized 30-day PnL across Solana, computed from on-chain trades pulled via Birdeye.
+          Ranked by realized 30-day PnL across Solana. Wallet PnL computed from on-chain trades
+          pulled via{" "}
+          <a className="text-accent2 hover:underline" href="https://bds.birdeye.so">
+            Birdeye Data API
+          </a>
+          .
         </p>
+      </div>
+
+      {/* Aggregate stats */}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <StatCard label="Wallets tracked" value={totalCount.toLocaleString()} sub="all sourced via Birdeye" />
+        <StatCard
+          label="Combined 30d PnL"
+          value={fmt$(totalPnl)}
+          sub="across all tracked wallets"
+          color={totalPnl > 0 ? "text-green" : "text-red"}
+        />
+        <StatCard
+          label="Top 10 PnL"
+          value={fmt$(top10Pnl)}
+          sub="elite tier"
+          color="text-green"
+        />
+        <StatCard label="Showing" value={`Top ${wallets.length}`} sub="of all tracked" />
       </div>
 
       <div className="glass overflow-hidden rounded-xl">
@@ -81,6 +113,16 @@ export default async function Leaderboard() {
           </tbody>
         </table>
       </div>
+    </div>
+  );
+}
+
+function StatCard({ label, value, sub, color }: { label: string; value: string; sub?: string; color?: string }) {
+  return (
+    <div className="rounded-xl border border-border bg-panel/50 p-4">
+      <div className="text-[10px] uppercase tracking-wider text-muted">{label}</div>
+      <div className={`mt-1 font-mono text-2xl font-bold ${color || "text-text"}`}>{value}</div>
+      {sub && <div className="mt-0.5 text-[10px] text-muted">{sub}</div>}
     </div>
   );
 }
