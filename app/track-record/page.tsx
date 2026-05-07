@@ -48,9 +48,21 @@ function pnlColor(v: number | null) {
   return v > 0 ? "text-green" : v < 0 ? "text-red" : "text-muted";
 }
 
-export default async function TrackRecordPage() {
+export default async function TrackRecordPage({
+  searchParams
+}: {
+  searchParams: Promise<Record<string, string>>;
+}) {
+  const sp = await searchParams;
+  const showAll = sp.all === "1";
+  const minScore = showAll ? 0 : 30;
+
   const signals = await loadAll();
-  const buys = signals.filter((s) => (s.kind || "buy") === "buy");
+  // Default: only show quality buys (score >= 30) — the sub-30 noise comes from
+  // legacy low-rank wallets we no longer prioritize. Append ?all=1 to see everything.
+  const allBuys = signals.filter((s) => (s.kind || "buy") === "buy");
+  const buys = allBuys.filter((s) => s.score >= minScore);
+  const noiseCount = allBuys.length - buys.length;
 
   // ── Peak-based stats ────────────────────────────────────────────────────────
   const withPeak = buys.filter((s) => s.peak_pct != null || s.pnl_pct != null);
@@ -125,8 +137,26 @@ export default async function TrackRecordPage() {
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green opacity-75"></span>
             <span className="relative inline-flex h-2 w-2 rounded-full bg-green"></span>
           </span>
-          <span className="text-muted">Live track record · last 30 days · all signals shown</span>
+          <span className="text-muted">
+            Live track record · last 30 days · {showAll ? "all signals" : `score ≥ 30 (${buys.length} signals)`}
+          </span>
         </div>
+        {!showAll && noiseCount > 0 && (
+          <div className="mb-3 text-xs text-muted">
+            Hiding {noiseCount} legacy sub-30 score signals from old low-rank wallets.{" "}
+            <Link href="/track-record?all=1" className="text-accent2 underline hover:text-accent">
+              Show all
+            </Link>
+          </div>
+        )}
+        {showAll && (
+          <div className="mb-3 text-xs text-muted">
+            Showing all signals including sub-30 noise.{" "}
+            <Link href="/track-record" className="text-accent2 underline hover:text-accent">
+              Filter to quality
+            </Link>
+          </div>
+        )}
         <h1 className="text-3xl font-bold tracking-tight md:text-4xl">
           Does it{" "}
           <span className="bg-gradient-to-r from-accent2 to-green bg-clip-text text-transparent">

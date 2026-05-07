@@ -158,11 +158,11 @@ export async function detectEliteSignals(): Promise<SignalCandidate[]> {
   const freshCutoff = Date.now() - FRESH_MINUTES * 60 * 1000;
   const candidates: SignalCandidate[] = [];
 
-  // Group by token, find single elite wallet buys
+  // Group by token, find single elite wallet buys (top 15 wallets count as "elite")
   const byToken = new Map<string, Row[]>();
   for (const r of data as unknown as Row[]) {
     const rank = r.wallets?.rank ?? 9999;
-    if (rank > 10) continue; // only top-10 wallets for elite signals
+    if (rank > 15) continue; // top-15 wallets — high enough caliber to fire alone
     if (EXCLUDED_TOKENS.has(r.token_address)) continue;
     if (isLikelyQuoteToken(r.token_symbol)) continue;
     const arr = byToken.get(r.token_address) || [];
@@ -177,8 +177,13 @@ export async function detectEliteSignals(): Promise<SignalCandidate[]> {
     const buyers = Array.from(new Set(rows.map((r) => r.wallet)));
     const combined_volume_usd = rows.reduce((s, r) => s + (r.volume_usd || 0), 0);
 
-    // Require minimum volume for elite single signal ($500 USD)
-    if (combined_volume_usd < 500) continue;
+    // Volume floor: scaled by rank — top 5 needs only $200, top 6-15 needs $400
+    const minRank = Math.min(...buyers.map((w) => {
+      const row = rows.find((r) => r.wallet === w);
+      return row?.wallets.rank || 9999;
+    }));
+    const volFloor = minRank <= 5 ? 200 : 400;
+    if (combined_volume_usd < volFloor) continue;
 
     const buyer_ranks = buyers.map((w) => {
       const row = rows.find((r) => r.wallet === w);

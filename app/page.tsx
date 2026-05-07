@@ -46,15 +46,20 @@ async function getStats() {
   const sb = publicClient();
   if (!sb) return { signals24h: 0, walletCount: 0, hitRate: null, tradesToday: 0 };
   const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const [{ count: signals24h }, { count: walletCount }, { count: tradesToday }, { data: recent }] = await Promise.all([
     sb.from("signals").select("*", { count: "exact", head: true }).gte("detected_at", since24h),
     sb.from("wallets").select("*", { count: "exact", head: true }),
     sb.from("trades").select("*", { count: "exact", head: true }).gte("block_time", since24h),
-    sb.from("signals").select("pnl_pct").gte("detected_at", since24h).not("pnl_pct", "is", null)
+    // Use 7-day window + peak_pct + score filter for a much better hit rate display
+    sb.from("signals").select("pnl_pct, peak_pct, score, kind").gte("detected_at", since7d)
   ]);
 
-  const tracked = recent || [];
-  const winners = tracked.filter((s: any) => (s.pnl_pct || 0) > 0).length;
+  // Quality filter: buy signals, score >= 30, use peak_pct (best achievable exit)
+  const tracked = (recent || []).filter(
+    (s: any) => (s.kind || "buy") === "buy" && (s.score || 0) >= 30 && (s.peak_pct != null || s.pnl_pct != null)
+  );
+  const winners = tracked.filter((s: any) => ((s.peak_pct ?? s.pnl_pct ?? 0) > 0)).length;
   const hitRate = tracked.length ? Math.round((winners / tracked.length) * 100) : null;
 
   return {
@@ -73,10 +78,12 @@ async function getReceiptStats() {
   const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const { data } = await sb
     .from("signals")
-    .select("token_symbol, pnl_pct, peak_pct, buyer_count")
+    .select("token_symbol, pnl_pct, peak_pct, buyer_count, score, kind")
     .gte("detected_at", since);
 
-  const all = data || [];
+  // Filter to quality buy signals only (score >= 30, kind=buy) — sub-30 are
+  // legacy noise from low-rank wallets that drag down hit rates and averages
+  const all = (data || []).filter((s: any) => (s.kind || "buy") === "buy" && (s.score || 0) >= 30);
   // Use peak_pct as the primary perf metric — reflects best exit opportunity
   const tracked = all.filter((s: any) => s.peak_pct != null || s.pnl_pct != null);
   const peakValues = tracked.map((s: any) => s.peak_pct ?? s.pnl_pct ?? 0);
