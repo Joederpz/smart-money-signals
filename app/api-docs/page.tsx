@@ -20,9 +20,12 @@ const ENDPOINTS = [
   {
     method: "GET",
     path: "/api/signals/stats",
-    desc: "Aggregate stats: hit rate, avg PnL, score buckets.",
-    params: [{ name: "days", desc: "Lookback window (default 30)" }],
-    example: "https://smart-money-sol.vercel.app/api/signals/stats?days=7"
+    desc: "Aggregate stats: peak hit rate, avg peak return, take-profit threshold table, best call, score-tier breakdown.",
+    params: [
+      { name: "days", desc: "Lookback window (default 30, max 90)" },
+      { name: "minScore", desc: "Score floor (default 30; pass 0 for all signals)" }
+    ],
+    example: "https://smart-money-sol.vercel.app/api/signals/stats?days=7&minScore=30"
   },
   {
     method: "GET",

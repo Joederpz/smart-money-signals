@@ -158,7 +158,14 @@ export default async function TokenPage({ params }: { params: Promise<{ address:
   // Risk + AI summary
   const mintAuthActive = !!(security?.mintAuthority);
   const freezeAuthActive = !!(security?.freezeAuthority);
-  const risk = assessRisk({ liquidity: meta?.liquidity, v24hUSD: meta?.v24hUSD });
+  // Pull top holder concentration from latest signal meta if available, otherwise null
+  const latestMeta = signals[0]?.meta || {};
+  const risk = assessRisk({
+    liquidity: meta?.liquidity,
+    v24hUSD: meta?.v24hUSD,
+    marketCap: meta?.marketCap,
+    topHolderPct: latestMeta.topHolderPct
+  });
   const totalBuyVol = buyers.reduce((s: number, b: any) => s + (b.volume_usd || 0), 0);
 
   const aiSummary = await Promise.race([
@@ -315,18 +322,23 @@ export default async function TokenPage({ params }: { params: Promise<{ address:
             <ul className="space-y-2 text-sm">
               {signals.map((s: any) => (
                 <li key={s.id} className="flex items-center justify-between border-b border-border/50 pb-2">
-                  <div>
-                    <span className="font-mono font-semibold">{Math.round(s.score)}</span>
-                    <span className="ml-3 text-muted">
-                      {new Date(s.detected_at).toLocaleString()}
-                    </span>
+                  <Link href={`/signal/${s.id}`} className="hover:text-accent">
+                    <span className="rounded bg-panel2 px-1.5 py-0.5 font-mono text-xs">{Math.round(s.score)}</span>
+                    <span className="ml-2 text-muted">{new Date(s.detected_at).toLocaleString()}</span>
+                    <span className="ml-2 text-xs text-muted">{s.buyer_count} buyers</span>
+                  </Link>
+                  <div className="flex items-center gap-2 text-xs">
+                    {s.peak_pct != null && s.peak_pct > 5 && (
+                      <span className="rounded-md border border-green/30 bg-green/10 px-2 py-0.5 font-mono font-semibold text-green">
+                        🏔 {s.peak_pct >= 0 ? "+" : ""}{s.peak_pct.toFixed(0)}%
+                      </span>
+                    )}
+                    {s.pnl_pct != null && (
+                      <span className={`font-mono ${s.pnl_pct >= 0 ? "text-green" : "text-red"}`}>
+                        {s.pnl_pct >= 0 ? "+" : ""}{s.pnl_pct.toFixed(1)}% now
+                      </span>
+                    )}
                   </div>
-                  {s.pnl_pct != null && (
-                    <span className={s.pnl_pct >= 0 ? "text-green" : "text-red"}>
-                      {s.pnl_pct >= 0 ? "+" : ""}
-                      {s.pnl_pct.toFixed(1)}%
-                    </span>
-                  )}
                 </li>
               ))}
             </ul>
