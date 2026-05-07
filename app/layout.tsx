@@ -64,6 +64,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <NavLink href="/case-study">Case study</NavLink>
               <NavLink href="/trending">Trending</NavLink>
               <NavLink href="/leaderboard">Leaders</NavLink>
+              <NavLink href="/callers">Callers</NavLink>
               <NavLink href="/stats">Stats</NavLink>
               <NavLink href="/discover">Discover</NavLink>
               <NavLink href="/search">Search</NavLink>
