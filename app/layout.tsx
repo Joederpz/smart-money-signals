@@ -61,15 +61,15 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 Birdeye API
               </span>
             </Link>
-            <nav className="flex flex-wrap items-center gap-1 text-sm text-muted md:gap-3">
+            <nav className="flex items-center gap-1 text-sm text-muted md:gap-3">
               <NavLink href="/">Signals</NavLink>
               <NavLink href="/track-record">Track record</NavLink>
               <NavLink href="/case-study">Case study</NavLink>
               <NavLink href="/leaderboard">Leaders</NavLink>
               <NavLink href="/callers">Callers</NavLink>
               <NavLink href="/stats" hideUntil="md">Stats</NavLink>
-              <NavLink href="/trending" hideUntil="lg">Trending</NavLink>
-              <NavLink href="/discover" hideUntil="lg">Discover</NavLink>
+              <NavLink href="/trending" hideUntil="xl">Trending</NavLink>
+              <NavLink href="/discover" hideUntil="xl">Discover</NavLink>
               <NavLink href="/search" hideUntil="xl">Search</NavLink>
               <Link
                 href="/api-docs"
