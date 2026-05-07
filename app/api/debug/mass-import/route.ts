@@ -31,15 +31,14 @@ export async function POST(req: NextRequest) {
   if (!apiKey) return NextResponse.json({ error: "BIRDEYE_API_KEY not set" }, { status: 500 });
 
   const headers = { "x-api-key": apiKey, "x-chain": "solana" };
-  // Multi-dimensional pull: 5 windows × 5 pages × 3 sort orders = 75 fetches × 1.2s = ~90s
-  // Different sort orders surface different wallets:
-  //   - PnL desc:        top profit-makers
-  //   - volume desc:     high-activity (whales, frequent traders)
-  //   - trade desc:      consistency (many trades, not one-off luck)
-  // 1Y window catches established legends that don't show up in shorter windows
-  const windows = ["today", "yesterday", "1W", "1M", "1Y"];
-  const sortOrders = ["PnL", "volume", "trade"];
-  const pages = [0, 10, 20, 30, 40]; // top-50 per (window, sort) — 5 pages × 5 windows × 3 sorts = 75 fetches
+  // Birdeye gainers-losers only accepts sort_by=PnL — verified empirically.
+  // To go wider, we pull DEEPER on the windows that work + retry flaky windows.
+  // 4 windows × 20 pages = 80 fetches × 1.2s = ~96s
+  const windows = ["today", "yesterday", "1W", "1M"];
+  const sortOrders = ["PnL"];
+  // Top-200 per window (was top-100). Most pages past 100 will return empty,
+  // but they're cheap to try and might capture niche wallets.
+  const pages = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190];
 
   // Sequential fetch to respect rate limit
   const allCandidates: Record<string, any> = {};
