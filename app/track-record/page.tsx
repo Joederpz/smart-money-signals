@@ -58,8 +58,22 @@ export default async function TrackRecordPage({
   const days = parseInt(sp.days || "14");
   const minScore = showAll ? 0 : 30;
 
+  // Filter legacy LSD/stablecoin noise — these slipped into the DB before our
+  // symbol filter was tightened. Same logic as home page.
+  function isNoiseSymbol(sym: string | null): boolean {
+    if (!sym) return false;
+    const s = sym.toUpperCase();
+    if (s.includes("USD")) return true;
+    if (s === "SOL" || s === "WSOL") return true;
+    if (s.endsWith("SOL")) return true;
+    if (s === "WETH" || s === "WBTC" || s === "ETH" || s === "BTC") return true;
+    return false;
+  }
+
   const signals = await loadAll(days);
-  const allBuys = signals.filter((s) => (s.kind || "buy") === "buy");
+  const allBuys = signals
+    .filter((s) => (s.kind || "buy") === "buy")
+    .filter((s) => !isNoiseSymbol(s.token_symbol));
   const buys = allBuys.filter((s) => s.score >= minScore);
   const noiseCount = allBuys.length - buys.length;
 

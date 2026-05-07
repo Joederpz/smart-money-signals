@@ -31,8 +31,17 @@ async function loadStats() {
     signals = basicData as any;
   }
 
-  // Filter: buy signals only, score >= 30 (drop legacy noise)
-  const allSigs = signals || [];
+  // Filter: buy signals only, score >= 30 (drop legacy noise + LSDs/stablecoins)
+  function isNoiseSymbol(sym: string | null): boolean {
+    if (!sym) return false;
+    const s = sym.toUpperCase();
+    if (s.includes("USD")) return true;
+    if (s === "SOL" || s === "WSOL") return true;
+    if (s.endsWith("SOL")) return true;
+    if (s === "WETH" || s === "WBTC" || s === "ETH" || s === "BTC") return true;
+    return false;
+  }
+  const allSigs = (signals || []).filter((s: any) => !isNoiseSymbol(s.token_symbol));
   const buys = allSigs.filter((s: any) => (s.kind || "buy") === "buy" && (s.score || 0) >= 30);
 
   // Helper: peak return for a signal (best achievable exit)
