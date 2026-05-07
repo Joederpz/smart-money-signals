@@ -145,8 +145,15 @@ export function buildSignalPayload(s: SignalForMessage): TgPayload {
   // Score bar
   const bar = scoreBar(s.score);
 
-  // Buyer ranks — show top 5
-  const ranks = (s.buyer_ranks || []).slice(0, 5).map((r) => `#${r}`).join(" · ");
+  // Buyer ranks — show top 5. The column is `buyer_ranks` but signal rows
+  // also stash the same array in meta.buyerRanks; check both.
+  const rawRanks = (s.buyer_ranks && s.buyer_ranks.length ? s.buyer_ranks : s.meta?.buyerRanks) || [];
+  const ranks = rawRanks
+    .slice()
+    .sort((a: number, b: number) => a - b) // best ranks first
+    .slice(0, 5)
+    .map((r: number) => `#${r}`)
+    .join(" · ");
 
   // Market cap & volume from meta
   const mcap = s.meta?.marketCap ? fmtUsd(s.meta.marketCap) : null;
