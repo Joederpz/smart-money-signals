@@ -43,8 +43,13 @@ export async function POST(req: NextRequest) {
     })
   );
 
-  const cold = audited.filter((w) => w.trades_7d === 0 && (w.pnl_30d_usd || 0) < 5000);
-  const keep = audited.filter((w) => !(w.trades_7d === 0 && (w.pnl_30d_usd || 0) < 5000));
+  // Cull rules:
+  // 1. Cold: 0 trades in 7d AND pnl < $5k (existing dormant logic)
+  // 2. Ghost: NULL pnl_30d_usd AND NULL rank (never enriched, no proof of alpha)
+  const isCold = (w: any) => w.trades_7d === 0 && (w.pnl_30d_usd || 0) < 5000;
+  const isGhost = (w: any) => w.pnl_30d_usd == null && w.rank == null;
+  const cold = audited.filter((w) => isCold(w) || isGhost(w));
+  const keep = audited.filter((w) => !(isCold(w) || isGhost(w)));
 
   if (dryRun) {
     return NextResponse.json({

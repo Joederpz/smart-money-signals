@@ -106,19 +106,14 @@ export async function detectSignals(side: "buy" | "sell" = "buy"): Promise<Signa
   };
 
   // Quality cut: only count wallets that are top-ranked OR have high $ PnL
+  // Strict quality filter: only verified alpha wallets contribute to signals.
   // (a wallet ranked 50 with $50k 30d PnL is still smart money)
-  // Also accept "ghost" wallets — tracked but missing rank/pnl metadata.
-  // They were vetted at import time, so they qualify even if enrichment lagged.
+  // Wallets with null rank AND null pnl are excluded — they may have been
+  // imported but haven't been verified as currently profitable.
   const qualityRows = (data as unknown as Row[]).filter((r) => {
-    const rank = r.wallets?.rank;
-    const pnl = r.wallets?.pnl_30d_usd;
-    // Pass 1: ranked top-N wallets
-    if (rank != null && rank <= MAX_WALLET_RANK) return true;
-    // Pass 2: high-PnL override
-    if (pnl != null && pnl >= MIN_WALLET_PNL_OVERRIDE) return true;
-    // Pass 3: ghost wallets (no metadata yet but in our tracked set)
-    if (rank == null && pnl == null) return true;
-    return false;
+    const rank = r.wallets?.rank ?? 9999;
+    const pnl = r.wallets?.pnl_30d_usd ?? 0;
+    return rank <= MAX_WALLET_RANK || pnl >= MIN_WALLET_PNL_OVERRIDE;
   });
 
   const freshCutoff = Date.now() - FRESH_MINUTES * 60 * 1000;
