@@ -189,13 +189,13 @@ export default async function CallersPage() {
           <table className="w-full text-xs">
             <thead className="border-b border-border bg-panel/30 text-left text-[10px] uppercase tracking-wider text-muted">
               <tr>
-                <th className="px-2 py-2">#</th>
+                <th className="hidden px-2 py-2 sm:table-cell">#</th>
                 <th className="px-2 py-2">Wallet</th>
-                <th className="px-2 py-2 text-right">Sigs</th>
+                <th className="hidden px-2 py-2 text-right sm:table-cell">Sigs</th>
                 <th className="px-2 py-2 text-right">Hit</th>
-                <th className="hidden px-2 py-2 text-right md:table-cell">Avg peak</th>
+                <th className="hidden px-2 py-2 text-right lg:table-cell">Avg peak</th>
                 <th className="px-2 py-2 text-right">Best</th>
-                <th className="hidden px-2 py-2 text-right lg:table-cell">30d PnL</th>
+                <th className="hidden px-2 py-2 text-right xl:table-cell">30d PnL</th>
               </tr>
             </thead>
             <tbody>
@@ -214,7 +214,7 @@ export default async function CallersPage() {
                     i < 3 ? "bg-green/5" : ""
                   }`}
                 >
-                  <td className="px-2 py-2 font-mono text-muted">{i + 1}</td>
+                  <td className="hidden px-2 py-2 font-mono text-muted sm:table-cell">{i + 1}</td>
                   <td className="px-2 py-2">
                     <Link
                       href={`/wallet/${c.address}`}
@@ -231,7 +231,7 @@ export default async function CallersPage() {
                       </div>
                     </Link>
                   </td>
-                  <td className="px-2 py-2 text-right font-mono">{c.signals_in}</td>
+                  <td className="hidden px-2 py-2 text-right font-mono sm:table-cell">{c.signals_in}</td>
                   <td
                     className={`px-2 py-2 text-right font-mono font-semibold ${
                       c.hit_rate >= 50 ? "text-green" : "text-amber"
@@ -240,7 +240,7 @@ export default async function CallersPage() {
                   >
                     {c.hit_rate}%
                   </td>
-                  <td className={`hidden px-2 py-2 text-right font-mono md:table-cell ${pnlColor(c.avg_peak)}`}>
+                  <td className={`hidden px-2 py-2 text-right font-mono lg:table-cell ${pnlColor(c.avg_peak)}`}>
                     {fmtPnl(c.avg_peak)}
                   </td>
                   <td className={`px-2 py-2 text-right font-mono font-bold ${pnlColor(c.best_peak)}`}>
@@ -249,7 +249,7 @@ export default async function CallersPage() {
                       <div className="text-[9px] text-muted">${c.best_symbol}</div>
                     )}
                   </td>
-                  <td className="hidden px-2 py-2 text-right font-mono text-muted lg:table-cell">
+                  <td className="hidden px-2 py-2 text-right font-mono text-muted xl:table-cell">
                     {fmt$(c.pnl_30d_usd)}
                   </td>
                 </tr>
