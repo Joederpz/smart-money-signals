@@ -60,16 +60,30 @@ async function getRecentSignals() {
 
 async function getStats() {
   const sb = publicClient();
-  if (!sb) return { signals24h: 0, walletCount: 0, hitRate: null, tradesToday: 0 };
+  if (!sb) return { signals24h: 0, walletCount: 0, hitRate: null, tradesToday: 0, signalsAllTime: 0, daysRunning: 0 };
   const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-  const [{ count: signals24h }, { count: walletCount }, { count: tradesToday }, { data: recent }] = await Promise.all([
+  const [
+    { count: signals24h },
+    { count: walletCount },
+    { count: tradesToday },
+    { count: signalsAllTime },
+    { data: firstSignal },
+    { data: recent }
+  ] = await Promise.all([
     sb.from("signals").select("*", { count: "exact", head: true }).gte("detected_at", since24h),
     sb.from("wallets").select("*", { count: "exact", head: true }),
     sb.from("trades").select("*", { count: "exact", head: true }).gte("block_time", since24h),
+    sb.from("signals").select("*", { count: "exact", head: true }),
+    sb.from("signals").select("detected_at").order("detected_at", { ascending: true }).limit(1),
     // Use 7-day window + peak_pct + score filter for a much better hit rate display
     sb.from("signals").select("pnl_pct, peak_pct, score, kind").gte("detected_at", since7d)
   ]);
+
+  const firstAt = firstSignal?.[0]?.detected_at;
+  const daysRunning = firstAt
+    ? Math.max(1, Math.floor((Date.now() - new Date(firstAt).getTime()) / (24 * 60 * 60 * 1000)))
+    : 0;
 
   // Quality filter: buy signals, score >= 30, use peak_pct (best achievable exit)
   const tracked = (recent || []).filter(
@@ -82,7 +96,9 @@ async function getStats() {
     signals24h: signals24h || 0,
     walletCount: walletCount || 0,
     hitRate,
-    tradesToday: tradesToday || 0
+    tradesToday: tradesToday || 0,
+    signalsAllTime: signalsAllTime || 0,
+    daysRunning
   };
 }
 
@@ -284,6 +300,40 @@ export default async function Home({
               How it works →
             </Link>
           </div>
+        </div>
+      </section>
+
+      {/* Compact live-counter strip — proves the product is real and running */}
+      <section className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-xl border border-border bg-panel/30 px-5 py-3 text-sm">
+        <div className="flex items-center gap-2">
+          <span className="relative flex h-2 w-2">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green opacity-75"></span>
+            <span className="relative inline-flex h-2 w-2 rounded-full bg-green"></span>
+          </span>
+          <span className="text-muted">Running for</span>
+          <span className="font-mono font-semibold text-text">{stats.daysRunning} {stats.daysRunning === 1 ? "day" : "days"}</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-muted">Total signals fired</span>
+          <span className="font-mono font-semibold text-text">{stats.signalsAllTime}</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-muted">Tracking</span>
+          <span className="font-mono font-semibold text-accent2">{stats.walletCount}</span>
+          <span className="text-muted">wallets via</span>
+          <a
+            href="https://bds.birdeye.so"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold text-accent2 hover:underline"
+          >
+            Birdeye
+          </a>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-muted">Last 24h</span>
+          <span className="font-mono font-semibold text-text">{stats.tradesToday.toLocaleString()}</span>
+          <span className="text-muted">trades indexed</span>
         </div>
       </section>
 

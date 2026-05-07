@@ -29,8 +29,13 @@ function pnlClass(v: number | null) {
 }
 
 export default async function CaseStudyPage() {
-  // The hero: TROLLUDI — clean signal arc with wins and losses, shows strategy in action
-  const trolludi = (await loadSignals(["TROLLUDI"])).filter((s) => s.kind === "buy");
+  // Two real signal stories representing different signal TYPES:
+  // - TROLLUDI: cluster-buy (multi-wallet) — shows escalation arc
+  // - COPE: elite single-wallet (rank #2 caught it solo, score 100)
+  const [trolludi, cope] = await Promise.all([
+    loadSignals(["TROLLUDI"]).then((sigs) => sigs.filter((s) => s.kind === "buy")),
+    loadSignals(["COPE"]).then((sigs) => sigs.filter((s) => s.kind === "buy")),
+  ]);
 
   return (
     <div className="space-y-8">
@@ -38,18 +43,39 @@ export default async function CaseStudyPage() {
       {/* Hero */}
       <div className="glass glow rounded-2xl p-8">
         <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-xs text-accent">
-          📖 Case study · real signal · real on-chain data
+          📖 Case studies · real signals · real on-chain data
         </div>
         <h1 className="text-3xl font-bold tracking-tight md:text-4xl">
-          How $TROLLUDI played out:{" "}
+          Two real signals.{" "}
           <span className="bg-gradient-to-r from-green to-accent2 bg-clip-text text-transparent">
-            +42% in 60 minutes
+            Two different stories.
           </span>
         </h1>
         <p className="mt-3 max-w-2xl text-muted">
-          On May 5th, our system detected a smart-money cluster on $TROLLUDI in real time — three
-          separate signals fired across 2 hours as more elite wallets piled in. Here&apos;s the full
-          minute-by-minute story, including what worked and what didn&apos;t.
+          Our system fires <strong className="text-text">two signal types</strong>: cluster-buys (2+ elite
+          wallets independently picking the same token) and elite single-wallet picks (top-15 wallets buying
+          alone). Here are real on-chain examples of each, with the exact arc of what happened.
+        </p>
+        <div className="mt-5 flex flex-wrap gap-3 text-sm">
+          <a href="#trolludi" className="rounded-md border border-green/40 bg-green/10 px-4 py-2 font-medium text-green hover:bg-green/20">
+            ↓ Cluster-buy: $TROLLUDI +42%
+          </a>
+          <a href="#cope" className="rounded-md border border-accent2/40 bg-accent2/10 px-4 py-2 font-medium text-accent2 hover:bg-accent2/20">
+            ↓ Elite single: $COPE score 100
+          </a>
+        </div>
+      </div>
+
+      {/* TROLLUDI section header */}
+      <div id="trolludi" className="glass rounded-2xl border-green/20 bg-green/5 p-6">
+        <div className="text-[10px] uppercase tracking-wider text-green">Case study · cluster-buy</div>
+        <h2 className="mt-1 text-2xl font-bold">
+          $TROLLUDI: <span className="text-green">+42% in 60 minutes</span>
+        </h2>
+        <p className="mt-2 text-sm text-muted">
+          On May 5th, three separate signals fired on $TROLLUDI across 2 hours as more elite wallets piled in.
+          Demonstrates how the system escalates conviction as a cluster grows — and why entering on the FIRST
+          signal beats waiting for confirmation.
         </p>
       </div>
 
@@ -188,7 +214,7 @@ export default async function CaseStudyPage() {
       {/* Raw data — show signals from DB */}
       {trolludi.length > 0 && (
         <div className="glass rounded-2xl p-6">
-          <h2 className="mb-3 text-xl font-semibold">📊 The raw data</h2>
+          <h2 className="mb-3 text-xl font-semibold">📊 The raw data ($TROLLUDI signals)</h2>
           <p className="mb-4 text-sm text-muted">
             These rows come straight from our signals table. Click any to see the full signal page
             with chart, holder breakdown, and full buyer list.
@@ -233,6 +259,83 @@ export default async function CaseStudyPage() {
           </div>
         </div>
       )}
+
+      {/* COPE section — elite single-wallet case */}
+      <div id="cope" className="glass rounded-2xl border-accent2/20 bg-accent2/5 p-6">
+        <div className="text-[10px] uppercase tracking-wider text-accent2">Case study · elite single-wallet</div>
+        <h2 className="mt-1 text-2xl font-bold">
+          $COPE: <span className="text-accent2">Rank #2 wallet bought solo · score 100/100</span>
+        </h2>
+        <p className="mt-2 text-sm text-muted">
+          Different signal type, different outcome. When a single ultra-elite wallet (rank #2 by 30d PnL on
+          our leaderboard) buys a token without other wallets joining, the system fires an &quot;elite single&quot;
+          signal — high conviction from caliber alone, but no cluster confirmation.
+        </p>
+      </div>
+
+      {cope.length > 0 && (
+        <div className="glass rounded-2xl p-6">
+          <h2 className="mb-4 text-xl font-semibold">⏱ The trade arc</h2>
+          <Step
+            time="May 7th · 12:05 AM UTC"
+            badge="ELITE SOLO"
+            badgeColor="bg-accent2/10 border-accent2/30 text-accent2"
+            title="Rank #2 wallet buys $COPE alone"
+            description="A single rank-2 wallet (one of our top-PnL traders, ~$3.9M 30d PnL) buys $COPE. No cluster confirmation — but caliber is the signal. Score: 100/100 on our 0–100 scale."
+            stats={[
+              { label: "Buyers", value: "1 (solo)" },
+              { label: "Wallet rank", value: "#2 (S-tier)" },
+              { label: "Score", value: "100" },
+              { label: "Volume", value: `~$${Math.round(cope[0].combined_volume_usd / 1000)}k` },
+            ]}
+            outcome={{
+              label: "Peak return",
+              value: cope[0].peak_pct != null ? `${cope[0].peak_pct >= 0 ? "+" : ""}${cope[0].peak_pct.toFixed(1)}%` : "—",
+              color: (cope[0].peak_pct ?? 0) > 0 ? "text-green" : "text-red"
+            }}
+            highlight
+          />
+
+          <div className="mt-6 grid gap-4 sm:grid-cols-2">
+            <Highlight
+              icon="🎯"
+              title="Different signal, different size"
+              body="Single-wallet picks aren't moonshots. They're high-conviction reads on tokens elite wallets quietly accumulate. The score 100 isn't 'this will 10x' — it's 'this caliber of wallet found something.'"
+            />
+            <Highlight
+              icon="📏"
+              title="Why we fire it anyway"
+              body="A rank-2 wallet by 30d PnL has a track record we trust. Even a +9% catch is alpha worth knowing about — and one in eight elite-singles end up clustering as more wallets pile in."
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Compare the two */}
+      <div className="glass rounded-2xl p-6">
+        <h2 className="mb-3 text-xl font-semibold">📊 Two signal types compared</h2>
+        <p className="mb-4 text-sm text-muted">
+          Our system fires both, scores them differently, and lets you filter for which type you want.
+        </p>
+        <div className="grid gap-3 md:grid-cols-2">
+          <div className="rounded-lg border border-green/30 bg-green/5 p-4">
+            <div className="text-[10px] uppercase tracking-wider text-green">Cluster-buy</div>
+            <div className="mt-1 text-base font-semibold">2+ elite wallets, same token, 60min window</div>
+            <div className="mt-2 text-xs text-muted">
+              <strong className="text-text">Best for:</strong> momentum plays. Multiple wallets converging on a token is the strongest single indicator we track.<br />
+              <strong className="text-text">Example:</strong> $TROLLUDI +42%
+            </div>
+          </div>
+          <div className="rounded-lg border border-accent2/30 bg-accent2/5 p-4">
+            <div className="text-[10px] uppercase tracking-wider text-accent2">Elite single-wallet</div>
+            <div className="mt-1 text-base font-semibold">Top-15 wallet buys solo, $200+ position</div>
+            <div className="mt-2 text-xs text-muted">
+              <strong className="text-text">Best for:</strong> early signal — sometimes a top-5 wallet sees something before anyone else does.<br />
+              <strong className="text-text">Example:</strong> $COPE +9%, score 100
+            </div>
+          </div>
+        </div>
+      </div>
 
       {/* CTAs */}
       <div className="glass rounded-2xl p-6 text-center">

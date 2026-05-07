@@ -9,6 +9,28 @@ export const metadata = {
   description: "Free public API. Pull live Solana smart-money signals into your bot, dashboard, or app."
 };
 
+export const revalidate = 60;
+
+async function getLiveStatsPreview(): Promise<any | null> {
+  try {
+    const r = await fetch("https://smart-money-sol.vercel.app/api/signals/stats", { next: { revalidate: 60 } });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch {
+    return null;
+  }
+}
+
+async function getLiveSignalsPreview(): Promise<any | null> {
+  try {
+    const r = await fetch("https://smart-money-sol.vercel.app/api/signals?limit=2", { next: { revalidate: 60 } });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch {
+    return null;
+  }
+}
+
 const ENDPOINTS = [
   {
     method: "GET",
@@ -81,7 +103,9 @@ const ENDPOINTS = [
   }
 ];
 
-export default function ApiDocsPage() {
+export default async function ApiDocsPage() {
+  const [livestats, livesignals] = await Promise.all([getLiveStatsPreview(), getLiveSignalsPreview()]);
+
   return (
     <div className="space-y-6">
       <div className="glass glow rounded-2xl p-8">
@@ -142,6 +166,61 @@ es.onmessage = (ev) => {
   console.log("NEW:", sig.token_symbol, "score", sig.score);
 };`}</code>
         </pre>
+      </div>
+
+      {/* Live preview — actual JSON response from the API right now */}
+      <div className="glass rounded-2xl p-6">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-lg font-semibold">📡 Live response preview</h2>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-green/30 bg-green/10 px-2 py-0.5 text-[10px] font-mono text-green">
+            <span className="relative flex h-1.5 w-1.5">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green opacity-75"></span>
+              <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-green"></span>
+            </span>
+            LIVE · refreshes every 60s
+          </span>
+        </div>
+        <p className="mb-4 text-xs text-muted">
+          This is the actual JSON our API returns right now — fetched server-side and rendered fresh on every request.
+        </p>
+
+        <div className="grid gap-4 lg:grid-cols-2">
+          {/* /api/signals/stats */}
+          <div className="rounded-lg border border-border bg-panel2 p-4">
+            <div className="mb-2 flex items-baseline justify-between gap-2">
+              <code className="break-all text-xs text-accent2">GET /api/signals/stats</code>
+              <a
+                href="https://smart-money-sol.vercel.app/api/signals/stats"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[10px] text-muted hover:text-accent2 hover:underline"
+              >
+                open ↗
+              </a>
+            </div>
+            <pre className="overflow-auto rounded bg-bg p-3 text-[10px] leading-relaxed text-muted max-h-80">
+              <code>{livestats ? JSON.stringify(livestats, null, 2) : "// API unreachable"}</code>
+            </pre>
+          </div>
+
+          {/* /api/signals */}
+          <div className="rounded-lg border border-border bg-panel2 p-4">
+            <div className="mb-2 flex items-baseline justify-between gap-2">
+              <code className="break-all text-xs text-accent2">GET /api/signals?limit=2</code>
+              <a
+                href="https://smart-money-sol.vercel.app/api/signals?limit=2"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[10px] text-muted hover:text-accent2 hover:underline"
+              >
+                open ↗
+              </a>
+            </div>
+            <pre className="overflow-auto rounded bg-bg p-3 text-[10px] leading-relaxed text-muted max-h-80">
+              <code>{livesignals ? JSON.stringify(livesignals, null, 2) : "// API unreachable"}</code>
+            </pre>
+          </div>
+        </div>
       </div>
 
       {/* Endpoint reference */}

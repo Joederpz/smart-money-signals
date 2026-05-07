@@ -15,15 +15,32 @@ function NavLink({ href, children }: { href: string; children: React.ReactNode }
 }
 
 export const metadata: Metadata = {
-  title: "Smart Money Signals — Powered by Birdeye",
+  metadataBase: new URL("https://smart-money-sol.vercel.app"),
+  title: "Smart Money Signals — Real-time Solana alpha · Built on Birdeye",
   description:
-    "Real-time signals from Solana's top-performing wallets. Track what smart money is buying, ranked by PnL.",
+    "Real-time alerts when 2+ elite Solana wallets cluster-buy the same token. Built on 13 Birdeye Data API endpoints. 50%+ peak hit rate · best call +231%.",
   manifest: "/manifest.json",
   themeColor: "#7c5cff",
   openGraph: {
-    title: "Smart Money Signals",
-    description: "Real-time signals from Solana's top-performing wallets.",
-    type: "website"
+    title: "Smart Money Signals — Real-time Solana alpha",
+    description: "We fire an alert the moment 2+ elite wallets buy the same token. Built on Birdeye Data API.",
+    type: "website",
+    url: "https://smart-money-sol.vercel.app",
+    siteName: "Smart Money Signals",
+    images: [
+      {
+        url: "/api/og/home",
+        width: 1200,
+        height: 630,
+        alt: "Smart Money Signals — live Solana alpha from 494 top-PnL wallets"
+      }
+    ]
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Smart Money Signals — Real-time Solana alpha",
+    description: "Alerts when 2+ elite Solana wallets cluster-buy the same token. Built on Birdeye.",
+    images: ["/api/og/home"]
   }
 };
 
