@@ -16,7 +16,9 @@ async function getSignals() {
   if (!sb) return [];
   const { data } = await sb
     .from("signals")
-    .select("id, token_address, token_symbol, score, buyer_count, combined_volume_usd, detected_at, pnl_pct")
+    .select("id, token_address, token_symbol, score, buyer_count, combined_volume_usd, detected_at, pnl_pct, peak_pct, kind")
+    .eq("kind", "buy")
+    .gte("score", 30)
     .order("detected_at", { ascending: false })
     .limit(8);
   return data || [];
@@ -112,19 +114,35 @@ export default async function EmbedFeed({ searchParams }: { searchParams: Promis
                 </span>
                 <span>{formatDistanceToNow(new Date(s.detected_at))} ago</span>
               </div>
-              {s.pnl_pct != null && (
-                <div
-                  style={{
-                    marginTop: 4,
-                    fontSize: 11,
-                    fontFamily: "ui-monospace, monospace",
-                    color: s.pnl_pct >= 0 ? "#22c55e" : "#ef4444"
-                  }}
-                >
-                  {s.pnl_pct >= 0 ? "+" : ""}
-                  {s.pnl_pct.toFixed(1)}% since signal
-                </div>
-              )}
+              <div
+                style={{
+                  marginTop: 4,
+                  fontSize: 11,
+                  fontFamily: "ui-monospace, monospace",
+                  display: "flex",
+                  gap: 8,
+                  alignItems: "center"
+                }}
+              >
+                {s.peak_pct != null && s.peak_pct > 5 && (
+                  <span
+                    style={{
+                      color: "#22c55e",
+                      background: "rgba(34, 197, 94, 0.1)",
+                      borderRadius: 4,
+                      padding: "1px 6px",
+                      fontWeight: 600
+                    }}
+                  >
+                    🏔 +{s.peak_pct.toFixed(0)}% peak
+                  </span>
+                )}
+                {s.pnl_pct != null && (
+                  <span style={{ color: s.pnl_pct >= 0 ? "#22c55e" : "#ef4444" }}>
+                    {s.pnl_pct >= 0 ? "+" : ""}{s.pnl_pct.toFixed(1)}% now
+                  </span>
+                )}
+              </div>
             </a>
           ))}
 
