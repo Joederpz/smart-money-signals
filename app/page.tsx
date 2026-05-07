@@ -17,7 +17,21 @@ async function getRecentSignals() {
     .from("signals")
     .select("*, peak_pct")
     .order("detected_at", { ascending: false })
-    .limit(100);
+    .limit(150); // wider net since we filter aggressively below
+
+  // Hide legacy noise signals: pre-filter signals (LSDs, stablecoins) that
+  // got persisted before our token-symbol filter was tightened. Going forward
+  // they're blocked at signal-creation time, but already-stored ones need
+  // to be hidden at query time too.
+  function isNoiseSymbol(sym: string | null | undefined): boolean {
+    if (!sym) return false;
+    const s = sym.toUpperCase();
+    if (s.includes("USD")) return true;
+    if (s === "SOL" || s === "WSOL") return true;
+    if (s.endsWith("SOL")) return true; // catches vSOL, BulkSOL, hyloSOL, jupSOL, etc.
+    if (s === "WETH" || s === "WBTC" || s === "ETH" || s === "BTC") return true;
+    return false;
+  }
 
   // Deduplicate: show max 1 signal per token (most recent), but carry forward the best peak_pct
   const bestPeak = new Map<string, number>();
@@ -30,16 +44,18 @@ async function getRecentSignals() {
     }
   }
   const seen = new Set<string>();
-  return (data || []).filter((s: any) => {
-    if (seen.has(s.token_address)) return false;
-    seen.add(s.token_address);
-    // Attach the best peak across all signals for this token
-    const bp = bestPeak.get(s.token_address);
-    if (bp != null && (s.peak_pct == null || bp > s.peak_pct)) {
-      s.peak_pct = bp;
-    }
-    return true;
-  }).slice(0, 30);
+  return (data || [])
+    .filter((s: any) => !isNoiseSymbol(s.token_symbol))
+    .filter((s: any) => {
+      if (seen.has(s.token_address)) return false;
+      seen.add(s.token_address);
+      const bp = bestPeak.get(s.token_address);
+      if (bp != null && (s.peak_pct == null || bp > s.peak_pct)) {
+        s.peak_pct = bp;
+      }
+      return true;
+    })
+    .slice(0, 30);
 }
 
 async function getStats() {
