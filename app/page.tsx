@@ -245,6 +245,12 @@ export default async function Home({
             >
               📊 Track record
             </Link>
+            <Link
+              href="/case-study"
+              className="rounded-md border border-accent2/40 bg-accent2/10 px-5 py-2.5 text-sm font-medium text-accent2 hover:bg-accent2/20"
+            >
+              📖 Case study: +42%
+            </Link>
             <a
               href="https://t.me/Smart_MoneySol"
               target="_blank"

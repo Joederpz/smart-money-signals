@@ -44,6 +44,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <nav className="flex items-center gap-1 text-sm text-muted md:gap-3">
               <NavLink href="/">Signals</NavLink>
               <NavLink href="/track-record">Track record</NavLink>
+              <NavLink href="/case-study">Case study</NavLink>
               <NavLink href="/trending">Trending</NavLink>
               <NavLink href="/leaderboard">Leaders</NavLink>
               <NavLink href="/stats">Stats</NavLink>
