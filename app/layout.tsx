@@ -3,11 +3,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { PushButton } from "@/components/PushButton";
 
-function NavLink({ href, children }: { href: string; children: React.ReactNode }) {
+function NavLink({ href, children, hideUntil }: { href: string; children: React.ReactNode; hideUntil?: "sm" | "md" | "lg" | "xl" }) {
+  const hideClass = hideUntil
+    ? { sm: "hidden sm:inline", md: "hidden md:inline", lg: "hidden lg:inline", xl: "hidden xl:inline" }[hideUntil]
+    : "";
   return (
     <Link
       href={href}
-      className="rounded-md px-2 py-1.5 hover:bg-panel hover:text-text md:px-3"
+      className={`rounded-md px-2 py-1.5 hover:bg-panel hover:text-text md:px-3 ${hideClass}`}
     >
       {children}
     </Link>
@@ -58,16 +61,16 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 Birdeye API
               </span>
             </Link>
-            <nav className="flex items-center gap-1 text-sm text-muted md:gap-3">
+            <nav className="flex flex-wrap items-center gap-1 text-sm text-muted md:gap-3">
               <NavLink href="/">Signals</NavLink>
               <NavLink href="/track-record">Track record</NavLink>
               <NavLink href="/case-study">Case study</NavLink>
-              <NavLink href="/trending">Trending</NavLink>
               <NavLink href="/leaderboard">Leaders</NavLink>
               <NavLink href="/callers">Callers</NavLink>
-              <NavLink href="/stats">Stats</NavLink>
-              <NavLink href="/discover">Discover</NavLink>
-              <NavLink href="/search">Search</NavLink>
+              <NavLink href="/stats" hideUntil="md">Stats</NavLink>
+              <NavLink href="/trending" hideUntil="lg">Trending</NavLink>
+              <NavLink href="/discover" hideUntil="lg">Discover</NavLink>
+              <NavLink href="/search" hideUntil="xl">Search</NavLink>
               <Link
                 href="/api-docs"
                 className="hidden rounded-md px-2 py-1.5 hover:text-text xl:inline"
