@@ -191,11 +191,11 @@ export default async function CallersPage() {
               <tr>
                 <th className="px-2 py-2">#</th>
                 <th className="px-2 py-2">Wallet</th>
-                <th className="px-2 py-2 text-right">Signals</th>
-                <th className="px-2 py-2 text-right">Hit rate</th>
-                <th className="px-2 py-2 text-right">Avg peak</th>
-                <th className="px-2 py-2 text-right">Best call</th>
-                <th className="px-2 py-2 text-right">30d PnL</th>
+                <th className="px-2 py-2 text-right">Sigs</th>
+                <th className="px-2 py-2 text-right">Hit</th>
+                <th className="hidden px-2 py-2 text-right md:table-cell">Avg peak</th>
+                <th className="px-2 py-2 text-right">Best</th>
+                <th className="hidden px-2 py-2 text-right lg:table-cell">30d PnL</th>
               </tr>
             </thead>
             <tbody>
@@ -240,16 +240,16 @@ export default async function CallersPage() {
                   >
                     {c.hit_rate}%
                   </td>
-                  <td className={`px-2 py-2 text-right font-mono ${pnlColor(c.avg_peak)}`}>
+                  <td className={`hidden px-2 py-2 text-right font-mono md:table-cell ${pnlColor(c.avg_peak)}`}>
                     {fmtPnl(c.avg_peak)}
                   </td>
                   <td className={`px-2 py-2 text-right font-mono font-bold ${pnlColor(c.best_peak)}`}>
                     🏔 {fmtPnl(c.best_peak)}
                     {c.best_symbol && (
-                      <div className="text-[10px] text-muted">${c.best_symbol}</div>
+                      <div className="text-[9px] text-muted">${c.best_symbol}</div>
                     )}
                   </td>
-                  <td className="px-2 py-2 text-right font-mono text-muted">
+                  <td className="hidden px-2 py-2 text-right font-mono text-muted lg:table-cell">
                     {fmt$(c.pnl_30d_usd)}
                   </td>
                 </tr>
