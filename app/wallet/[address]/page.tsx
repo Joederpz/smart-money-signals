@@ -18,7 +18,7 @@ async function getWalletSignals(address: string) {
   if (!sb) return [];
   const { data } = await sb
     .from("signals")
-    .select("id, token_symbol, token_address, score, pnl_pct, pnl_24h_pct, detected_at, buyers, buyer_count")
+    .select("id, token_symbol, token_address, score, pnl_pct, peak_pct, pnl_24h_pct, detected_at, buyers, buyer_count")
     .contains("buyers", [address])
     .order("detected_at", { ascending: false })
     .limit(50);
@@ -28,6 +28,7 @@ async function getWalletSignals(address: string) {
     token_address: s.token_address,
     score: s.score,
     pnl_pct: s.pnl_pct,
+    peak_pct: s.peak_pct,
     pnl_24h_pct: s.pnl_24h_pct,
     detected_at: s.detected_at,
     buyer_count: s.buyer_count
