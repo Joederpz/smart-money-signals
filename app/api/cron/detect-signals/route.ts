@@ -5,7 +5,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { detectSignals, detectTrendingSignals, detectEliteSignals, persistSignals, scoreSignal } from "@/lib/signals";
 import { adminClient } from "@/lib/db";
-import { tgBroadcast, buildSignalPayload } from "@/lib/telegram";
+import { tgBroadcast, buildSignalPayloadWithAi } from "@/lib/telegram";
 import { xPost, formatXSignal } from "@/lib/xpost";
 import { discordBroadcast, formatDiscordEmbed } from "@/lib/discord";
 
@@ -70,7 +70,7 @@ export async function GET(req: NextRequest) {
   const { data: watches } = await sb.from("watchlist").select("chat_id, token_address");
 
   for (const s of newSigs || []) {
-    const sent = await tgBroadcast(buildSignalPayload(s as any));
+    const sent = await tgBroadcast(await buildSignalPayloadWithAi(s as any));
     if (sent > 0) {
       await sb.from("posts").insert({ signal_id: s.id, channel: "telegram" });
     }

@@ -10,6 +10,7 @@
 
 import { adminClient, publicClient } from "./db";
 import { assessRisk } from "./risk";
+import { generateCommentary } from "./commentary";
 
 const API = "https://api.telegram.org";
 
@@ -114,6 +115,13 @@ function scoreBar(score: number): string {
   return "█".repeat(filled) + "░".repeat(8 - filled);
 }
 
+function scoreTierLabel(score: number): string {
+  if (score >= 80) return "CONVICTION";
+  if (score >= 60) return "STRONG";
+  if (score >= 40) return "MONITOR";
+  return "WATCH";
+}
+
 // ─── Main signal message builder ───────────────────────────────────────────────
 
 export type SignalForMessage = {
@@ -132,10 +140,40 @@ export type SignalForMessage = {
 };
 
 /**
- * Build the full Telegram message payload (text + inline keyboard) for a signal.
- * The inline keyboard gives one-click access to buy and research the token.
+ * Build the Telegram payload synchronously WITHOUT AI commentary.
+ * Kept for callers that need an instant payload (or for testing).
  */
 export function buildSignalPayload(s: SignalForMessage): TgPayload {
+  return buildSignalPayloadInternal(s, null);
+}
+
+/**
+ * Build the Telegram payload WITH AI commentary inserted.
+ * Calls Groq (~500ms) to generate a 1-2 sentence trader-focused read on the signal.
+ * Falls back gracefully to no-commentary version if AI fails.
+ */
+export async function buildSignalPayloadWithAi(s: SignalForMessage): Promise<TgPayload> {
+  let aiText: string | null = null;
+  try {
+    aiText = await generateCommentary({
+      symbol: s.token_symbol || s.token_address.slice(0, 6),
+      buyer_count: s.buyer_count,
+      combined_volume_usd: s.combined_volume_usd,
+      score: s.score,
+      liquidity: s.meta?.liquidity,
+      marketCap: s.meta?.marketCap,
+      topHolderPct: s.meta?.topHolderPct,
+      v24hUSD: s.meta?.v24hUSD,
+      buyer_ranks: (s.buyer_ranks && s.buyer_ranks.length ? s.buyer_ranks : s.meta?.buyerRanks) || [],
+    });
+  } catch (e) {
+    console.error("[telegram] AI commentary failed, sending without:", e);
+  }
+  return buildSignalPayloadInternal(s, aiText);
+}
+
+/** Internal: builds the payload, optionally injecting AI commentary. */
+function buildSignalPayloadInternal(s: SignalForMessage, aiText: string | null): TgPayload {
   const sym = s.token_symbol || s.token_address.slice(0, 6);
   const name = s.token_name ? ` — ${s.token_name}` : "";
   const addr = s.token_address;
@@ -171,9 +209,10 @@ export function buildSignalPayload(s: SignalForMessage): TgPayload {
     ? `https://smart-money-sol.vercel.app/signal/${s.id}`
     : `https://smart-money-sol.vercel.app`;
 
+  const tierLabel = scoreTierLabel(s.score);
   const header = isExit
-    ? `🔴 <b>EXIT SIGNAL · Score ${Math.round(s.score)}/100</b>`
-    : `🚨 <b>SMART MONEY ALERT · Score ${Math.round(s.score)}/100</b>`;
+    ? `🔴 <b>EXIT SIGNAL · ${tierLabel} · ${Math.round(s.score)}/100</b>`
+    : `🚨 <b>${tierLabel} · ${Math.round(s.score)}/100</b>`;
 
   const action = isExit ? "SOLD" : "BOUGHT";
   const volumeLine = `💰 ${s.buyer_count} wallet${s.buyer_count > 1 ? "s" : ""} ${action} · ${fmtUsd(s.combined_volume_usd)} combined`;
@@ -195,7 +234,7 @@ export function buildSignalPayload(s: SignalForMessage): TgPayload {
       vol24 ? `Vol 24h: ${vol24}` : "",
     ].filter(Boolean).join("  ·  "),
     peakLine,
-    ``,
+    aiText ? `\n🤖 <b>AI read:</b> <i>${aiText}</i>\n` : "",
     `🌐 <a href="${signalUrl}">Full analysis →</a>  ·  @Smart_MoneySol`,
   ].filter((l) => l !== "").join("\n");
 

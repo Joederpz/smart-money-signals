@@ -15,7 +15,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { adminClient, publicClient } from "@/lib/db";
-import { tgSend, buildSignalPayload } from "@/lib/telegram";
+import { tgSend, buildSignalPayload, buildSignalPayloadWithAi } from "@/lib/telegram";
 import { assessRisk, tierLabel } from "@/lib/risk";
 import { safeTokenOverview, tokenHolders } from "@/lib/birdeye";
 
@@ -162,7 +162,7 @@ export async function POST(req: NextRequest) {
         await reply(chatId, "No signals fired in the last 24h. Check back soon — new polls run every few minutes.");
       } else if (limit === 1) {
         // Send full signal card with buy buttons for the top signal
-        const payload = buildSignalPayload(signals[0]);
+        const payload = await buildSignalPayloadWithAi(signals[0]);
         await rawReply(chatId, payload);
       } else {
         // Summary list with links, then offer to see best one in full

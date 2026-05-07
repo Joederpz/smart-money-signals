@@ -72,6 +72,13 @@ function scoreColor(s: number) {
   return "text-muted border-border bg-panel2";
 }
 
+function scoreTier(s: number): { label: string; color: string } {
+  if (s >= 80) return { label: "CONVICTION", color: "text-green" };
+  if (s >= 60) return { label: "STRONG", color: "text-amber" };
+  if (s >= 40) return { label: "MONITOR", color: "text-accent2" };
+  return { label: "WATCH", color: "text-muted" };
+}
+
 function pnlColor(p: number | null) {
   if (p == null) return "text-muted";
   if (p > 0) return "text-green";
@@ -116,8 +123,11 @@ export function SignalCard({ s }: { s: Signal }) {
       />
       <div className="relative z-10 flex items-start justify-between gap-4">
         <Link href={`/signal/${s.id}`} className="min-w-0 hover:text-accent">
-          <div className="flex items-baseline gap-2">
+          <div className="flex flex-wrap items-baseline gap-2">
             <span className="truncate text-xl font-bold">${sym}</span>
+            <span className={`rounded-md border border-current/30 bg-current/5 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${scoreTier(s.score).color}`}>
+              {scoreTier(s.score).label}
+            </span>
             <span className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${tierColor(risk.tier)} border-current/30`}>
               {tierLabel(risk.tier)}
             </span>

@@ -236,6 +236,10 @@ export default async function Home({
               <span>🦅</span>
               <span>Built on Birdeye Data API</span>
             </a>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-xs font-medium text-accent">
+              <span>🤖</span>
+              <span>AI-narrated alerts</span>
+            </span>
             <Link
               href="/about"
               className="inline-flex items-center gap-1.5 rounded-full border border-border bg-panel/50 px-3 py-1 text-xs text-muted hover:text-text"
@@ -251,7 +255,9 @@ export default async function Home({
           </h1>
           <p className="mt-4 max-w-2xl text-base text-muted md:text-lg">
             Real-time alpha from Solana&apos;s top-PnL wallets. We fire a signal the moment 2+ of them
-            independently buy the same token. Powered by{" "}
+            independently buy the same token — every alert ships with{" "}
+            <span className="text-accent">AI-generated commentary</span> and one-click buy buttons.
+            Powered by{" "}
             <a className="text-accent2 hover:underline" href="https://bds.birdeye.so">
               Birdeye Data
             </a>
