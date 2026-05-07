@@ -3,16 +3,28 @@
  *
  * Two flows:
  *  - tgSend(text, chatId) — direct send to a specific chat (for /track DMs)
- *  - tgBroadcast(text)    — fan out to every "*" subscriber from /start
+ *  - tgBroadcast(payload) — fan out to every "*" subscriber from /start
+ *
+ * Signal messages include inline keyboard buttons for quick buys.
  */
 
 import { adminClient, publicClient } from "./db";
 
 const API = "https://api.telegram.org";
 
-async function rawSend(chatId: string | number, text: string, opts: { silent?: boolean } = {}) {
+type TgPayload = { text: string; reply_markup?: any };
+
+async function rawSend(
+  chatId: string | number,
+  payload: string | TgPayload,
+  opts: { silent?: boolean } = {}
+) {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) return { ok: false, skipped: true as const };
+
+  const text = typeof payload === "string" ? payload : payload.text;
+  const reply_markup = typeof payload === "string" ? undefined : payload.reply_markup;
+
   const res = await fetch(`${API}/bot${token}/sendMessage`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -20,8 +32,9 @@ async function rawSend(chatId: string | number, text: string, opts: { silent?: b
       chat_id: chatId,
       text,
       parse_mode: "HTML",
-      disable_web_page_preview: false,
-      disable_notification: !!opts.silent
+      disable_web_page_preview: true,
+      disable_notification: !!opts.silent,
+      ...(reply_markup ? { reply_markup } : {})
     })
   });
   const json = await res.json().catch(() => ({}));
@@ -29,14 +42,18 @@ async function rawSend(chatId: string | number, text: string, opts: { silent?: b
 }
 
 /** Send to a specific chat (used by webhook responses + per-wallet alerts). */
-export async function tgSend(text: string, chatId?: string | number, opts: { silent?: boolean } = {}) {
+export async function tgSend(
+  payload: string | TgPayload,
+  chatId?: string | number,
+  opts: { silent?: boolean } = {}
+) {
   const target = chatId ?? process.env.TELEGRAM_CHANNEL_ID;
   if (!target) return { ok: false, skipped: true as const };
-  return rawSend(target, text, opts);
+  return rawSend(target, payload, opts);
 }
 
 /** Fan out to every global subscriber (chat_ids with wallet="*"). Returns # delivered. */
-export async function tgBroadcast(text: string): Promise<number> {
+export async function tgBroadcast(payload: string | TgPayload): Promise<number> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) return 0;
 
@@ -55,52 +72,168 @@ export async function tgBroadcast(text: string): Promise<number> {
 
   let ok = 0;
   for (const id of chatIds) {
-    const res = await rawSend(id, text);
+    const res = await rawSend(id, payload);
     if (res.ok) ok += 1;
-    // Telegram global rate limit ~30 msg/sec; we stagger lightly
-    await new Promise((r) => setTimeout(r, 50));
+    // Telegram global rate limit ~30 msg/sec; stagger lightly
+    await new Promise((r) => setTimeout(r, 60));
   }
   return ok;
 }
 
-export function formatSignalMessage(s: {
+// ─── Risk helpers ─────────────────────────────────────────────────────────────
+
+function getRiskTier(meta: any): { label: string; emoji: string; color: string } {
+  const liq = meta?.liquidity || 0;
+  const top = meta?.topHolderPct || 0;
+  if (liq < 1000 || top >= 90) return { label: "HIGH RISK", emoji: "🚨", color: "red" };
+  if (liq < 50000 || top >= 50) return { label: "CAUTION", emoji: "⚠️", color: "amber" };
+  return { label: "SAFE", emoji: "✅", color: "green" };
+}
+
+function fmtPrice(p: number | null): string {
+  if (!p) return "?";
+  if (p < 0.000001) return `$${p.toExponential(2)}`;
+  if (p < 0.001) return `$${p.toFixed(7)}`;
+  if (p < 1) return `$${p.toPrecision(4)}`;
+  return `$${p.toFixed(2)}`;
+}
+
+function fmtUsd(n: number): string {
+  if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `$${Math.round(n / 1_000)}K`;
+  return `$${Math.round(n)}`;
+}
+
+function scoreBar(score: number): string {
+  const filled = Math.round((score / 100) * 8);
+  return "█".repeat(filled) + "░".repeat(8 - filled);
+}
+
+// ─── Main signal message builder ───────────────────────────────────────────────
+
+export type SignalForMessage = {
   token_symbol: string | null;
   token_name: string | null;
   token_address: string;
   score: number;
   buyer_count: number;
+  buyer_ranks?: number[] | null;
   combined_volume_usd: number;
   price_at_signal: number | null;
+  peak_pct?: number | null;
   meta: any;
   kind?: "buy" | "sell";
   id?: number;
-}): string {
+};
+
+/**
+ * Build the full Telegram message payload (text + inline keyboard) for a signal.
+ * The inline keyboard gives one-click access to buy and research the token.
+ */
+export function buildSignalPayload(s: SignalForMessage): TgPayload {
   const sym = s.token_symbol || s.token_address.slice(0, 6);
-  const name = s.token_name || "";
-  const price = s.price_at_signal ? `$${s.price_at_signal.toPrecision(4)}` : "?";
-  const vol = `$${Math.round(s.combined_volume_usd).toLocaleString()}`;
-  const liq = s.meta?.liquidity ? `$${Math.round(s.meta.liquidity).toLocaleString()}` : "?";
-  const top = s.meta?.topHolderPct ? `${s.meta.topHolderPct.toFixed(0)}%` : "?";
-  const link = s.id
-    ? `https://smart-money-sol.vercel.app/signal/${s.id}`
-    : `https://smart-money-sol.vercel.app/token/${s.token_address}`;
-
+  const name = s.token_name ? ` — ${s.token_name}` : "";
+  const addr = s.token_address;
   const isExit = s.kind === "sell";
-  const header = isExit ? "🔴 <b>EXIT SIGNAL</b>" : "🔔 <b>SMART MONEY SIGNAL</b>";
-  const action = isExit ? "sold" : "bought";
+  const risk = getRiskTier(s.meta);
 
-  return [
-    `${header}  ·  Score ${s.score.toFixed(0)}/100`,
+  // Score bar
+  const bar = scoreBar(s.score);
+
+  // Buyer ranks — show top 5
+  const ranks = (s.buyer_ranks || []).slice(0, 5).map((r) => `#${r}`).join(" · ");
+
+  // Market cap & volume from meta
+  const mcap = s.meta?.marketCap ? fmtUsd(s.meta.marketCap) : null;
+  const vol24 = s.meta?.v24hUSD ? fmtUsd(s.meta.v24hUSD) : null;
+  const liq = s.meta?.liquidity ? fmtUsd(s.meta.liquidity) : null;
+  const top10 = s.meta?.topHolderPct ? `${Math.round(s.meta.topHolderPct)}%` : null;
+
+  // Peak context
+  const peakLine =
+    s.peak_pct != null && s.peak_pct > 0 && !isExit
+      ? `\n🏔 Previous peak on this token: <b>+${s.peak_pct.toFixed(0)}%</b>`
+      : "";
+
+  const signalUrl = s.id
+    ? `https://smart-money-sol.vercel.app/signal/${s.id}`
+    : `https://smart-money-sol.vercel.app`;
+
+  const header = isExit
+    ? `🔴 <b>EXIT SIGNAL · Score ${Math.round(s.score)}/100</b>`
+    : `🚨 <b>SMART MONEY ALERT · Score ${Math.round(s.score)}/100</b>`;
+
+  const action = isExit ? "SOLD" : "BOUGHT";
+  const volumeLine = `💰 ${s.buyer_count} wallet${s.buyer_count > 1 ? "s" : ""} ${action} · ${fmtUsd(s.combined_volume_usd)} combined`;
+
+  const lines = [
+    header,
+    `<code>${bar}</code>`,
     ``,
-    `<b>${sym}</b>${name ? `  —  ${name}` : ""}`,
-    `<code>${s.token_address}</code>`,
+    `<b>$${sym}</b>${name}`,
+    `<code>${addr}</code>`,
     ``,
-    `👥 <b>${s.buyer_count}</b> top wallets ${action} in the last hour`,
-    `💰 Combined: ${vol}`,
-    `📊 Price: ${price}  ·  Liq: ${liq}  ·  Top10 holders: ${top}`,
+    `${risk.emoji} <b>${risk.label}</b>${liq ? ` · Liq ${liq}` : ""}${top10 ? ` · Top10: ${top10}` : ""}`,
+    volumeLine,
+    ranks ? `👑 Elite buyers: ${ranks}` : "",
     ``,
-    `<a href="${link}">Replay →</a>  ·  <a href="https://birdeye.so/token/${s.token_address}?chain=solana">Birdeye</a>`,
+    [
+      `💵 Price: <b>${fmtPrice(s.price_at_signal)}</b>`,
+      mcap ? `MCap: ${mcap}` : "",
+      vol24 ? `Vol 24h: ${vol24}` : "",
+    ].filter(Boolean).join("  ·  "),
+    peakLine,
     ``,
-    `<i>/mute to pause broadcasts</i>`
-  ].join("\n");
+    `🌐 <a href="${signalUrl}">Full analysis →</a>  ·  @Smart_MoneySol`,
+  ].filter((l) => l !== "").join("\n");
+
+  // Inline keyboard — buy links + research links
+  // Pump.fun tokens: addresses often end in "pump" or known via meta
+  const isPump = addr.endsWith("pump") || s.meta?.source === "pump";
+
+  const jupLink = `https://jup.ag/swap/SOL-${addr}`;
+  const rayLink = `https://raydium.io/swap/?inputMint=sol&outputMint=${addr}`;
+  const pumpLink = `https://pump.fun/coin/${addr}`;
+  const dexLink = `https://dexscreener.com/solana/${addr}`;
+  const birdLink = `https://birdeye.so/token/${addr}?chain=solana`;
+  const trackLink = signalUrl;
+
+  const keyboard: any[][] = [];
+
+  if (!isExit) {
+    // Row 1: primary buy buttons
+    if (isPump) {
+      keyboard.push([
+        { text: "🚀 Buy on Pump.fun", url: pumpLink },
+        { text: "⚡ Buy on Jupiter", url: jupLink },
+      ]);
+    } else {
+      keyboard.push([
+        { text: "⚡ Buy on Jupiter", url: jupLink },
+        { text: "🌊 Buy on Raydium", url: rayLink },
+      ]);
+    }
+  }
+
+  // Row 2: research
+  keyboard.push([
+    { text: "📊 Dexscreener", url: dexLink },
+    { text: "🦅 Birdeye", url: birdLink },
+  ]);
+
+  // Row 3: track record
+  keyboard.push([
+    { text: "🔍 Full Signal & Analysis", url: trackLink },
+    { text: "📈 Track Record", url: "https://smart-money-sol.vercel.app/track-record" },
+  ]);
+
+  return {
+    text: lines,
+    reply_markup: { inline_keyboard: keyboard },
+  };
+}
+
+/** Legacy plain-text format (still used by some webhook replies) */
+export function formatSignalMessage(s: SignalForMessage): string {
+  return buildSignalPayload(s).text;
 }

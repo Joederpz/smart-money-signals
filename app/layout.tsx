@@ -68,16 +68,60 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 About
               </Link>
             </nav>
-            <PushButton />
+            {/* Telegram CTA — prominent in nav */}
+            <div className="flex items-center gap-2">
+              <a
+                href="https://t.me/PhantomEdgeSmartMoneyBot"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1.5 rounded-md bg-gradient-to-r from-accent to-accent2 px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 transition-opacity"
+                title="Get live signal alerts on Telegram"
+              >
+                <svg className="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M12 0C5.373 0 0 5.373 0 12s5.373 12 12 12 12-5.373 12-12S18.627 0 12 0zm5.894 8.221-1.97 9.28c-.145.658-.537.818-1.084.508l-3-2.21-1.447 1.394c-.16.16-.295.295-.605.295l.213-3.053 5.56-5.023c.242-.213-.054-.333-.373-.12l-6.871 4.326-2.962-.924c-.643-.204-.657-.643.136-.953l11.57-4.461c.537-.194 1.006.131.833.94z"/>
+                </svg>
+                <span className="hidden sm:inline">Get Alerts</span>
+              </a>
+              <PushButton />
+            </div>
           </div>
         </header>
-        <main className="mx-auto max-w-7xl px-6 py-8">{children}</main>
+        <main className="mx-auto max-w-7xl px-6 py-8 pb-24 md:pb-8">{children}</main>
+
+        {/* Mobile sticky Telegram bar */}
+        <div className="fixed bottom-0 left-0 right-0 z-50 border-t border-border bg-bg/95 backdrop-blur px-4 py-3 md:hidden">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-text truncate">Get free signal alerts</div>
+              <div className="text-[10px] text-muted truncate">Live buy links · 2+ elite wallet clusters</div>
+            </div>
+            <div className="flex gap-2 shrink-0">
+              <a
+                href="https://t.me/Smart_MoneySol"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-md border border-accent/40 bg-accent/10 px-3 py-2 text-xs font-medium text-accent hover:bg-accent/20"
+              >
+                Channel
+              </a>
+              <a
+                href="https://t.me/PhantomEdgeSmartMoneyBot"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-md bg-gradient-to-r from-accent to-accent2 px-3 py-2 text-xs font-semibold text-white hover:opacity-90"
+              >
+                🤖 Alert Bot →
+              </a>
+            </div>
+          </div>
+        </div>
+
         <footer className="mt-16 border-t border-border py-8 text-center text-xs text-muted">
           Built with <a className="text-accent2 hover:underline" href="https://bds.birdeye.so">Birdeye Data API</a> ·{" "}
           <Link className="text-accent2 hover:underline" href="/track-record">Track record</Link> ·{" "}
           <Link className="text-accent2 hover:underline" href="/api-docs">API</Link> ·{" "}
           <Link className="text-accent2 hover:underline" href="/widget">Embed</Link> ·{" "}
-          <a className="text-accent2 hover:underline" href="https://t.me/Smart_MoneySol" target="_blank">Telegram</a> ·{" "}
+          <a className="text-accent2 hover:underline" href="https://t.me/Smart_MoneySol" target="_blank">Telegram channel</a> ·{" "}
           <a className="text-accent2 hover:underline" href="https://t.me/PhantomEdgeSmartMoneyBot" target="_blank">Alerts bot</a> ·{" "}
           <a className="text-accent2 hover:underline" href="https://github.com/Joederpz/smart-money-signals" target="_blank">GitHub</a> ·{" "}
           <a className="text-accent2 hover:underline" href="/feed.xml">RSS</a> · Not financial advice

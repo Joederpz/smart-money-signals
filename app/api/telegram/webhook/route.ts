@@ -15,16 +15,19 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { adminClient, publicClient } from "@/lib/db";
-import { tgSend } from "@/lib/telegram";
+import { tgSend, buildSignalPayload } from "@/lib/telegram";
 import { assessRisk, tierLabel } from "@/lib/risk";
 import { safeTokenOverview, tokenHolders } from "@/lib/birdeye";
 
 export const dynamic = "force-dynamic";
 
+const TG_API = "https://api.telegram.org";
+
+/** Plain text reply */
 async function reply(chatId: number | string, text: string) {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) return;
-  await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+  await fetch(`${TG_API}/bot${token}/sendMessage`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -32,6 +35,40 @@ async function reply(chatId: number | string, text: string) {
       text,
       parse_mode: "HTML",
       disable_web_page_preview: true
+    })
+  }).catch(() => {});
+}
+
+/** Reply with inline keyboard buttons */
+async function replyWithButtons(chatId: number | string, text: string, keyboard: { text: string; url: string }[][]) {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) return;
+  await fetch(`${TG_API}/bot${token}/sendMessage`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      chat_id: chatId,
+      text,
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+      reply_markup: { inline_keyboard: keyboard }
+    })
+  }).catch(() => {});
+}
+
+/** Send a full payload (text + reply_markup) */
+async function rawReply(chatId: number | string, payload: { text: string; reply_markup?: any }) {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) return;
+  await fetch(`${TG_API}/bot${token}/sendMessage`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      chat_id: chatId,
+      text: payload.text,
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+      ...(payload.reply_markup ? { reply_markup: payload.reply_markup } : {})
     })
   }).catch(() => {});
 }
@@ -70,33 +107,35 @@ export async function POST(req: NextRequest) {
             { onConflict: "chat_id,wallet" }
           );
       } catch {}
-      await reply(
+      await replyWithButtons(
         chatId,
         [
-          "<b>Smart Money Signals</b>",
-          "Real-time alerts when 2+ top-PnL Solana wallets buy the same token.",
+          "🧠 <b>Smart Money Signals</b>",
+          "Real-time Solana alpha. We fire an alert the moment 2+ elite wallets independently buy the same token.",
           "",
-          "✅ You're subscribed — I'll DM you every new signal.",
-          "",
-          "💬 Channel: @Smart_MoneySol",
-          "🌐 Dashboard: https://smart-money-sol.vercel.app",
+          "✅ <b>You're subscribed</b> — I'll DM you every new signal with one-click buy links.",
           "",
           "<b>Commands:</b>",
-          "/alpha — current top signal",
+          "/alpha — top signal right now (with buy links)",
           "/top5 — top 5 signals last 24h",
+          "/stats — 7-day peak hit rate &amp; receipts",
           "/price &lt;token&gt; — live price lookup",
-          "/risk &lt;token&gt; — risk read",
-          "/track &lt;wallet&gt; — alert when this specific wallet buys",
-          "/untrack &lt;wallet&gt; — stop alerts for a wallet",
-          "/list — your tracked wallets",
-          "/watch &lt;token&gt; — pin a token, get signals on it",
-          "/watchlist — pinned tokens",
-          "/alerts — saved filter alerts",
-          "/discord &lt;url&gt; — mirror signals to your Discord server",
-          "/stats — hit rate + receipts",
-          "/mute — pause global signal broadcasts",
-          "/unmute — resume them"
-        ].join("\n")
+          "/risk &lt;token&gt; — rug check",
+          "/track &lt;wallet&gt; — alert when a specific wallet buys",
+          "/watch &lt;token&gt; — get notified on signals for a token",
+          "/discord &lt;url&gt; — mirror signals to your server",
+          "/mute / /unmute — pause or resume broadcasts",
+        ].join("\n"),
+        [
+          [
+            { text: "📡 Join Channel", url: "https://t.me/Smart_MoneySol" },
+            { text: "🌐 Dashboard", url: "https://smart-money-sol.vercel.app" },
+          ],
+          [
+            { text: "📊 Track Record", url: "https://smart-money-sol.vercel.app/track-record" },
+            { text: "🏆 Leaderboard", url: "https://smart-money-sol.vercel.app/leaderboard" },
+          ],
+        ]
       );
     } else if (cmd === "/mute") {
       const sb = adminClient();
@@ -113,37 +152,37 @@ export async function POST(req: NextRequest) {
       const { data } = sb
         ? await sb
             .from("signals")
-            .select("id, token_symbol, token_address, score, buyer_count, combined_volume_usd, pnl_pct, kind")
+            .select("*")
             .gte("detected_at", since24h)
             .order("score", { ascending: false })
             .limit(limit)
         : { data: null };
       const signals: any[] = data || [];
       if (!signals.length) {
-        await reply(chatId, "No signals fired in the last 24h. Check back soon.");
+        await reply(chatId, "No signals fired in the last 24h. Check back soon — new polls run every few minutes.");
       } else if (limit === 1) {
-        const s = signals[0];
-        await reply(
-          chatId,
-          [
-            `🚨 <b>${s.token_symbol || s.token_address.slice(0, 6)}</b> · score ${Math.round(s.score)}/100`,
-            `${s.buyer_count} top wallets · $${Math.round(s.combined_volume_usd).toLocaleString()} combined`,
-            s.pnl_pct != null ? `${s.pnl_pct >= 0 ? "+" : ""}${s.pnl_pct.toFixed(1)}% since signal` : "",
-            ``,
-            `https://smart-money-sol.vercel.app/signal/${s.id}`
-          ]
-            .filter(Boolean)
-            .join("\n")
-        );
+        // Send full signal card with buy buttons for the top signal
+        const payload = buildSignalPayload(signals[0]);
+        await rawReply(chatId, payload);
       } else {
+        // Summary list with links, then offer to see best one in full
         const lines = [`🏆 <b>Top ${signals.length} signals — last 24h</b>`, ``];
         for (const [i, s] of signals.entries()) {
           const sym = s.token_symbol || s.token_address.slice(0, 6);
-          const pnl = s.pnl_pct != null ? ` · ${s.pnl_pct >= 0 ? "+" : ""}${s.pnl_pct.toFixed(1)}%` : "";
+          const peak = s.peak_pct ?? s.pnl_pct;
+          const peakStr = peak != null ? ` · 🏔 +${peak.toFixed(0)}%` : "";
           const tag = s.kind === "sell" ? " 🔴" : "";
-          lines.push(`${i + 1}. <a href="https://smart-money-sol.vercel.app/signal/${s.id}">${sym}</a> · ${Math.round(s.score)} pts · ${s.buyer_count} buyers${pnl}${tag}`);
+          lines.push(
+            `${i + 1}. <a href="https://smart-money-sol.vercel.app/signal/${s.id}">$${sym}</a>` +
+            ` · score ${Math.round(s.score)} · ${s.buyer_count} buyers${peakStr}${tag}`
+          );
         }
-        await reply(chatId, lines.join("\n"));
+        lines.push(``);
+        lines.push(`Use /alpha to get the top one with buy links`);
+        await replyWithButtons(chatId, lines.join("\n"), [[
+          { text: "📊 Dashboard", url: "https://smart-money-sol.vercel.app" },
+          { text: "📈 Track Record", url: "https://smart-money-sol.vercel.app/track-record" },
+        ]]);
       }
     } else if (cmd === "/risk") {
       const target = args[0];
@@ -221,21 +260,38 @@ export async function POST(req: NextRequest) {
       const sb = publicClient();
       const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
       const { data } = sb
-        ? await sb.from("signals").select("pnl_pct, score").gte("detected_at", since).not("pnl_pct", "is", null)
+        ? await sb.from("signals").select("pnl_pct, peak_pct, score, token_symbol").gte("detected_at", since)
         : { data: null };
-      const tracked = (data || []) as any[];
-      const winners = tracked.filter((s) => (s.pnl_pct || 0) > 0).length;
-      const hitRate = tracked.length ? Math.round((winners / tracked.length) * 100) : 0;
-      const avg = tracked.length ? tracked.reduce((s, x) => s + (x.pnl_pct || 0), 0) / tracked.length : 0;
-      await reply(
+      const all = (data || []) as any[];
+      const total = all.length;
+      // Use peak_pct as primary — reflects best achievable return
+      const withPeak = all.filter((s: any) => s.peak_pct != null || s.pnl_pct != null);
+      const peakValues = withPeak.map((s: any) => s.peak_pct ?? s.pnl_pct ?? 0);
+      const winners = peakValues.filter((v: number) => v > 0).length;
+      const hitRate = peakValues.length ? Math.round((winners / peakValues.length) * 100) : 0;
+      const avgPeak = peakValues.length
+        ? peakValues.reduce((a: number, b: number) => a + b, 0) / peakValues.length
+        : 0;
+      const best = withPeak.reduce(
+        (b: any, s: any) => ((s.peak_pct ?? s.pnl_pct ?? 0) > (b.peak_pct ?? b.pnl_pct ?? 0) ? s : b),
+        withPeak[0] || null
+      );
+      await replyWithButtons(
         chatId,
         [
-          `<b>7-day stats</b>`,
-          `Hit rate: ${hitRate}% (${winners}/${tracked.length})`,
-          `Avg PnL: ${avg > 0 ? "+" : ""}${avg.toFixed(1)}%`,
+          `<b>📊 7-Day Performance Receipts</b>`,
           ``,
-          `Full stats: https://smart-money-sol.vercel.app/stats`
-        ].join("\n")
+          `Signals fired: <b>${total}</b>`,
+          `Peak hit rate: <b>${hitRate}%</b> (${winners}/${peakValues.length} went positive)`,
+          `Avg peak return: <b>${avgPeak > 0 ? "+" : ""}${avgPeak.toFixed(1)}%</b>`,
+          best ? `Best call (peak): <b>+${(best.peak_pct ?? best.pnl_pct ?? 0).toFixed(0)}%</b> $${best.token_symbol || "?"}` : "",
+          ``,
+          `📈 Peak = highest price reached after signal (best achievable exit)`,
+        ].filter(Boolean).join("\n"),
+        [[
+          { text: "📊 Full Track Record", url: "https://smart-money-sol.vercel.app/track-record" },
+          { text: "📡 Join Channel", url: "https://t.me/Smart_MoneySol" },
+        ]]
       );
     } else if (cmd === "/price") {
       const target = args[0];
