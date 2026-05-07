@@ -19,9 +19,10 @@ export function Receipts({ stats }: { stats: ReceiptStats }) {
           label="Signals fired"
           value={stats.signals_7d.toString()}
           accent="text-text"
+          hint="last 7 days"
         />
         <Tile
-          label="Avg PnL"
+          label="Avg peak return"
           value={
             stats.avg_pnl_pct != null
               ? `${stats.avg_pnl_pct > 0 ? "+" : ""}${stats.avg_pnl_pct.toFixed(1)}%`
@@ -30,21 +31,22 @@ export function Receipts({ stats }: { stats: ReceiptStats }) {
           accent={
             (stats.avg_pnl_pct ?? 0) > 0 ? "text-green" : (stats.avg_pnl_pct ?? 0) < 0 ? "text-red" : "text-muted"
           }
+          hint="at highest point after signal"
         />
         <Tile
-          label="Hit rate"
+          label="Peak hit rate"
           value={stats.hit_rate != null ? `${stats.hit_rate}%` : "—"}
-          accent={(stats.hit_rate ?? 0) >= 60 ? "text-green" : "text-amber"}
-          hint="signals up since fire"
+          accent={(stats.hit_rate ?? 0) >= 50 ? "text-green" : "text-amber"}
+          hint="signals that went positive"
         />
         <Tile
-          label="Best call"
+          label="Best call (peak)"
           value={
             stats.best_pct != null
               ? `+${stats.best_pct.toFixed(0)}%`
               : "—"
           }
-          accent="text-accent2"
+          accent="text-green"
           hint={stats.best_symbol ? `$${stats.best_symbol}` : ""}
         />
       </div>

@@ -73,20 +73,23 @@ async function getReceiptStats() {
   const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const { data } = await sb
     .from("signals")
-    .select("token_symbol, pnl_pct, buyer_count")
+    .select("token_symbol, pnl_pct, peak_pct, buyer_count")
     .gte("detected_at", since);
 
   const all = data || [];
-  const tracked = all.filter((s: any) => s.pnl_pct != null);
-  const avg = tracked.length ? tracked.reduce((sum: number, s: any) => sum + s.pnl_pct, 0) / tracked.length : null;
-  const winners = tracked.filter((s: any) => (s.pnl_pct || 0) > 0).length;
-  const hitRate = tracked.length ? Math.round((winners / tracked.length) * 100) : null;
+  // Use peak_pct as the primary perf metric — reflects best exit opportunity
+  const tracked = all.filter((s: any) => s.peak_pct != null || s.pnl_pct != null);
+  const peakValues = tracked.map((s: any) => s.peak_pct ?? s.pnl_pct ?? 0);
+  const avg = peakValues.length ? peakValues.reduce((sum: number, v: number) => sum + v, 0) / peakValues.length : null;
+  const winners = peakValues.filter((v: number) => v > 0).length;
+  const hitRate = peakValues.length ? Math.round((winners / peakValues.length) * 100) : null;
 
   let best_pct: number | null = null;
   let best_symbol: string | null = null;
   for (const s of tracked) {
-    if (best_pct == null || (s.pnl_pct || 0) > best_pct) {
-      best_pct = s.pnl_pct;
+    const peak = s.peak_pct ?? s.pnl_pct ?? 0;
+    if (best_pct == null || peak > best_pct) {
+      best_pct = peak;
       best_symbol = s.token_symbol;
     }
   }

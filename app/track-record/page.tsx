@@ -18,6 +18,7 @@ type Sig = {
   pnl_1h_pct: number | null;
   pnl_6h_pct: number | null;
   pnl_24h_pct: number | null;
+  peak_pct: number | null;
   detected_at: string;
   buyer_count: number;
   kind: string | null;
@@ -30,7 +31,7 @@ async function loadAll(): Promise<Sig[]> {
   const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
   const { data } = await sb
     .from("signals")
-    .select("id, token_symbol, score, pnl_pct, pnl_1h_pct, pnl_6h_pct, pnl_24h_pct, detected_at, buyer_count, kind, combined_volume_usd")
+    .select("id, token_symbol, score, pnl_pct, pnl_1h_pct, pnl_6h_pct, pnl_24h_pct, peak_pct, detected_at, buyer_count, kind, combined_volume_usd")
     .gte("detected_at", since)
     .order("detected_at", { ascending: true });
   return (data || []) as any;
@@ -79,14 +80,14 @@ export default async function TrackRecordPage() {
     now: aggStats(buys, "now")
   };
 
-  // Strategy backtest: buy every signal score >= X, hold to "now"
+  // Strategy backtest: buy every signal score >= X, sell at peak
   function strategyResult(minScore: number) {
-    const filtered = buys.filter((s) => s.score >= minScore && s.pnl_pct != null);
+    const filtered = buys.filter((s) => s.score >= minScore && (s.peak_pct != null || s.pnl_pct != null));
     if (!filtered.length) return { n: 0, avg: 0, hitRate: 0, totalReturn: 0 };
-    const sum = filtered.reduce((acc, s) => acc + (s.pnl_pct || 0), 0);
-    const wins = filtered.filter((s) => (s.pnl_pct || 0) > 0).length;
-    // Cumulative compound (treating equal-weight)
-    const compound = filtered.reduce((acc, s) => acc * (1 + (s.pnl_pct || 0) / 100), 1);
+    const pnls = filtered.map((s) => s.peak_pct ?? s.pnl_pct ?? 0);
+    const sum = pnls.reduce((acc, v) => acc + v, 0);
+    const wins = pnls.filter((v) => v > 0).length;
+    const compound = pnls.reduce((acc, v) => acc * (1 + v / 100), 1);
     return {
       n: filtered.length,
       avg: sum / filtered.length,
@@ -102,32 +103,43 @@ export default async function TrackRecordPage() {
     { name: "Score ≥ 70", min: 70, ...strategyResult(70) }
   ];
 
-  // Equity curve points
+  // Equity curve points — compound using peak_pct (best exit)
   const curve: { t: number; equity: number; symbol: string; pnl: number }[] = [];
   let eq = 1;
   for (const s of buys) {
-    if (s.pnl_pct == null) continue;
-    eq = eq * (1 + s.pnl_pct / 100);
+    const pnl = s.peak_pct ?? s.pnl_pct;
+    if (pnl == null) continue;
+    eq = eq * (1 + pnl / 100);
     curve.push({
       t: new Date(s.detected_at).getTime(),
       equity: eq,
       symbol: s.token_symbol || "?",
-      pnl: s.pnl_pct
+      pnl
     });
   }
 
-  // Best & worst calls
-  const tracked = buys.filter((s) => s.pnl_pct != null);
-  const best = [...tracked].sort((a, b) => (b.pnl_pct || 0) - (a.pnl_pct || 0)).slice(0, 5);
-  const worst = [...tracked].sort((a, b) => (a.pnl_pct || 0) - (b.pnl_pct || 0)).slice(0, 5);
+  // Peak-based stats — use peak_pct as primary perf metric
+  const withPeak = buys.filter((s) => s.peak_pct != null || s.pnl_pct != null);
+  const peakHitRate = withPeak.length
+    ? Math.round((withPeak.filter((s) => (s.peak_pct ?? s.pnl_pct ?? 0) > 0).length / withPeak.length) * 100)
+    : null;
+  const avgPeak = withPeak.length
+    ? withPeak.reduce((sum, s) => sum + (s.peak_pct ?? s.pnl_pct ?? 0), 0) / withPeak.length
+    : null;
+  const bestPeak = withPeak.length ? Math.max(...withPeak.map((s) => s.peak_pct ?? s.pnl_pct ?? 0)) : null;
+
+  // Best calls sorted by peak; worst by current (honest)
+  const tracked = buys.filter((s) => s.pnl_pct != null || s.peak_pct != null);
+  const best = [...tracked].sort((a, b) => (b.peak_pct ?? b.pnl_pct ?? 0) - (a.peak_pct ?? a.pnl_pct ?? 0)).slice(0, 5);
+  const worst = [...buys.filter((s) => s.pnl_pct != null)].sort((a, b) => (a.pnl_pct || 0) - (b.pnl_pct || 0)).slice(0, 5);
 
   const headline = stats["24h"].n > 0 ? stats["24h"] : stats.now;
   const headlineLabel = stats["24h"].n > 0 ? "24h" : "live";
 
-  // For the simulator - serialize signals
+  // For the simulator - use peak_pct if available so simulator shows best-case
   const simSignals = buys
-    .filter((s) => s.pnl_pct != null)
-    .map((s) => ({ id: s.id, score: s.score, pnl: s.pnl_pct!, symbol: s.token_symbol, t: s.detected_at, kind: s.kind || "buy", buyers: s.buyer_count }));
+    .filter((s) => s.pnl_pct != null || s.peak_pct != null)
+    .map((s) => ({ id: s.id, score: s.score, pnl: s.peak_pct ?? s.pnl_pct!, symbol: s.token_symbol, t: s.detected_at, kind: s.kind || "buy", buyers: s.buyer_count }));
 
   return (
     <div className="space-y-6">
@@ -151,19 +163,29 @@ export default async function TrackRecordPage() {
 
         <div className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
           <Hero
-            label={`Avg return (${headlineLabel})`}
-            value={fmtPnl(headline.avg)}
-            sub={`across ${headline.n} signals`}
-            color={pnlColor(headline.avg)}
+            label="Avg peak return"
+            value={avgPeak != null ? `${avgPeak > 0 ? "+" : ""}${avgPeak.toFixed(1)}%` : "—"}
+            sub="best exit per signal"
+            color={pnlColor(avgPeak)}
           />
           <Hero
-            label="Hit rate"
-            value={headline.hitRate != null ? `${headline.hitRate}%` : "—"}
-            sub="signals in profit"
-            color={(headline.hitRate || 0) >= 50 ? "text-green" : "text-amber"}
+            label="Peak hit rate"
+            value={peakHitRate != null ? `${peakHitRate}%` : "—"}
+            sub="signals that went green"
+            color={(peakHitRate || 0) >= 50 ? "text-green" : "text-amber"}
           />
-          <Hero label="Best call" value={fmtPnl(headline.best)} color="text-green" />
-          <Hero label="Worst call" value={fmtPnl(headline.worst)} color="text-red" />
+          <Hero
+            label="Best call (peak)"
+            value={bestPeak != null ? `+${bestPeak.toFixed(0)}%` : "—"}
+            sub="highest return reached"
+            color="text-green"
+          />
+          <Hero
+            label={`Avg now (${headlineLabel})`}
+            value={fmtPnl(headline.avg)}
+            sub="current price vs entry"
+            color={pnlColor(headline.avg)}
+          />
         </div>
       </div>
 
@@ -199,7 +221,7 @@ export default async function TrackRecordPage() {
       <div className="glass rounded-2xl p-6">
         <h2 className="mb-1 text-lg font-semibold">Equity curve</h2>
         <p className="mb-4 text-xs text-muted">
-          Hypothetical $1 buying every signal with equal weight, compounding through current price.
+          Hypothetical $1 compounded across every signal, exiting at peak price.
         </p>
         <EquityCurve points={curve} />
       </div>
@@ -208,7 +230,7 @@ export default async function TrackRecordPage() {
       <div className="glass rounded-2xl p-6">
         <h2 className="mb-1 text-lg font-semibold">Strategy comparison</h2>
         <p className="mb-4 text-xs text-muted">
-          Higher score thresholds = fewer signals but better quality. Find your sweet spot.
+          Returns based on selling at peak price after each signal. Higher score = fewer but stronger signals.
         </p>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -250,23 +272,32 @@ export default async function TrackRecordPage() {
       {/* Best & Worst */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="glass rounded-2xl p-6">
-          <h2 className="mb-4 text-lg font-semibold">🏆 Best calls</h2>
+          <h2 className="mb-1 text-lg font-semibold">🏆 Best calls</h2>
+          <p className="mb-4 text-xs text-muted">Sorted by peak return — the best price reached after the signal fired.</p>
           {best.length === 0 ? (
             <div className="text-sm text-muted">No tracked signals yet.</div>
           ) : (
             <ul className="space-y-2 text-sm">
-              {best.map((s) => (
-                <li key={s.id} className="flex items-center justify-between border-b border-border/50 pb-2">
-                  <Link href={`/signal/${s.id}`} className="hover:text-accent">
-                    <span className="rounded bg-panel2 px-1.5 py-0.5 font-mono text-xs">{Math.round(s.score)}</span>
-                    <span className="ml-2 font-medium">${s.token_symbol || "?"}</span>
-                    <span className="ml-2 text-xs text-muted">{s.buyer_count} buyers</span>
-                  </Link>
-                  <span className={`font-mono font-bold ${pnlColor(s.pnl_pct)}`}>
-                    {fmtPnl(s.pnl_pct)}
-                  </span>
-                </li>
-              ))}
+              {best.map((s) => {
+                const peak = s.peak_pct ?? s.pnl_pct;
+                return (
+                  <li key={s.id} className="flex items-center justify-between border-b border-border/50 pb-2">
+                    <Link href={`/signal/${s.id}`} className="hover:text-accent">
+                      <span className="rounded bg-panel2 px-1.5 py-0.5 font-mono text-xs">{Math.round(s.score)}</span>
+                      <span className="ml-2 font-medium">${s.token_symbol || "?"}</span>
+                      <span className="ml-2 text-xs text-muted">{s.buyer_count} buyers</span>
+                    </Link>
+                    <div className="flex items-center gap-2">
+                      {peak != null && peak !== s.pnl_pct && (
+                        <span className="text-[10px] text-muted">now {fmtPnl(s.pnl_pct)}</span>
+                      )}
+                      <span className={`font-mono font-bold ${pnlColor(peak)}`}>
+                        🏔 {peak != null ? `+${peak.toFixed(0)}%` : "—"}
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
