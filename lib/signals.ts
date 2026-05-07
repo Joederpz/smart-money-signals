@@ -190,7 +190,7 @@ export async function detectEliteSignals(): Promise<SignalCandidate[]> {
   const byToken = new Map<string, Row[]>();
   for (const r of data as unknown as Row[]) {
     const rank = r.wallets?.rank ?? 9999;
-    if (rank > 25) continue; // top-25 wallets — wider elite tier, more signals
+    if (rank > 40) continue; // top-40 — captures hot wallets in rank 26-40
     if (EXCLUDED_TOKENS.has(r.token_address)) continue;
     if (isLikelyQuoteToken(r.token_symbol)) continue;
     const arr = byToken.get(r.token_address) || [];
@@ -210,8 +210,12 @@ export async function detectEliteSignals(): Promise<SignalCandidate[]> {
       const row = rows.find((r) => r.wallet === w);
       return row?.wallets.rank || 9999;
     }));
-    // Volume floor scales by rank tier: ultra-elite needs less, mid-elite needs more
-    const volFloor = minRank <= 5 ? 200 : minRank <= 15 ? 400 : 600;
+    // Volume floor scales by rank tier: deeper ranks need more conviction
+    const volFloor =
+      minRank <= 5 ? 200 :
+      minRank <= 15 ? 400 :
+      minRank <= 25 ? 600 :
+      800;
     if (combined_volume_usd < volFloor) continue;
 
     const buyer_ranks = buyers.map((w) => {
