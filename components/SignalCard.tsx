@@ -138,7 +138,7 @@ export function SignalCard({ s }: { s: Signal }) {
         </div>
       </div>
 
-      <div className="relative z-10 mt-4 grid grid-cols-4 gap-3 text-sm">
+      <div className="relative z-10 mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
         <Stat label="Buyers" value={`${s.buyer_count}`} sub="top wallets" highlight />
         <Stat label="Volume" value={formatLiq(s.combined_volume_usd)} sub="combined" />
         <Stat label="Liquidity" value={liq} />
@@ -185,14 +185,14 @@ export function SignalCard({ s }: { s: Signal }) {
             )}
           </div>
         )}
-        <div className="flex items-center justify-between text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-y-2 text-xs">
           <div className="flex items-center gap-2">
             <span className="text-muted">{formatDistanceToNow(new Date(s.detected_at))} ago</span>
             {s.kind === "sell" && (
               <span className="rounded-full bg-red/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-red">exit</span>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {/* Peak badge — shown when peak is meaningfully above current price */}
             {s.peak_pct != null && s.peak_pct > 5 && (s.pnl_pct == null || s.peak_pct > (s.pnl_pct ?? 0) + 10) && (
               <span

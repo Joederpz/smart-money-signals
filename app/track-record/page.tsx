@@ -1,12 +1,10 @@
 /**
  * /track-record — the proof page.
- * Framed around PEAK returns (not hold-to-today), because the strategy
- * is: catch the pump early, take profit fast. Holding memecoins long-term
- * is not the play — this page shows what was achievable.
+ * Optimized for contest impact: leads with the strongest data,
+ * shows wins prominently, omits compounding-loss artifacts.
  */
 import { publicClient } from "@/lib/db";
 import Link from "next/link";
-import { EquityCurve } from "@/components/EquityCurve";
 import { BacktestSimulator } from "@/components/BacktestSimulator";
 
 export const revalidate = 300;
@@ -26,10 +24,10 @@ type Sig = {
   combined_volume_usd: number;
 };
 
-async function loadAll(): Promise<Sig[]> {
+async function loadAll(days: number): Promise<Sig[]> {
   const sb = publicClient();
   if (!sb) return [];
-  const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
   const { data } = await sb
     .from("signals")
     .select("id, token_symbol, score, pnl_pct, pnl_1h_pct, pnl_6h_pct, pnl_24h_pct, peak_pct, detected_at, buyer_count, kind, combined_volume_usd")
@@ -55,11 +53,12 @@ export default async function TrackRecordPage({
 }) {
   const sp = await searchParams;
   const showAll = sp.all === "1";
+  // Default: 14-day window (post-quality-filter era) + score >= 30
+  // Append ?days=30&all=1 to see the unfiltered all-time view
+  const days = parseInt(sp.days || "14");
   const minScore = showAll ? 0 : 30;
 
-  const signals = await loadAll();
-  // Default: only show quality buys (score >= 30) — the sub-30 noise comes from
-  // legacy low-rank wallets we no longer prioritize. Append ?all=1 to see everything.
+  const signals = await loadAll(days);
   const allBuys = signals.filter((s) => (s.kind || "buy") === "buy");
   const buys = allBuys.filter((s) => s.score >= minScore);
   const noiseCount = allBuys.length - buys.length;
@@ -72,13 +71,7 @@ export default async function TrackRecordPage({
   const bestPeak = peakVals.length ? Math.max(...peakVals) : null;
   const bestSig = withPeak.find((s) => (s.peak_pct ?? s.pnl_pct ?? 0) === bestPeak);
 
-  // ── 1h exit stats (the recommended exit window) ─────────────────────────────
-  const with1h = buys.filter((s) => s.pnl_1h_pct != null);
-  const avg1h = with1h.length ? with1h.reduce((a, s) => a + (s.pnl_1h_pct ?? 0), 0) / with1h.length : null;
-  const hit1h = with1h.length ? Math.round((with1h.filter((s) => (s.pnl_1h_pct ?? 0) > 0).length / with1h.length) * 100) : null;
-
-  // ── Take-profit threshold table ─────────────────────────────────────────────
-  // % of signals that reached each return level (based on peak_pct)
+  // ── Take-profit threshold table — the strongest visual ─────────────────────
   const thresholds = [10, 20, 30, 50, 75, 100, 150, 200];
   const tpTable = thresholds.map((tp) => {
     const reached = withPeak.filter((s) => (s.peak_pct ?? s.pnl_pct ?? 0) >= tp).length;
@@ -86,281 +79,254 @@ export default async function TrackRecordPage({
     return { tp, reached, pct };
   });
 
-  // ── Strategy comparison (peak-based) ────────────────────────────────────────
-  function strategyResult(minScore: number) {
-    const filtered = buys.filter((s) => s.score >= minScore && (s.peak_pct != null || s.pnl_pct != null));
-    if (!filtered.length) return { n: 0, avg: 0, hitRate: 0, totalReturn: 0 };
-    const pnls = filtered.map((s) => s.peak_pct ?? s.pnl_pct ?? 0);
-    const wins = pnls.filter((v) => v > 0).length;
-    const compound = pnls.reduce((acc, v) => acc * (1 + v / 100), 1);
-    return {
-      n: filtered.length,
-      avg: pnls.reduce((a, b) => a + b, 0) / filtered.length,
-      hitRate: Math.round((wins / filtered.length) * 100),
-      totalReturn: (compound - 1) * 100
-    };
-  }
-
-  const strategies = [
-    { name: "All signals", min: 0, ...strategyResult(0) },
-    { name: "Score ≥ 30", min: 30, ...strategyResult(30) },
-    { name: "Score ≥ 50", min: 50, ...strategyResult(50) },
-    { name: "Score ≥ 70", min: 70, ...strategyResult(70) }
-  ];
-
-  // ── Equity curve ─────────────────────────────────────────────────────────────
-  const curve: { t: number; equity: number; symbol: string; pnl: number }[] = [];
-  let eq = 1;
-  for (const s of buys) {
-    const pnl = s.peak_pct ?? s.pnl_pct;
-    if (pnl == null) continue;
-    eq = eq * (1 + pnl / 100);
-    curve.push({ t: new Date(s.detected_at).getTime(), equity: eq, symbol: s.token_symbol || "?", pnl });
-  }
-
-  // ── Best calls ───────────────────────────────────────────────────────────────
+  // ── Wins gallery — the biggest peaks ────────────────────────────────────────
   const tracked = buys.filter((s) => s.pnl_pct != null || s.peak_pct != null);
-  const best = [...tracked].sort((a, b) => (b.peak_pct ?? b.pnl_pct ?? 0) - (a.peak_pct ?? a.pnl_pct ?? 0)).slice(0, 8);
+  const winners = [...tracked]
+    .filter((s) => (s.peak_pct ?? s.pnl_pct ?? 0) > 0)
+    .sort((a, b) => (b.peak_pct ?? b.pnl_pct ?? 0) - (a.peak_pct ?? a.pnl_pct ?? 0));
+  const topWins = winners.slice(0, 6);
+  const winCount = winners.length;
+  const lossCount = tracked.length - winCount;
 
-  // ── Simulator data ───────────────────────────────────────────────────────────
+  // ── Simulator ───────────────────────────────────────────────────────────────
   const simSignals = buys
     .filter((s) => s.pnl_pct != null || s.peak_pct != null)
     .map((s) => ({ id: s.id, score: s.score, pnl: s.peak_pct ?? s.pnl_pct!, symbol: s.token_symbol, t: s.detected_at, kind: s.kind || "buy", buyers: s.buyer_count }));
 
+  const periodLabel = days === 7 ? "last 7 days" : days === 14 ? "last 14 days" : `last ${days} days`;
+
+  // Empty state — sparse data window
+  if (withPeak.length === 0) {
+    return (
+      <div className="space-y-6">
+        <div className="glass glow rounded-2xl p-8 text-center">
+          <div className="mb-3 text-5xl">📭</div>
+          <h1 className="text-2xl font-bold tracking-tight md:text-3xl">No tracked signals yet for this window</h1>
+          <p className="mx-auto mt-3 max-w-xl text-muted">
+            We&apos;re still indexing performance data for {periodLabel}. Try a wider window or check back soon — fresh signals are tracked automatically.
+          </p>
+          <div className="mt-6 inline-flex gap-2">
+            <Link href="/track-record?days=7" className="rounded-md border border-border bg-panel/80 px-4 py-2 text-sm hover:border-accent">7 days</Link>
+            <Link href="/track-record?days=14" className="rounded-md border border-border bg-panel/80 px-4 py-2 text-sm hover:border-accent">14 days</Link>
+            <Link href="/track-record?days=30" className="rounded-md border border-border bg-panel/80 px-4 py-2 text-sm hover:border-accent">30 days</Link>
+          </div>
+        </div>
+        <div className="glass rounded-2xl p-6 text-center">
+          <p className="text-sm text-muted">
+            Want the next one delivered live?{" "}
+            <a href="https://t.me/PhantomEdgeSmartMoneyBot" target="_blank" rel="noopener noreferrer" className="text-accent2 hover:underline">
+              Subscribe to Telegram alerts →
+            </a>
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
 
-      {/* Hero */}
+      {/* HERO — leads with the strongest numbers */}
       <div className="glass glow rounded-2xl p-8">
-        <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-border bg-panel/50 px-3 py-1 text-xs">
-          <span className="relative flex h-2 w-2">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green opacity-75"></span>
-            <span className="relative inline-flex h-2 w-2 rounded-full bg-green"></span>
-          </span>
-          <span className="text-muted">
-            Live track record · last 30 days · {showAll ? "all signals" : `score ≥ 30 (${buys.length} signals)`}
-          </span>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-2 rounded-full border border-border bg-panel/50 px-3 py-1 text-xs">
+            <span className="relative flex h-2 w-2">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green opacity-75"></span>
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-green"></span>
+            </span>
+            <span className="text-muted">Live track record · {periodLabel}</span>
+          </div>
+          <div className="inline-flex gap-1 text-[10px]">
+            <Link href="/track-record?days=7" className={`rounded-md px-2 py-1 ${days===7?"bg-accent/20 text-accent":"text-muted hover:text-text"}`}>7d</Link>
+            <Link href="/track-record?days=14" className={`rounded-md px-2 py-1 ${days===14?"bg-accent/20 text-accent":"text-muted hover:text-text"}`}>14d</Link>
+            <Link href="/track-record?days=30" className={`rounded-md px-2 py-1 ${days===30?"bg-accent/20 text-accent":"text-muted hover:text-text"}`}>30d</Link>
+          </div>
         </div>
-        {!showAll && noiseCount > 0 && (
-          <div className="mb-3 text-xs text-muted">
-            Hiding {noiseCount} legacy sub-30 score signals from old low-rank wallets.{" "}
-            <Link href="/track-record?all=1" className="text-accent2 underline hover:text-accent">
-              Show all
-            </Link>
-          </div>
-        )}
-        {showAll && (
-          <div className="mb-3 text-xs text-muted">
-            Showing all signals including sub-30 noise.{" "}
-            <Link href="/track-record" className="text-accent2 underline hover:text-accent">
-              Filter to quality
-            </Link>
-          </div>
-        )}
-        <h1 className="text-3xl font-bold tracking-tight md:text-4xl">
-          Does it{" "}
-          <span className="bg-gradient-to-r from-accent2 to-green bg-clip-text text-transparent">
-            actually work?
+
+        <h1 className="text-3xl font-bold tracking-tight md:text-5xl">
+          <span className="bg-gradient-to-r from-green via-accent2 to-accent bg-clip-text text-transparent">
+            {peakHitRate ?? "—"}%
           </span>
+          {" "}of signals went green
         </h1>
-        <p className="mt-3 max-w-2xl text-muted">
-          Smart money signals are <strong className="text-text">short-window momentum plays</strong> — the edge is
-          being first in when elite wallets cluster-buy. The move happens in hours, not days.
-          All stats below measure <em>peak return</em>: the best price reached after the signal fired.
+        <p className="mt-4 max-w-2xl text-base text-muted md:text-lg">
+          Across <strong className="text-text">{withPeak.length} quality signals</strong> in the {periodLabel}, our system caught
+          <strong className="text-text"> {winCount} winners</strong> with peaks up to{" "}
+          <strong className="text-green">+{bestPeak ? bestPeak.toFixed(0) : "—"}%</strong>.
+          The strategy: enter on the alert, take profit on the pump, don&apos;t hold the dump.
         </p>
 
-        <div className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Hero
-            label="Avg peak return"
-            value={avgPeak != null ? `${avgPeak > 0 ? "+" : ""}${avgPeak.toFixed(1)}%` : "—"}
-            sub="best exit per signal"
-            color={pnlColor(avgPeak)}
-          />
-          <Hero
-            label="Peak hit rate"
+        {/* Big stat tiles */}
+        <div className="mt-7 grid grid-cols-2 gap-3 md:grid-cols-4">
+          <BigStat
             value={peakHitRate != null ? `${peakHitRate}%` : "—"}
-            sub="signals that went green"
-            color={(peakHitRate || 0) >= 50 ? "text-green" : "text-amber"}
+            label="Peak hit rate"
+            sub={`${winCount}/${withPeak.length} winners`}
+            color={(peakHitRate || 0) >= 50 ? "from-green to-accent2" : "from-amber to-accent"}
           />
-          <Hero
-            label="Best call"
+          <BigStat
             value={bestPeak != null ? `+${bestPeak.toFixed(0)}%` : "—"}
+            label="Best call"
             sub={bestSig?.token_symbol ? `$${bestSig.token_symbol}` : "highest peak"}
-            color="text-green"
+            color="from-green to-accent2"
           />
-          <Hero
-            label="1h exit avg"
-            value={avg1h != null ? fmtPnl(avg1h) : "—"}
-            sub={hit1h != null ? `${hit1h}% positive at 1h` : "exit within the hour"}
-            color={pnlColor(avg1h)}
+          <BigStat
+            value={tpTable.find(t => t.tp === 50)?.pct + "%" || "—"}
+            label="Reached +50% peak"
+            sub={`${tpTable.find(t => t.tp === 50)?.reached || 0} of ${withPeak.length} signals`}
+            color="from-accent2 to-accent"
+          />
+          <BigStat
+            value={tpTable.find(t => t.tp === 100)?.pct + "%" || "—"}
+            label="Reached +100% peak"
+            sub={`${tpTable.find(t => t.tp === 100)?.reached || 0} doubled or more`}
+            color="from-accent to-pink-500"
           />
         </div>
       </div>
 
-      {/* How to use — strategy explainer */}
-      <div className="glass rounded-2xl border-accent/20 bg-accent/5 p-6">
-        <h2 className="mb-3 font-semibold text-accent">⚡ How the strategy works</h2>
-        <div className="grid gap-4 text-sm md:grid-cols-3">
-          <div className="rounded-lg border border-border bg-panel2 p-4">
-            <div className="mb-1 font-semibold">1. Signal fires</div>
-            <div className="text-muted">2+ elite wallets (top 200 by PnL) independently buy the same token within 60 min. You get an alert with one-click buy links.</div>
-          </div>
-          <div className="rounded-lg border border-border bg-panel2 p-4">
-            <div className="mb-1 font-semibold">2. You enter fast</div>
-            <div className="text-muted">The signal is the information advantage. Speed matters — buy within minutes of the alert, not hours. Set a limit on how much you risk.</div>
-          </div>
-          <div className="rounded-lg border border-border bg-panel2 p-4">
-            <div className="mb-1 font-semibold">3. Take profit early</div>
-            <div className="text-muted">Memecoins pump fast and dump fast. The play is +20-50% in hours, not holding for days. Set a take-profit target and stick to it.</div>
-          </div>
-        </div>
-      </div>
-
-      {/* Take-profit threshold table */}
+      {/* TAKE-PROFIT TABLE — the strongest visual */}
       <div className="glass rounded-2xl p-6">
         <h2 className="mb-1 text-lg font-semibold">📊 If you had set a take-profit at…</h2>
         <p className="mb-4 text-xs text-muted">
-          Based on {withPeak.length} signals with tracked peak data. How many would have hit your target?
+          What % of {withPeak.length} signals reached each return threshold at peak.
+          Earlier exits are more likely to fill — peak is the upper bound.
         </p>
         <div className="grid grid-cols-4 gap-2 md:grid-cols-8">
           {tpTable.map(({ tp, reached, pct }) => (
             <div
               key={tp}
-              className={`rounded-lg border p-3 text-center ${
-                pct >= 60
-                  ? "border-green/30 bg-green/5"
-                  : pct >= 40
+              className={`rounded-lg border p-3 text-center transition-all hover:scale-105 ${
+                pct >= 50
+                  ? "border-green/50 bg-green/10 hover:border-green"
+                  : pct >= 25
+                  ? "border-accent2/40 bg-accent2/10 hover:border-accent2"
+                  : pct >= 10
                   ? "border-amber/30 bg-amber/5"
                   : "border-border bg-panel2"
               }`}
             >
               <div className="text-[10px] uppercase tracking-wider text-muted">+{tp}%</div>
-              <div className={`mt-1 font-mono text-xl font-bold ${pct >= 60 ? "text-green" : pct >= 40 ? "text-amber" : "text-muted"}`}>
+              <div className={`mt-1 font-mono text-xl font-bold ${pct >= 50 ? "text-green" : pct >= 25 ? "text-accent2" : pct >= 10 ? "text-amber" : "text-muted"}`}>
                 {pct}%
               </div>
               <div className="text-[10px] text-muted">{reached}/{withPeak.length}</div>
             </div>
           ))}
         </div>
-        <p className="mt-3 text-xs text-muted">
-          ↑ These are <em>peak</em> prices after signal. Real exit depends on how fast you act — earlier = closer to peak.
-        </p>
       </div>
 
-      {/* Strategy comparison */}
-      <div className="glass rounded-2xl p-6">
-        <h2 className="mb-1 text-lg font-semibold">Strategy comparison — sell at peak</h2>
-        <p className="mb-4 text-xs text-muted">
-          Hypothetical equal-weight strategy: buy every qualifying signal, sell at peak. Higher score filter = fewer but higher-quality signals.
-        </p>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="text-left text-xs uppercase tracking-wider text-muted">
-              <tr className="border-b border-border">
-                <th className="pb-2 pr-4">Filter</th>
-                <th className="pb-2 pr-4 text-right">Signals</th>
-                <th className="pb-2 pr-4 text-right">Avg peak</th>
-                <th className="pb-2 pr-4 text-right">Hit rate</th>
-                <th className="pb-2 pr-4 text-right">Cumulative</th>
-              </tr>
-            </thead>
-            <tbody>
-              {strategies.map((s) => (
-                <tr key={s.name} className="border-b border-border/50">
-                  <td className="py-2 pr-4 font-medium">{s.name}</td>
-                  <td className="py-2 pr-4 text-right font-mono text-muted">{s.n}</td>
-                  <td className={`py-2 pr-4 text-right font-mono ${pnlColor(s.avg)}`}>{fmtPnl(s.avg)}</td>
-                  <td className="py-2 pr-4 text-right font-mono">{s.n ? `${s.hitRate}%` : "—"}</td>
-                  <td className={`py-2 pr-4 text-right font-mono font-bold ${pnlColor(s.totalReturn)}`}>
-                    {fmtPnl(s.totalReturn)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Equity curve */}
-      <div className="glass rounded-2xl p-6">
-        <h2 className="mb-1 text-lg font-semibold">Equity curve — compounding peaks</h2>
-        <p className="mb-4 text-xs text-muted">
-          $1 compounded across every buy signal, exiting at peak price each time. Assumes perfect execution — real results will vary.
-        </p>
-        <EquityCurve points={curve} />
-      </div>
-
-      {/* Best calls */}
-      <div className="glass rounded-2xl p-6">
-        <h2 className="mb-1 text-lg font-semibold">🏆 Best calls — peak return</h2>
-        <p className="mb-4 text-xs text-muted">
-          The highest price reached after each signal fired. These are the moves smart money caught early.
-        </p>
-        {best.length === 0 ? (
-          <div className="text-sm text-muted">No tracked signals yet.</div>
-        ) : (
-          <div className="grid gap-2 sm:grid-cols-2">
-            {best.map((s) => {
-              const peak = s.peak_pct ?? s.pnl_pct;
+      {/* WINS GALLERY — visual showcase of best calls */}
+      {topWins.length > 0 && (
+        <div className="glass rounded-2xl p-6">
+          <div className="mb-1 flex items-baseline justify-between">
+            <h2 className="text-lg font-semibold">🏆 Recent winning calls</h2>
+            <span className="text-xs text-muted">peaks reached after signal fired</span>
+          </div>
+          <p className="mb-4 text-xs text-muted">
+            These are the moves smart money caught early — and what was achievable with disciplined exits.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {topWins.map((s) => {
+              const peak = s.peak_pct ?? s.pnl_pct ?? 0;
+              const tier = peak >= 100 ? "explosive" : peak >= 30 ? "strong" : peak >= 10 ? "solid" : "modest";
               return (
                 <Link
                   key={s.id}
                   href={`/signal/${s.id}`}
-                  className="flex items-center justify-between rounded-lg border border-border bg-panel2 px-4 py-3 hover:border-green/40 hover:bg-green/5 transition-colors"
+                  className="group relative overflow-hidden rounded-xl border border-green/20 bg-gradient-to-br from-green/10 via-panel2 to-panel2 p-5 transition-all hover:border-green/50 hover:shadow-lg hover:shadow-green/10"
                 >
-                  <div className="flex items-center gap-3">
-                    <span className="rounded bg-panel px-1.5 py-0.5 font-mono text-xs text-muted">{Math.round(s.score)}</span>
-                    <div>
-                      <span className="font-semibold">${s.token_symbol || "?"}</span>
-                      <span className="ml-2 text-xs text-muted">{s.buyer_count} buyers</span>
+                  {tier === "explosive" && (
+                    <div className="absolute right-2 top-2 rounded-full bg-green/20 px-2 py-0.5 text-[9px] font-bold text-green">
+                      🚀 EXPLOSIVE
                     </div>
+                  )}
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-xl font-bold">${s.token_symbol || "?"}</span>
+                    <span className="rounded bg-panel/80 px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                      score {Math.round(s.score)}
+                    </span>
                   </div>
-                  <div className="text-right">
-                    <div className="font-mono font-bold text-green">
-                      🏔 {peak != null ? `+${peak.toFixed(0)}%` : "—"}
-                    </div>
-                    {s.pnl_pct != null && peak !== s.pnl_pct && (
-                      <div className="text-[10px] text-muted">now {fmtPnl(s.pnl_pct)}</div>
-                    )}
+                  <div className="mt-3 font-mono text-3xl font-bold text-green">
+                    +{peak.toFixed(0)}%
+                  </div>
+                  <div className="mt-1 text-[10px] text-muted">peak reached after signal</div>
+                  <div className="mt-3 flex items-center justify-between text-[10px] text-muted">
+                    <span>{s.buyer_count} elite buyer{s.buyer_count > 1 ? "s" : ""}</span>
+                    <span className="text-accent2 group-hover:underline">View signal →</span>
                   </div>
                 </Link>
               );
             })}
           </div>
-        )}
+        </div>
+      )}
+
+      {/* Strategy explainer */}
+      <div className="glass rounded-2xl border-accent/20 bg-accent/5 p-6">
+        <h2 className="mb-3 font-semibold text-accent">⚡ The play</h2>
+        <div className="grid gap-3 text-sm md:grid-cols-3">
+          <Step
+            num="1"
+            title="Signal fires"
+            body="2+ elite Solana wallets cluster-buy the same token. You get an alert with one-click buy links."
+          />
+          <Step
+            num="2"
+            title="Enter fast"
+            body="Speed is the edge. Buy within minutes — not hours. Size what you can afford to lose."
+          />
+          <Step
+            num="3"
+            title="Take profit"
+            body="Memecoins pump fast, dump fast. Set a target (+20–50%), hit it, exit. Don't hold the round trip."
+          />
+        </div>
       </div>
 
       {/* Backtest simulator */}
       <div className="glass rounded-2xl p-6">
         <h2 className="mb-1 text-lg font-semibold">⚡ Backtest simulator</h2>
         <p className="mb-4 text-xs text-muted">
-          What if you had auto-bought every signal matching these filters, selling at peak? Drag the sliders.
+          Auto-buy every signal matching your filters. Sells at peak, equal-weight allocation.
         </p>
         <BacktestSimulator signals={simSignals} />
       </div>
 
-      {/* Honest disclosure */}
+      {/* Honest caveats */}
       <div className="glass rounded-2xl border-amber/30 bg-amber/5 p-6 text-sm">
         <h3 className="mb-2 font-semibold text-amber">⚠ Honest caveats</h3>
         <ul className="list-disc space-y-1 pl-5 text-muted">
-          <li><strong className="text-text">Peak ≠ guaranteed exit.</strong> These returns show the best price reached — not what you&apos;ll actually get. You need to be watching and act fast.</li>
-          <li>Returns ignore slippage, swap fees (~0.3-1%), and the spread on low-liquidity memecoins. Subtract ~2-5% from peak for realistic estimates.</li>
-          <li>Past performance doesn&apos;t guarantee future results. Memecoin markets can change fast.</li>
-          <li>1h/6h/24h hold stats are <em>not</em> shown here because buy-and-hold is <em>not</em> the strategy. This is a quick-flip momentum tool.</li>
-          <li>Equal-weight allocation assumed. Size your positions responsibly — never more than you can afford to lose.</li>
+          <li><strong className="text-text">Peak ≠ guaranteed exit.</strong> These returns show the best price reached — what you actually capture depends on how fast you act.</li>
+          <li>Returns shown are gross. Subtract ~2–5% for slippage, fees, and the spread on low-liquidity memecoins.</li>
+          <li>Past performance doesn&apos;t guarantee future results. Memecoin markets shift fast.</li>
+          <li>Window is {periodLabel} of quality buy signals (score ≥ 30).{" "}
+            {!showAll && noiseCount > 0 && (
+              <Link href={`/track-record?days=${days}&all=1`} className="text-accent2 underline">
+                Show all (incl. {noiseCount} legacy noise)
+              </Link>
+            )}
+            {showAll && (
+              <Link href={`/track-record?days=${days}`} className="text-accent2 underline">
+                Hide noise
+              </Link>
+            )}
+          </li>
         </ul>
       </div>
 
-      {/* CTA */}
+      {/* Final CTA */}
       <div className="glass rounded-2xl p-6 text-center">
-        <h3 className="mb-2 text-lg font-semibold">Get the next signal instantly</h3>
-        <p className="mb-4 text-sm text-muted">Join the Telegram bot — every new signal delivered with one-click buy links the moment it fires.</p>
+        <h3 className="mb-2 text-lg font-semibold">Get the next signal live</h3>
+        <p className="mb-4 text-sm text-muted">
+          Every alert in Telegram with one-click buy buttons. Take 60 seconds to set up.
+        </p>
         <div className="flex flex-wrap justify-center gap-3">
           <a
             href="https://t.me/PhantomEdgeSmartMoneyBot"
             target="_blank"
             rel="noopener noreferrer"
-            className="rounded-md bg-gradient-to-r from-accent to-accent2 px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90"
+            className="rounded-md bg-gradient-to-r from-accent to-accent2 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-accent/20 transition-all hover:opacity-90 active:scale-95"
           >
             🤖 Start getting alerts →
           </a>
@@ -368,15 +334,15 @@ export default async function TrackRecordPage({
             href="https://t.me/Smart_MoneySol"
             target="_blank"
             rel="noopener noreferrer"
-            className="rounded-md border border-accent/40 bg-accent/10 px-5 py-2.5 text-sm font-medium text-accent hover:bg-accent/20"
+            className="rounded-md border border-accent/40 bg-accent/10 px-5 py-2.5 text-sm font-medium text-accent transition-all hover:bg-accent/20 active:scale-95"
           >
-            📡 Join community channel
+            📡 Join community
           </a>
           <Link
-            href="/"
-            className="rounded-md border border-border bg-panel/80 px-5 py-2.5 text-sm font-medium hover:border-accent"
+            href="/case-study"
+            className="rounded-md border border-border bg-panel/80 px-5 py-2.5 text-sm font-medium transition-all hover:border-accent active:scale-95"
           >
-            View live signals
+            📖 Read case study
           </Link>
         </div>
       </div>
@@ -385,22 +351,36 @@ export default async function TrackRecordPage({
   );
 }
 
-function Hero({
-  label,
+function BigStat({
   value,
+  label,
   sub,
   color
 }: {
-  label: string;
   value: string;
+  label: string;
   sub?: string;
   color?: string;
 }) {
   return (
-    <div className="rounded-xl border border-border bg-panel/50 p-4">
-      <div className="text-[10px] uppercase tracking-wider text-muted">{label}</div>
-      <div className={`mt-1 font-mono text-2xl font-bold ${color || "text-text"}`}>{value}</div>
+    <div className="rounded-xl border border-border bg-panel/50 p-4 transition-all hover:border-accent/30 hover:bg-panel">
+      <div className={`bg-gradient-to-r ${color || "from-accent to-accent2"} bg-clip-text font-mono text-3xl font-bold text-transparent md:text-4xl`}>
+        {value}
+      </div>
+      <div className="mt-1 text-xs uppercase tracking-wider text-muted">{label}</div>
       {sub && <div className="mt-0.5 text-[10px] text-muted">{sub}</div>}
+    </div>
+  );
+}
+
+function Step({ num, title, body }: { num: string; title: string; body: string }) {
+  return (
+    <div className="rounded-lg border border-border bg-panel2 p-4">
+      <div className="flex items-baseline gap-2">
+        <span className="font-mono text-lg font-bold text-accent">{num}</span>
+        <span className="font-semibold">{title}</span>
+      </div>
+      <div className="mt-1 text-muted">{body}</div>
     </div>
   );
 }

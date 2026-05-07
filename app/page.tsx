@@ -251,36 +251,36 @@ export default async function Home({
             <a
               href="https://t.me/PhantomEdgeSmartMoneyBot"
               target="_blank"
-              className="rounded-md bg-gradient-to-r from-accent to-accent2 px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90"
+              className="rounded-md bg-gradient-to-r from-accent to-accent2 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-accent/20 transition-all hover:opacity-90 hover:shadow-accent/40 active:scale-95"
             >
               Get alerts →
             </a>
             <Link
               href="/track-record"
-              className="rounded-md border border-green/40 bg-green/10 px-5 py-2.5 text-sm font-medium text-green hover:bg-green/20"
+              className="rounded-md border border-green/40 bg-green/10 px-5 py-2.5 text-sm font-medium text-green transition-all hover:bg-green/20 hover:border-green/60 active:scale-95"
             >
               📊 Track record
             </Link>
             <Link
               href="/case-study"
-              className="rounded-md border border-accent2/40 bg-accent2/10 px-5 py-2.5 text-sm font-medium text-accent2 hover:bg-accent2/20"
+              className="rounded-md border border-accent2/40 bg-accent2/10 px-5 py-2.5 text-sm font-medium text-accent2 transition-all hover:bg-accent2/20 hover:border-accent2/60 active:scale-95"
             >
               📖 Case study: +42%
             </Link>
             <a
               href="https://t.me/Smart_MoneySol"
               target="_blank"
-              className="rounded-md border border-accent/40 bg-accent/10 px-5 py-2.5 text-sm font-medium text-accent hover:bg-accent/20"
+              className="rounded-md border border-accent/40 bg-accent/10 px-5 py-2.5 text-sm font-medium text-accent transition-all hover:bg-accent/20 hover:border-accent/60 active:scale-95"
             >
               Join community
             </a>
             <Link
               href="/leaderboard"
-              className="rounded-md border border-border bg-panel/80 px-5 py-2.5 text-sm font-medium hover:border-accent"
+              className="rounded-md border border-border bg-panel/80 px-5 py-2.5 text-sm font-medium transition-all hover:border-accent hover:bg-panel active:scale-95"
             >
               Leaderboard
             </Link>
-            <Link href="/about" className="rounded-md px-5 py-2.5 text-sm text-muted hover:text-text">
+            <Link href="/about" className="rounded-md px-5 py-2.5 text-sm text-muted transition-colors hover:text-text">
               How it works →
             </Link>
           </div>
