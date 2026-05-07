@@ -95,7 +95,8 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
   const risk = assessRisk({
     liquidity: signal.meta?.liquidity,
     topHolderPct: signal.meta?.topHolderPct,
-    v24hUSD: signal.meta?.v24hUSD
+    v24hUSD: signal.meta?.v24hUSD,
+    marketCap: signal.meta?.marketCap
   });
 
   // Prefer DB snapshots, fall back to OHLCV interpolation
@@ -208,12 +209,19 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
         <h2 className="mb-1 text-lg font-semibold">Performance receipts</h2>
         <p className="mb-4 text-xs text-muted">
           Measured from signal price (${signal.price_at_signal != null ? signal.price_at_signal.toExponential(4) : "—"}).
+          Peak = highest price reached after the signal — the best-achievable exit.
         </p>
+        {/* Peak gets its own row, hero treatment — it's the most important number */}
+        {signal.peak_pct != null && (
+          <div className="mb-3">
+            <PnlTile label="🏔 Peak return (best exit)" value={signal.peak_pct} highlight peak />
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           <PnlTile label="1h after" value={pnls["1h"]} pending={!has1h} />
           <PnlTile label="6h after" value={pnls["6h"]} pending={!has6h} />
           <PnlTile label="24h after" value={pnls["24h"]} pending={!has24h} />
-          <PnlTile label="Now" value={pnls.now} highlight />
+          <PnlTile label="Now" value={pnls.now} />
         </div>
       </div>
 
@@ -270,18 +278,42 @@ function PnlTile({
   label,
   value,
   highlight,
-  pending
+  pending,
+  peak
 }: {
   label: string;
   value: number | null | undefined;
   highlight?: boolean;
   pending?: boolean;
+  peak?: boolean;
 }) {
   const v = value ?? null;
   const color = v == null ? "text-muted" : v > 0 ? "text-green" : v < 0 ? "text-red" : "text-muted";
   const bgColor = v == null ? "" : v > 10 ? "bg-green/10" : v > 0 ? "bg-green/5" : v < -10 ? "bg-red/10" : v < 0 ? "bg-red/5" : "";
   const barWidth = v == null ? 0 : Math.min(100, Math.abs(v) * 2);
   const barColor = v != null && v > 0 ? "bg-green" : "bg-red";
+
+  // Peak tile gets enhanced treatment — bigger, gradient border
+  if (peak) {
+    return (
+      <div className="rounded-xl border border-green/40 bg-gradient-to-r from-green/10 via-accent2/5 to-transparent p-5">
+        <div className="flex items-baseline justify-between gap-3">
+          <div>
+            <div className="text-xs uppercase tracking-wider text-muted">{label}</div>
+            <div className={`mt-1 font-mono text-3xl font-bold ${color}`}>
+              {v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(1)}%`}
+            </div>
+          </div>
+          {v != null && v > 0 && (
+            <div className="text-right">
+              <div className="text-[10px] uppercase tracking-wider text-muted">if you exited at peak</div>
+              <div className="font-mono text-sm text-muted">$1 → ${(1 + v / 100).toFixed(2)}</div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={`rounded-lg border ${highlight ? "border-accent/40" : "border-border"} ${bgColor} bg-panel2 p-3 overflow-hidden relative`}>
