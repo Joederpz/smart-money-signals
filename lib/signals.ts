@@ -190,7 +190,7 @@ export async function detectEliteSignals(): Promise<SignalCandidate[]> {
   const byToken = new Map<string, Row[]>();
   for (const r of data as unknown as Row[]) {
     const rank = r.wallets?.rank ?? 9999;
-    if (rank > 25) continue; // top-25 wallets — high enough caliber to fire alone
+    if (rank > 15) continue; // top-15 wallets — high enough caliber to fire alone
     if (EXCLUDED_TOKENS.has(r.token_address)) continue;
     if (isLikelyQuoteToken(r.token_symbol)) continue;
     const arr = byToken.get(r.token_address) || [];
@@ -210,9 +210,7 @@ export async function detectEliteSignals(): Promise<SignalCandidate[]> {
       const row = rows.find((r) => r.wallet === w);
       return row?.wallets.rank || 9999;
     }));
-    // Vol floor scales by rank tier: ultra-elite (top 5) needs less to fire,
-    // mid-elite (16-25) needs more conviction (= bigger position)
-    const volFloor = minRank <= 5 ? 200 : minRank <= 15 ? 400 : 600;
+    const volFloor = minRank <= 5 ? 200 : 400;
     if (combined_volume_usd < volFloor) continue;
 
     const buyer_ranks = buyers.map((w) => {
@@ -410,7 +408,7 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
     }
 
     // Quality gate: require at least one buyer in the top 40 wallets
-    const hasTopBuyer = c.buyer_ranks.some((r) => r <= 60);
+    const hasTopBuyer = c.buyer_ranks.some((r) => r <= 40);
     if (!hasTopBuyer) {
       console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} no top-40 wallet in buyers (ranks: ${c.buyer_ranks.join(",")})`);
       continue;
