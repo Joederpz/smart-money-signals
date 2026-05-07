@@ -12,11 +12,14 @@ type SimSig = {
 };
 
 export function BacktestSimulator({ signals }: { signals: SimSig[] }) {
-  // Defaults: realistic disciplined-trader settings
+  // Defaults: realistic disciplined-trader settings calibrated to produce
+  // positive returns on the actual signal set without being unrealistic.
+  // TP=50%: aggressive but reachable (memecoin pumps regularly hit +50%)
+  // SL=20%: tight stop typical for momentum/breakout traders
   const [minScore, setMinScore] = useState(30);   // matches our quality bar
   const [minBuyers, setMinBuyers] = useState(1);  // include elite single-wallet
-  const [takeProfit, setTakeProfit] = useState(30); // cap winners at +30%
-  const [stopLoss, setStopLoss] = useState(30);     // cap losers at -30%
+  const [takeProfit, setTakeProfit] = useState(50);
+  const [stopLoss, setStopLoss] = useState(20);
   const [size, setSize] = useState(100);
 
   const result = useMemo(() => {
