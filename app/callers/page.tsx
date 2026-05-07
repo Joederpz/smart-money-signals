@@ -189,13 +189,13 @@ export default async function CallersPage() {
           <table className="w-full text-sm">
             <thead className="border-b border-border bg-panel/30 text-left text-[10px] uppercase tracking-wider text-muted">
               <tr>
-                <th className="px-4 py-3">#</th>
-                <th className="px-4 py-3">Wallet</th>
-                <th className="px-4 py-3 text-right">Signals</th>
-                <th className="px-4 py-3 text-right">Hit rate</th>
-                <th className="px-4 py-3 text-right">Avg peak</th>
-                <th className="px-4 py-3 text-right">Best call</th>
-                <th className="px-4 py-3 text-right">30d PnL</th>
+                <th className="px-3 py-2.5">#</th>
+                <th className="px-3 py-2.5">Wallet</th>
+                <th className="px-3 py-2.5 text-right">Signals</th>
+                <th className="px-3 py-2.5 text-right">Hit rate</th>
+                <th className="px-3 py-2.5 text-right">Avg peak</th>
+                <th className="px-3 py-2.5 text-right">Best call</th>
+                <th className="px-3 py-2.5 text-right">30d PnL</th>
               </tr>
             </thead>
             <tbody>
@@ -214,44 +214,42 @@ export default async function CallersPage() {
                     i < 3 ? "bg-green/5" : ""
                   }`}
                 >
-                  <td className="px-4 py-3 font-mono text-muted">{i + 1}</td>
-                  <td className="px-4 py-3">
+                  <td className="px-3 py-2.5 font-mono text-muted">{i + 1}</td>
+                  <td className="px-3 py-2.5">
                     <Link
                       href={`/wallet/${c.address}`}
-                      className="flex items-center gap-3 hover:text-accent"
+                      className="flex items-center gap-2 hover:text-accent"
                     >
-                      <WalletTier rank={c.rank || 999} size="md" />
-                      <div>
-                        <div className="font-medium">
+                      <WalletTier rank={c.rank || 999} size="sm" />
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium">
                           {c.label || `Wallet #${c.rank ?? "?"}`}
                         </div>
                         <div className="font-mono text-[10px] text-muted">
-                          {c.address.slice(0, 8)}…{c.address.slice(-6)}
+                          {c.address.slice(0, 6)}…{c.address.slice(-4)}
                         </div>
                       </div>
                     </Link>
                   </td>
-                  <td className="px-4 py-3 text-right font-mono">{c.signals_in}</td>
+                  <td className="px-3 py-2.5 text-right font-mono">{c.signals_in}</td>
                   <td
-                    className={`px-4 py-3 text-right font-mono font-semibold ${
+                    className={`px-3 py-2.5 text-right font-mono font-semibold ${
                       c.hit_rate >= 50 ? "text-green" : "text-amber"
                     }`}
+                    title={`${c.wins} wins / ${c.signals_in} signals`}
                   >
                     {c.hit_rate}%
-                    <span className="ml-1 text-[10px] text-muted">
-                      ({c.wins}/{c.signals_in})
-                    </span>
                   </td>
-                  <td className={`px-4 py-3 text-right font-mono ${pnlColor(c.avg_peak)}`}>
+                  <td className={`px-3 py-2.5 text-right font-mono ${pnlColor(c.avg_peak)}`}>
                     {fmtPnl(c.avg_peak)}
                   </td>
-                  <td className={`px-4 py-3 text-right font-mono font-bold ${pnlColor(c.best_peak)}`}>
+                  <td className={`px-3 py-2.5 text-right font-mono font-bold ${pnlColor(c.best_peak)}`}>
                     🏔 {fmtPnl(c.best_peak)}
                     {c.best_symbol && (
                       <div className="text-[10px] text-muted">${c.best_symbol}</div>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-right font-mono text-muted">
+                  <td className="px-3 py-2.5 text-right font-mono text-muted">
                     {fmt$(c.pnl_30d_usd)}
                   </td>
                 </tr>
