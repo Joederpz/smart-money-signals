@@ -122,6 +122,32 @@ function scoreTierLabel(score: number): string {
   return "WATCH";
 }
 
+/**
+ * Structured prediction — BULLISH/MOMENTUM/MONITOR/etc with time horizon.
+ * Matches the ML-classification framing competitors use, but driven by
+ * deterministic rules over score + buyer_count + risk + kind. Fast, free,
+ * no model latency.
+ */
+function getPrediction(s: SignalForMessage): { label: string; horizon: string; emoji: string } {
+  if (s.kind === "sell") {
+    return { label: "BEARISH", horizon: "exit · smart money distributing", emoji: "📉" };
+  }
+  // Heuristic: high-score cluster = momentum, elite-single = accumulation
+  if (s.score >= 70 && s.buyer_count >= 2) {
+    return { label: "BULLISH", horizon: "momentum · 1-4h play", emoji: "🚀" };
+  }
+  if (s.score >= 70 && s.buyer_count === 1) {
+    return { label: "ACCUMULATION", horizon: "elite single · 4-24h watch", emoji: "🎯" };
+  }
+  if (s.score >= 50) {
+    return { label: "STRONG", horizon: "build conviction · 1-2h window", emoji: "📊" };
+  }
+  if (s.score >= 30) {
+    return { label: "MONITOR", horizon: "wait for confirmation", emoji: "👀" };
+  }
+  return { label: "WATCH", horizon: "low conviction", emoji: "⏳" };
+}
+
 // ─── Main signal message builder ───────────────────────────────────────────────
 
 export type SignalForMessage = {
@@ -210,6 +236,7 @@ function buildSignalPayloadInternal(s: SignalForMessage, aiText: string | null):
     : `https://smart-money-sol.vercel.app`;
 
   const tierLabel = scoreTierLabel(s.score);
+  const pred = getPrediction(s);
   const header = isExit
     ? `🔴 <b>EXIT SIGNAL · ${tierLabel} · ${Math.round(s.score)}/100</b>`
     : `🚨 <b>${tierLabel} · ${Math.round(s.score)}/100</b>`;
@@ -234,7 +261,8 @@ function buildSignalPayloadInternal(s: SignalForMessage, aiText: string | null):
       vol24 ? `Vol 24h: ${vol24}` : "",
     ].filter(Boolean).join("  ·  "),
     peakLine,
-    aiText ? `\n🤖 <b>AI read:</b> <i>${aiText}</i>\n` : "",
+    `\n${pred.emoji} <b>${pred.label}</b> · ${pred.horizon}`,
+    aiText ? `🤖 <b>AI read:</b> <i>${aiText}</i>\n` : ``,
     `🌐 <a href="${signalUrl}">Full analysis →</a>  ·  @Smart_MoneySol`,
   ].filter((l) => l !== "").join("\n");
 

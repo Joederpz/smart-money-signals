@@ -60,7 +60,7 @@ async function getRecentSignals() {
 
 async function getStats() {
   const sb = publicClient();
-  if (!sb) return { signals24h: 0, walletCount: 0, hitRate: null, tradesToday: 0, signalsAllTime: 0, daysRunning: 0 };
+  if (!sb) return { signals24h: 0, walletCount: 0, hitRate: null, tradesToday: 0, signalsAllTime: 0, daysRunning: 0, lastSignalMinAgo: null as number | null };
   const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const [
@@ -69,6 +69,7 @@ async function getStats() {
     { count: tradesToday },
     { count: signalsAllTime },
     { data: firstSignal },
+    { data: lastSignal },
     { data: recent }
   ] = await Promise.all([
     sb.from("signals").select("*", { count: "exact", head: true }).gte("detected_at", since24h),
@@ -76,6 +77,7 @@ async function getStats() {
     sb.from("trades").select("*", { count: "exact", head: true }).gte("block_time", since24h),
     sb.from("signals").select("*", { count: "exact", head: true }),
     sb.from("signals").select("detected_at").order("detected_at", { ascending: true }).limit(1),
+    sb.from("signals").select("detected_at").order("detected_at", { ascending: false }).limit(1),
     // Use 7-day window + peak_pct + score filter for a much better hit rate display
     sb.from("signals").select("pnl_pct, peak_pct, score, kind").gte("detected_at", since7d)
   ]);
@@ -84,6 +86,10 @@ async function getStats() {
   const daysRunning = firstAt
     ? Math.max(1, Math.floor((Date.now() - new Date(firstAt).getTime()) / (24 * 60 * 60 * 1000)))
     : 0;
+  const lastAt = lastSignal?.[0]?.detected_at;
+  const lastSignalMinAgo = lastAt
+    ? Math.max(0, Math.floor((Date.now() - new Date(lastAt).getTime()) / 60000))
+    : null;
 
   // Quality filter: buy signals, score >= 30, use peak_pct (best achievable exit)
   const tracked = (recent || []).filter(
@@ -98,7 +104,8 @@ async function getStats() {
     hitRate,
     tradesToday: tradesToday || 0,
     signalsAllTime: signalsAllTime || 0,
-    daysRunning
+    daysRunning,
+    lastSignalMinAgo
   };
 }
 
@@ -240,6 +247,10 @@ export default async function Home({
               <span>🤖</span>
               <span>AI-narrated alerts</span>
             </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-green/30 bg-green/10 px-3 py-1 text-xs font-medium text-green">
+              <span>⚡</span>
+              <span>Real-time · sub-60s broadcast</span>
+            </span>
             <Link
               href="/about"
               className="inline-flex items-center gap-1.5 rounded-full border border-border bg-panel/50 px-3 py-1 text-xs text-muted hover:text-text"
@@ -316,12 +327,23 @@ export default async function Home({
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green opacity-75"></span>
             <span className="relative inline-flex h-2 w-2 rounded-full bg-green"></span>
           </span>
-          <span className="text-muted">Running for</span>
-          <span className="font-mono font-semibold text-text">{stats.daysRunning} {stats.daysRunning === 1 ? "day" : "days"}</span>
+          <span className="text-muted">Last signal</span>
+          <span className="font-mono font-semibold text-text">
+            {stats.lastSignalMinAgo == null
+              ? "—"
+              : stats.lastSignalMinAgo < 1
+              ? "just now"
+              : stats.lastSignalMinAgo < 60
+              ? `${stats.lastSignalMinAgo}m ago`
+              : stats.lastSignalMinAgo < 1440
+              ? `${Math.floor(stats.lastSignalMinAgo / 60)}h ago`
+              : `${Math.floor(stats.lastSignalMinAgo / 1440)}d ago`}
+          </span>
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-muted">Total signals fired</span>
+          <span className="text-muted">Total fired</span>
           <span className="font-mono font-semibold text-text">{stats.signalsAllTime}</span>
+          <span className="text-muted">over {stats.daysRunning}d</span>
         </div>
         <div className="flex items-center gap-2">
           <span className="text-muted">Tracking</span>
@@ -337,9 +359,8 @@ export default async function Home({
           </a>
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-muted">Last 24h</span>
+          <span className="text-muted">24h trades</span>
           <span className="font-mono font-semibold text-text">{stats.tradesToday.toLocaleString()}</span>
-          <span className="text-muted">trades indexed</span>
         </div>
       </section>
 
