@@ -452,7 +452,9 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
     if (isLikelyQuoteToken(snap.symbol || null)) continue;
     const age = Date.now() - new Date(snap.ts).getTime();
     if (age > lookbackMs) continue; // too old
-    if (age < 30 * 60 * 1000) continue; // too fresh — need at least 30min for meaningful delta
+    // Cold-start: 10min min age (was 30) so we can fire stealth shortly after
+    // seeding. Memecoins can shift holders 5%+ in 10 minutes.
+    if (age < 10 * 60 * 1000) continue;
     if (typeof snap.holders !== "number" || snap.holders <= 0) continue;
     oldestPerToken.set(addr, {
       addr,
