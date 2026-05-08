@@ -380,7 +380,9 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
   // within hours of Phase 1 backfill instead of days. After the first fire
   // posts to X, revert STEALTH_GROWTH_PCT to 10 and STEALTH_LOOKBACK_HOURS to 24
   // for production-quality stealth signals.
-  const STEALTH_GROWTH_PCT = parseFloat(process.env.STEALTH_GROWTH_PCT || "3");
+  // CONTEST COLD-START — hardcoded because Vercel CLI env input was storing
+  // empty strings. Revert to env-driven post-contest.
+  const STEALTH_GROWTH_PCT = parseFloat(process.env.STEALTH_GROWTH_PCT || "2");
   const STEALTH_LOOKBACK_HOURS = parseInt(process.env.STEALTH_LOOKBACK_HOURS || "8");
   const STEALTH_PRICE_FLOOR_PCT = parseFloat(process.env.STEALTH_PRICE_FLOOR_PCT || "-15");
   const STEALTH_PRICE_CEILING_PCT = parseFloat(process.env.STEALTH_PRICE_CEILING_PCT || "30");
@@ -481,8 +483,9 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
   const recentClusterAddrs = new Set((recentClusters || []).map((r: any) => r.token_address));
 
   const candidates: SignalCandidate[] = [];
-  // Cap to ~12 tokens per run to control Birdeye CU spend (1 tokenOverview each)
-  const limit = parseInt(process.env.STEALTH_MAX_PER_RUN || "12");
+  // Cap controls Birdeye CU spend (1 tokenOverview each). Bumped to 60 for
+  // contest cold-start so the full 54-token pool gets checked every run.
+  const limit = parseInt(process.env.STEALTH_MAX_PER_RUN || "60");
   // Prioritize trending tokens, then others
   const sortedTokens = [...oldestPerToken.values()].sort((a, b) => {
     const aTrend = trendingAddresses.has(a.addr) ? 0 : 1;
@@ -512,8 +515,11 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
     // is "catching tokens BEFORE they get discovered", so the cluster-tier
     // floors ($25k liq / $50k mcap) filter out exactly the population we want.
     // Use lower stealth floors but still high enough to reject scam dust.
-    const minLiq = parseFloat(process.env.STEALTH_MIN_LIQUIDITY || "5000");
-    const minMcap = parseFloat(process.env.STEALTH_MIN_MARKETCAP || "20000");
+    // CONTEST COLD-START — pump.fun bonding-curve tokens have $0 DEX liq
+    // by design until graduation, so floor at 0 and use mcap as the
+    // "real token" proxy. Tighten back post-contest.
+    const minLiq = parseFloat(process.env.STEALTH_MIN_LIQUIDITY || "0");
+    const minMcap = parseFloat(process.env.STEALTH_MIN_MARKETCAP || "10000");
     if ((meta.liquidity ?? 0) < minLiq) continue;
     if ((meta.marketCap ?? 0) < minMcap) continue;
 
