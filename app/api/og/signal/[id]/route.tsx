@@ -32,10 +32,32 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const buyers = s?.buyer_count || 0;
   const vol = fmtUSD(s?.combined_volume_usd);
   const liq = fmtUSD(s?.meta?.liquidity);
+  const mcap = fmtUSD(s?.meta?.marketCap);
   const pnl = s?.pnl_pct as number | null;
   const peakPct = s?.peak_pct as number | null;
-  const scoreColor = score >= 80 ? "#22c55e" : score >= 60 ? "#f59e0b" : "#22d3ee";
-  const tierLabel = score >= 80 ? "CONVICTION" : score >= 60 ? "STRONG" : score >= 40 ? "MONITOR" : "WATCH";
+  const isStealth = s?.kind === "stealth";
+  const stealthGrowth = s?.meta?.stealthGrowthPct as number | undefined;
+  const stealthOldH = s?.meta?.stealthOldHolders as number | undefined;
+  const stealthNewH = s?.meta?.stealthCurrentHolders as number | undefined;
+  // Stealth signals get a distinctive cyan accent so they stand out in the
+  // feed and on social shares — matches the in-app branding.
+  const scoreColor = isStealth
+    ? "#22d3ee"
+    : score >= 80
+      ? "#22c55e"
+      : score >= 60
+        ? "#f59e0b"
+        : "#22d3ee";
+  const tierLabel = isStealth
+    ? "🦅 STEALTH"
+    : score >= 80
+      ? "CONVICTION"
+      : score >= 60
+        ? "STRONG"
+        : score >= 40
+          ? "MONITOR"
+          : "WATCH";
+  const headerLabel = isStealth ? "· HOLDER ACCUMULATION" : "· SMART MONEY SIGNAL";
 
   return new ImageResponse(
     (
@@ -103,7 +125,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
                 {tierLabel}
               </div>
               <div style={{ display: "flex", fontSize: 22, color: "#8a8a99" }}>
-                · SMART MONEY SIGNAL
+                {headerLabel}
               </div>
             </div>
             <div
@@ -154,15 +176,37 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
         </div>
 
         <div style={{ display: "flex", gap: 20, marginTop: 60 }}>
-          <Stat label="BUYERS" value={`${buyers}`} />
-          <Stat label="VOLUME" value={vol} />
-          <Stat label="LIQUIDITY" value={liq} />
-          {pnl != null && (
-            <Stat
-              label="PnL"
-              value={`${pnl > 0 ? "+" : ""}${pnl.toFixed(1)}%`}
-              color={pnl > 0 ? "#22c55e" : pnl < 0 ? "#ef4444" : undefined}
-            />
+          {isStealth ? (
+            <>
+              <Stat
+                label="HOLDERS"
+                value={
+                  stealthOldH != null && stealthNewH != null
+                    ? `${stealthOldH.toLocaleString()} → ${stealthNewH.toLocaleString()}`
+                    : "—"
+                }
+              />
+              <Stat
+                label="GROWTH"
+                value={stealthGrowth != null ? `+${stealthGrowth.toFixed(1)}%` : "—"}
+                color="#22d3ee"
+              />
+              <Stat label="LIQUIDITY" value={liq} />
+              <Stat label="MARKET CAP" value={mcap} />
+            </>
+          ) : (
+            <>
+              <Stat label="BUYERS" value={`${buyers}`} />
+              <Stat label="VOLUME" value={vol} />
+              <Stat label="LIQUIDITY" value={liq} />
+              {pnl != null && (
+                <Stat
+                  label="PnL"
+                  value={`${pnl > 0 ? "+" : ""}${pnl.toFixed(1)}%`}
+                  color={pnl > 0 ? "#22c55e" : pnl < 0 ? "#ef4444" : undefined}
+                />
+              )}
+            </>
           )}
         </div>
 
@@ -177,7 +221,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
           }}
         >
           <div style={{ display: "flex" }}>
-            {buyers} top-PnL Solana wallets accumulated · powered by @birdeye_data
+            {isStealth
+              ? `Holders accumulating quietly while price stays flat · @birdeye_data Holder Chart API`
+              : `${buyers} top-PnL Solana wallets accumulated · powered by @birdeye_data`}
           </div>
           <div style={{ display: "flex", color: "#22d3ee" }}>smart-money-sol.vercel.app</div>
         </div>
