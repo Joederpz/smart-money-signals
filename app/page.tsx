@@ -33,6 +33,20 @@ async function getRecentSignals() {
     return false;
   }
 
+  // Hide signals where Birdeye couldn't index the token — symbol is just the
+  // address prefix (e.g. "EPVP" from "EPVPULdP..."). These look broken on
+  // the grid even though the underlying signal was real (often pump.fun tokens
+  // too fresh for Birdeye to have data on).
+  function isUnindexedToken(s: any): boolean {
+    if (!s.token_symbol) return true;
+    if (!s.token_address) return false;
+    // If the symbol is a prefix of the address, it's the fallback (no real symbol)
+    if (s.token_address.startsWith(s.token_symbol)) return true;
+    // If we have no liquidity data, the token isn't on Birdeye yet
+    if (!s.meta?.liquidity || s.meta.liquidity < 1000) return true;
+    return false;
+  }
+
   // Deduplicate: show max 1 signal per token (most recent), but carry forward the best peak_pct
   const bestPeak = new Map<string, number>();
   for (const s of data || []) {
@@ -46,6 +60,7 @@ async function getRecentSignals() {
   const seen = new Set<string>();
   return (data || [])
     .filter((s: any) => !isNoiseSymbol(s.token_symbol))
+    .filter((s: any) => !isUnindexedToken(s)) // hide pump.fun tokens not yet indexed by Birdeye
     .filter((s: any) => {
       if (seen.has(s.token_address)) return false;
       seen.add(s.token_address);
