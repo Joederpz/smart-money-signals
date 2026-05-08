@@ -260,19 +260,22 @@ export default async function TokenPage({ params }: { params: Promise<{ address:
           <Stat label="24h vol" value={meta?.v24hUSD ? `$${Math.round(meta.v24hUSD).toLocaleString()}` : "—"} />
           <Stat label="Signals" value={signals.length.toString()} />
         </div>
-        {/* Surface a clear note for tokens not yet indexed by Birdeye (e.g.
-            fresh pump.fun pre-graduation). Dashes alone make the page look
-            broken; this explains why and what to do about it. */}
+        {/* Surface a clear note for tokens not yet indexed by Birdeye.
+            Different reasoning for pump.fun pre-graduation vs other tokens. */}
         {!meta?.liquidity && !meta?.marketCap && !meta?.v24hUSD && (
           <div className="mt-3 rounded-xl border border-amber/20 bg-amber/5 p-3 text-xs text-amber">
-            ⚠ Birdeye hasn&apos;t indexed liquidity / market cap / volume for this token yet — common for fresh pump.fun tokens still on the bonding curve. Trade buttons below still work; data fills in once it migrates to a DEX.
+            ⚠ Birdeye hasn&apos;t indexed liquidity / market cap / volume for this token yet —{" "}
+            {address.toLowerCase().endsWith("pump")
+              ? "common for fresh pump.fun tokens still on the bonding curve. Data fills in once it migrates to a DEX."
+              : "could be a brand-new pair, very low volume, or temporary indexing lag. Try refreshing in a few minutes."}{" "}
+            Trade buttons below still work.
           </div>
         )}
 
         <div className="mt-6">
           <div className="mb-2 text-xs uppercase tracking-wider text-muted">Trade now</div>
           <div className="mb-3">
-            <PrimaryBuyButton tokenAddress={address} symbol={meta?.symbol} />
+            <PrimaryBuyButton tokenAddress={address} symbol={realSymbol} />
           </div>
           <TradeLinks tokenAddress={address} />
         </div>

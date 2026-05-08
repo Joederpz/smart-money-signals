@@ -9,9 +9,12 @@ function MiniBuyButton({ tokenAddress, sym }: { tokenAddress: string; sym: strin
   // Smart routing: pump tokens go to Pump.fun (works pre-graduation),
   // everything else goes to Axiom (handles bonding curves AND DEX-listed tokens).
   const isPump = tokenAddress.toLowerCase().endsWith("pump");
+  // Only show $sym in tooltip if it's a real symbol (not address-slice)
+  const isAddressSlice = sym && tokenAddress.toLowerCase().startsWith(sym.toLowerCase()) && sym.length <= 8;
+  const tooltipSym = isAddressSlice ? "this token" : `$${sym}`;
   const route = isPump
-    ? { url: `https://pump.fun/coin/${tokenAddress}`, label: "🚀 Buy", title: `Buy $${sym} on Pump.fun` }
-    : { url: `https://axiom.trade/meme/${tokenAddress}`, label: "⚡ Buy", title: `Buy $${sym} on Axiom` };
+    ? { url: `https://pump.fun/coin/${tokenAddress}`, label: "🚀 Buy", title: `Buy ${tooltipSym} on Pump.fun` }
+    : { url: `https://axiom.trade/meme/${tokenAddress}`, label: "⚡ Buy", title: `Buy ${tooltipSym} on Axiom` };
   return (
     <a
       href={route.url}

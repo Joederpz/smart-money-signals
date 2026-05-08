@@ -62,7 +62,12 @@ const TOOLS: Tool[] = [
 ];
 
 export function PrimaryBuyButton({ tokenAddress, symbol }: { tokenAddress: string; symbol?: string | null }) {
-  const sym = symbol ? `$${symbol}` : "this token";
+  // Reject address-slice fallback symbols (e.g. "2tXp" for an address starting "2tXpgu...")
+  // — show a generic label rather than leaking the broken pattern into the CTA.
+  const isAddressSlice =
+    !!symbol && tokenAddress.toLowerCase().startsWith(symbol.toLowerCase()) && symbol.length <= 8;
+  const cleanSym = symbol && !isAddressSlice ? symbol : null;
+  const sym = cleanSym ? `$${cleanSym}` : "this token";
   const isPump = tokenAddress.toLowerCase().endsWith("pump");
   const primary = isPump
     ? { label: "🚀 Pump.fun", url: `https://pump.fun/coin/${tokenAddress}` }
