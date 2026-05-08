@@ -48,9 +48,7 @@ async function getHolderHistory(
     .eq("token_address", address)
     .order("detected_at", { ascending: true });
 
-  // Source 2: holder_snapshots pool — has real timestamped holder counts even
-  // for tokens we haven't fired signals on yet (and earlier baselines for
-  // tokens we HAVE signaled). Lets us backfill points without faking history.
+  // Source 2: holder_snapshots pool — oldest baseline we captured during seeding.
   const { data: snapData } = await sb
     .from("app_state")
     .select("value")
@@ -59,10 +57,25 @@ async function getHolderHistory(
   const snaps = (snapData?.value as Record<string, any>) || {};
   const snap = snaps[address];
 
+  // Source 2b: holder_history — append-only log of holder counts per token.
+  // Populated by /api/cron/refresh-pool. Provides multi-point chart history
+  // without faking timestamps.
+  const { data: histData } = await sb
+    .from("app_state")
+    .select("value")
+    .eq("key", "holder_history")
+    .maybeSingle();
+  const history = (histData?.value as Array<{ a: string; h: number; t: string }>) || [];
+  const historyForToken = history.filter((e) => e.a === address);
+
   const points: Array<{ t: number; holders: number; isThis: boolean; isNow?: boolean }> = [];
 
   if (snap && typeof snap.holders === "number" && snap.ts) {
     points.push({ t: new Date(snap.ts).getTime(), holders: snap.holders, isThis: false });
+  }
+
+  for (const e of historyForToken) {
+    points.push({ t: new Date(e.t).getTime(), holders: e.h, isThis: false });
   }
 
   for (const s of (sigData || []) as any[]) {

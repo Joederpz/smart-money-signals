@@ -148,7 +148,65 @@ export async function GET(req: NextRequest) {
     log.birdeye_seed.error = e.message;
   }
 
-  // ─── 3. Persist ──────────────────────────────────────────────────────────
+  // ─── 3. Holder history log: append-only per-token series for charts.
+  //        For up to N existing pool tokens, refetch current Birdeye holder
+  //        count and append to history array. Caps total array at 5000 to
+  //        prevent unbounded growth (older entries trimmed FIFO).
+  //        Set ?refreshHistory=0 to skip.
+  const url = new URL(req.url);
+  const doRefreshHistory = url.searchParams.get("refreshHistory") !== "0";
+  const historyTokensPerRun = parseInt(url.searchParams.get("historyN") || "20");
+  log.history_refresh = { appended: 0 };
+
+  if (doRefreshHistory) {
+    try {
+      const { data: histData } = await sb
+        .from("app_state")
+        .select("value")
+        .eq("key", "holder_history")
+        .maybeSingle();
+      const history: Array<{ a: string; h: number; t: string }> =
+        (histData?.value as any) || [];
+
+      // Pick 20 tokens whose latest history entry is oldest (or has none).
+      const lastByAddr = new Map<string, number>();
+      for (const e of history) {
+        const ts = new Date(e.t).getTime();
+        const cur = lastByAddr.get(e.a);
+        if (!cur || ts > cur) lastByAddr.set(e.a, ts);
+      }
+      const poolAddrs = Object.keys(snaps);
+      const sorted = poolAddrs.sort((a, b) => {
+        const la = lastByAddr.get(a) ?? 0;
+        const lb = lastByAddr.get(b) ?? 0;
+        return la - lb; // oldest-history-first
+      });
+      const targets = sorted.slice(0, historyTokensPerRun);
+
+      let appended = 0;
+      const nowIso = new Date().toISOString();
+      for (let i = 0; i < targets.length; i++) {
+        if (i > 0) await sleep(700);
+        try {
+          const meta = await safeTokenOverview(targets[i]);
+          if (meta && typeof meta.holder === "number" && meta.holder > 0) {
+            history.push({ a: targets[i], h: meta.holder, t: nowIso });
+            appended++;
+          }
+        } catch {}
+      }
+
+      // Trim FIFO to cap at 5000 entries
+      const trimmed = history.length > 5000 ? history.slice(history.length - 5000) : history;
+      await sb.from("app_state").upsert({ key: "holder_history", value: trimmed });
+      log.history_refresh.appended = appended;
+      log.history_refresh.total_entries = trimmed.length;
+    } catch (e: any) {
+      log.history_refresh.error = e.message;
+    }
+  }
+
+  // ─── 4. Persist holder_snapshots ─────────────────────────────────────────
   await sb.from("app_state").upsert({ key: "holder_snapshots", value: snaps });
   log.after = Object.keys(snaps).length;
   log.delta = log.after - before;
