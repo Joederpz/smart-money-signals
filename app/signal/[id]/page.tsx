@@ -159,11 +159,25 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
   // Fetch meta first so we can pass live holder count to getHolderHistory
   // (lets the chart show a "now" point even for old signals without history).
   const meta = await safeTokenOverview(signal.token_address).catch(() => null);
-  const [buyers, security, holderHistory] = await Promise.all([
+  const sb = publicClient();
+  const [buyers, security, holderHistory, firstStealth] = await Promise.all([
     getBuyers(signal),
     getTokenSecurity(signal.token_address),
-    getHolderHistory(signal.token_address, signal.id, meta?.holder)
+    getHolderHistory(signal.token_address, signal.id, meta?.holder),
+    // Identify the first-ever stealth signal so we can render a celebration
+    // banner on its page (the contest-narrative-defining moment).
+    sb
+      ? sb
+          .from("signals")
+          .select("id, detected_at")
+          .eq("kind", "stealth")
+          .order("detected_at", { ascending: true })
+          .limit(1)
+          .then((r) => r.data?.[0] || null)
+      : null
   ]);
+  const isFirstStealth =
+    signal.kind === "stealth" && firstStealth && (firstStealth as any).id === signal.id;
 
   // OHLCV chart data
   const signalTime = new Date(signal.detected_at).getTime();
@@ -206,6 +220,38 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
 
   return (
     <div className="space-y-6">
+      {/* First-ever stealth fire celebration. Renders only on the canonical
+          first-stealth signal page — contest-defining historical moment. */}
+      {isFirstStealth && (
+        <div
+          className="glass relative overflow-hidden rounded-2xl border-2 border-cyan-400/40 p-6"
+          style={{
+            background:
+              "radial-gradient(900px 300px at 100% 0%, rgba(34,211,238,0.18), transparent), radial-gradient(700px 250px at 0% 100%, rgba(124,92,255,0.15), transparent)"
+          }}
+        >
+          <div className="relative">
+            <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-cyan-300">
+              <span className="text-base">🦅</span>
+              <span>First ever stealth accumulation signal</span>
+            </div>
+            <p className="text-sm leading-relaxed text-text">
+              This is signal{" "}
+              <Link href={`/signal/${signal.id}`} className="font-semibold text-cyan-300">
+                #{signal.id}
+              </Link>{" "}
+              — the first stealth fire from this product, captured{" "}
+              {formatDistanceToNow(new Date(signal.detected_at))} after we shipped the detector
+              on top of @birdeye_data&apos;s Token Holder Chart API. Holders accumulating quietly,
+              no cluster yet, price flat. The pattern price charts can&apos;t show.
+            </p>
+            <p className="mt-2 text-xs text-muted">
+              Built for Birdeye Build-In-Public Sprint 3 · 24-hour turnaround from API release.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Header */}
       <div className="glass rounded-2xl p-6">
         <div className="flex items-start justify-between gap-4">
@@ -221,15 +267,40 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
               {signal.kind === "sell" && (
                 <span className="rounded-full bg-red/20 px-2 py-0.5 text-[10px] font-bold text-red">EXIT</span>
               )}
+              {signal.kind === "stealth" && (
+                <span className="rounded-full border border-cyan-400/40 bg-cyan-400/15 px-2 py-0.5 text-[10px] font-bold text-cyan-300">
+                  🦅 STEALTH
+                </span>
+              )}
             </div>
             <div className="mt-2 flex flex-wrap gap-3 text-sm text-muted">
               <span>Signal fired {formatDistanceToNow(new Date(signal.detected_at))} ago</span>
-              <span>·</span>
-              <span>{signal.buyer_count} smart wallets</span>
-              {signal.combined_volume_usd > 0 && (
+              {signal.kind === "stealth" ? (
                 <>
                   <span>·</span>
-                  <span>${Math.round(signal.combined_volume_usd).toLocaleString()} volume</span>
+                  <span>
+                    Holders {(signal.meta?.stealthOldHolders || 0).toLocaleString()} →{" "}
+                    {(signal.meta?.stealthCurrentHolders || 0).toLocaleString()}
+                  </span>
+                  {signal.meta?.stealthGrowthPct != null && (
+                    <>
+                      <span>·</span>
+                      <span className="text-cyan-300">
+                        +{signal.meta.stealthGrowthPct.toFixed(2)}% growth
+                      </span>
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span>·</span>
+                  <span>{signal.buyer_count} smart wallets</span>
+                  {signal.combined_volume_usd > 0 && (
+                    <>
+                      <span>·</span>
+                      <span>${Math.round(signal.combined_volume_usd).toLocaleString()} volume</span>
+                    </>
+                  )}
                 </>
               )}
             </div>
