@@ -165,7 +165,12 @@ export async function GET(req: NextRequest) {
     const convictionOk = isStealth ? stealthGrowth >= stealthXMinGrowth : (sigAny.buyer_count >= 2 || minRank <= xMinSingleRank);
     const qualityOk = liqOk && mcapOk && symbolOk && convictionOk;
 
-    if (s.score >= minScore && qualityOk) {
+    // X API on this account is at SpendCapReached until reset_date 2026-06-04.
+    // Skip the entire X-post code path until then — every call would 403, so
+    // not worth the latency or noise. Set X_DISABLE_UNTIL_RESET=0 to re-enable.
+    const xDisabled = process.env.X_DISABLE_UNTIL_RESET !== "0";
+
+    if (!xDisabled && s.score >= minScore && qualityOk) {
       const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
       const { count } = await sb
         .from("posts")
