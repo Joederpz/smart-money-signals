@@ -131,13 +131,24 @@ export async function detectSignals(side: "buy" | "sell" = "buy"): Promise<Signa
     const hasFreshTrade = rows.some((r) => new Date(r.block_time).getTime() >= freshCutoff);
     if (!hasFreshTrade) continue;
 
+    // QUALITY GATE: cluster must have at least one verified alpha wallet
+    // (rank ≤ 100 OR pnl_30d_usd ≥ $20k). This filters out rank 200+ degen
+    // clusters while still allowing our 100 hottest wallets to fire signals.
+    const hasAlpha = rows.some((r) => {
+      const rank = r.wallets?.rank ?? 9999;
+      const pnl = r.wallets?.pnl_30d_usd ?? 0;
+      return rank <= 100 || pnl >= 20000;
+    });
+    if (!hasAlpha) continue;
+
     const combined_volume_usd = rows.reduce((s, r) => s + (r.volume_usd || 0), 0);
 
-    // Dust filter: reject clusters where avg volume per wallet is under $50
-    // (catches bot/dust trades like the $21/wallet $Apple exit that was noise).
-    // Real conviction trades are >$100 even from low-rank wallets.
+    // Volume gate: cluster must show real conviction
+    // - Combined volume ≥ $300 (filters dust like the $126 Apple exit)
+    // - Avg per wallet ≥ $100 (no token dust)
+    if (combined_volume_usd < 300) continue;
     const avgVolPerWallet = combined_volume_usd / buyers.length;
-    if (avgVolPerWallet < 50) continue;
+    if (avgVolPerWallet < 100) continue;
 
     const first_buy_time = new Date(rows[0].block_time);
     const buyer_ranks = buyers.map((w) => {
@@ -346,7 +357,7 @@ export function scoreSignal(c: SignalCandidate): number {
 export async function persistSignals(candidates: SignalCandidate[], side: "buy" | "sell" = "buy") {
   const sb = adminClient();
   const inserted: number[] = [];
-  const minScore = parseFloat(process.env.SIGNAL_MIN_SCORE || "20");
+  const minScore = parseFloat(process.env.SIGNAL_MIN_SCORE || "35");
   const kind = side;
 
   for (const c of candidates) {
