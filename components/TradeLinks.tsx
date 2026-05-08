@@ -105,10 +105,15 @@ export function PrimaryBuyButton({ tokenAddress, symbol }: { tokenAddress: strin
 }
 
 export function TradeLinks({ tokenAddress, compact }: { tokenAddress: string; compact?: boolean }) {
+  // Axiom + Jupiter + Pump.fun already appear as primary/secondary CTAs above;
+  // hide them from the secondary chip row to avoid duplicate buttons.
+  const secondaryTools = TOOLS.filter(
+    (t) => t.name !== "Axiom" && t.name !== "Jupiter" && t.name !== "Pump.fun"
+  );
   if (compact) {
     return (
       <div className="flex flex-wrap items-center gap-1.5">
-        {TOOLS.map((t) => (
+        {secondaryTools.map((t) => (
           <a
             key={t.name}
             href={t.url(tokenAddress)}
@@ -126,7 +131,7 @@ export function TradeLinks({ tokenAddress, compact }: { tokenAddress: string; co
   }
   return (
     <div className="flex flex-wrap gap-2">
-      {TOOLS.map((t) => (
+      {secondaryTools.map((t) => (
         <a
           key={t.name}
           href={t.url(tokenAddress)}
