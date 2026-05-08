@@ -159,7 +159,10 @@ export async function GET(req: NextRequest) {
     // raise to 15% after first fire for production-quality stealth posts on X).
     const stealthGrowth = sigAny.meta?.stealthGrowthPct || 0;
     const stealthXMinGrowth = parseFloat(process.env.STEALTH_X_MIN_GROWTH || "3");
-    const convictionOk = isStealth ? stealthGrowth >= stealthXMinGrowth : (sigAny.buyer_count >= 2 || minRank <= 15);
+    // Cold-start contest gate: any cluster (1+ buyers) OR a top-25 wallet
+    // counts as conviction. Tighten to top-15 + 2+ buyers post-contest.
+    const xMinSingleRank = parseInt(process.env.X_MIN_SINGLE_RANK || "25");
+    const convictionOk = isStealth ? stealthGrowth >= stealthXMinGrowth : (sigAny.buyer_count >= 2 || minRank <= xMinSingleRank);
     const qualityOk = liqOk && mcapOk && symbolOk && convictionOk;
 
     if (s.score >= minScore && qualityOk) {
