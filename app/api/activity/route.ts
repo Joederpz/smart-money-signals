@@ -33,13 +33,16 @@ function isAddressSlice(addr: string | null | undefined, sym: string | null | un
 export async function GET() {
   const sb = publicClient();
   if (!sb) return NextResponse.json({ items: [] });
+  // volume_usd >= 1 to drop $0/null entries; was 50 but pump.fun bonding-curve
+  // trades often compute at $5-30 and we want them visible in the ticker.
+  // Use left join so trades from wallets without a wallets-table record still show.
   const { data } = await sb
     .from("trades")
-    .select("wallet, side, token_address, token_symbol, volume_usd, block_time, wallets!inner(label, rank)")
-    .gte("volume_usd", 50)
+    .select("wallet, side, token_address, token_symbol, volume_usd, block_time, wallets(label, rank)")
+    .gte("volume_usd", 1)
     .not("token_address", "in", `(${EXCLUDED_TOKENS.map((a) => `"${a}"`).join(",")})`)
     .order("block_time", { ascending: false })
-    .limit(150);
+    .limit(200);
 
   if (!data) return NextResponse.json({ items: [] });
 
