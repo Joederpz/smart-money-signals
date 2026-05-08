@@ -119,18 +119,13 @@ export function formatXSignal(s: {
   combined_volume_usd: number;
   peak_pct?: number | null;
   meta?: any;
-  kind?: "buy" | "sell";
+  kind?: "buy" | "sell" | "stealth";
 }): string {
   const sym = s.token_symbol || s.token_address.slice(0, 6);
   const tier = tierLabel(s.score);
   const isExit = s.kind === "sell";
-  const action = isExit ? "EXIT" : "ALERT";
+  const isStealth = s.kind === "stealth";
   const verb = isExit ? "sold" : "bought";
-
-  const buyerLine =
-    s.buyer_count > 1
-      ? `${s.buyer_count} elite Solana wallets ${verb} $${sym}`
-      : `Elite Solana wallet ${verb} $${sym}`;
 
   // Stats line — only include if meta is real
   const statBits: string[] = [];
@@ -138,15 +133,38 @@ export function formatXSignal(s: {
   if (s.meta?.marketCap) statBits.push(`MC ${fmtUsd(s.meta.marketCap)}`);
   const statLine = statBits.length ? statBits.join(" · ") : "";
 
-  const peakLine =
-    s.peak_pct != null && s.peak_pct > 5 && !isExit
-      ? `🏔 +${s.peak_pct.toFixed(0)}% peak\n`
-      : "";
-
   // Always link to OUR signal page so X unfurls our token-specific OG card
   const url = s.id
     ? `https://smart-money-sol.vercel.app/signal/${s.id}?v=${Date.now()}`
     : `https://smart-money-sol.vercel.app`;
+
+  // Stealth signals get their own copy — no buyer cluster, holder-growth driven
+  if (isStealth) {
+    const growth = s.meta?.stealthGrowthPct;
+    const oldH = s.meta?.stealthOldHolders;
+    const newH = s.meta?.stealthCurrentHolders;
+    const growthLine = typeof growth === "number"
+      ? `Holders ${oldH ?? "?"} → ${newH ?? "?"} (+${growth.toFixed(1)}%) — no smart-money cluster yet.`
+      : `Holders rising fast — no smart-money cluster yet.`;
+    return (
+      `🦅 STEALTH ACCUMULATION · ${tier} · ${Math.round(s.score)}/100\n\n` +
+      `$${sym} ${growthLine}\n` +
+      (statLine ? `${statLine}\n` : "") +
+      `\nPrice charts don't show accumulation. Holder retention does.\n` +
+      `Built on @birdeye_data flow 👇\n` +
+      `${url}`
+    );
+  }
+
+  const buyerLine =
+    s.buyer_count > 1
+      ? `${s.buyer_count} elite Solana wallets ${verb} $${sym}`
+      : `Elite Solana wallet ${verb} $${sym}`;
+
+  const peakLine =
+    s.peak_pct != null && s.peak_pct > 5 && !isExit
+      ? `🏔 +${s.peak_pct.toFixed(0)}% peak\n`
+      : "";
 
   return (
     `🚨 ${tier} · ${Math.round(s.score)}/100\n\n` +

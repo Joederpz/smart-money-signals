@@ -3,7 +3,7 @@
  * Schedule every 2-5 min after poll-wallets.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { detectSignals, detectTrendingSignals, detectEliteSignals, persistSignals, scoreSignal } from "@/lib/signals";
+import { detectSignals, detectTrendingSignals, detectEliteSignals, detectStealthAccumulation, persistSignals, scoreSignal } from "@/lib/signals";
 import { adminClient } from "@/lib/db";
 import { tgBroadcast, buildSignalPayloadWithAi } from "@/lib/telegram";
 import { xPost, formatXSignal } from "@/lib/xpost";
@@ -20,30 +20,37 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  // Detect clusters, elite single-wallet, sells, and trending in parallel
-  const [buyCandidates, sellCandidates, trendingCandidates, eliteCandidates] = await Promise.all([
+  // Detect clusters, elite single-wallet, sells, trending, and stealth accumulation in parallel
+  const [buyCandidates, sellCandidates, trendingCandidates, eliteCandidates, stealthCandidates] = await Promise.all([
     detectSignals("buy"),
     detectSignals("sell"),
     detectTrendingSignals(),
-    detectEliteSignals()
+    detectEliteSignals(),
+    detectStealthAccumulation()
   ]);
-  console.log(`[detect-signals] buy=${buyCandidates.length} sell=${sellCandidates.length} trending=${trendingCandidates.length} elite=${eliteCandidates.length}`);
+  console.log(`[detect-signals] buy=${buyCandidates.length} sell=${sellCandidates.length} trending=${trendingCandidates.length} elite=${eliteCandidates.length} stealth=${stealthCandidates.length}`);
   buyCandidates.forEach(c => console.log(`  BUY   ${c.token_symbol || c.token_address.slice(0,8)} buyers=${c.buyer_count} ranks=[${c.buyer_ranks}] vol=$${Math.round(c.combined_volume_usd)}`));
   eliteCandidates.forEach(c => console.log(`  ELITE ${c.token_symbol || c.token_address.slice(0,8)} rank=${c.buyer_ranks[0]} vol=$${Math.round(c.combined_volume_usd)}`));
+  stealthCandidates.forEach(c => console.log(`  STEALTH ${c.token_symbol || c.token_address.slice(0,8)} growth=+${c.growth_pct?.toFixed(1)}% holders=${c.old_holder_count}→${c.current_holder_count}`));
 
   // Merge: elite & trending that aren't already in buy candidates
   const buyAddresses = new Set(buyCandidates.map(c => c.token_address));
   const newTrending = trendingCandidates.filter(c => !buyAddresses.has(c.token_address));
   const newElite = eliteCandidates.filter(c => !buyAddresses.has(c.token_address));
+  // Stealth must not overlap with anything else (the detector already filters
+  // recent-cluster tokens, but defense-in-depth here)
+  const allOtherAddrs = new Set([...buyCandidates, ...trendingCandidates, ...eliteCandidates].map(c => c.token_address));
+  const newStealth = stealthCandidates.filter(c => !allOtherAddrs.has(c.token_address));
 
-  const [buyIds, sellIds, trendIds, eliteIds] = await Promise.all([
+  const [buyIds, sellIds, trendIds, eliteIds, stealthIds] = await Promise.all([
     persistSignals(buyCandidates, "buy"),
     persistSignals(sellCandidates, "sell"),
     persistSignals(newTrending, "buy"),
-    persistSignals(newElite, "buy")
+    persistSignals(newElite, "buy"),
+    persistSignals(newStealth, "stealth")
   ]);
-  console.log(`[detect-signals] persisted buy=${buyIds.length} sell=${sellIds.length} trend=${trendIds.length} elite=${eliteIds.length}`);
-  const ids = [...buyIds, ...sellIds, ...trendIds, ...eliteIds];
+  console.log(`[detect-signals] persisted buy=${buyIds.length} sell=${sellIds.length} trend=${trendIds.length} elite=${eliteIds.length} stealth=${stealthIds.length}`);
+  const ids = [...buyIds, ...sellIds, ...trendIds, ...eliteIds, ...stealthIds];
 
   // Post the new signals (highest score first)
   const sb = adminClient();
@@ -115,12 +122,15 @@ export async function GET(req: NextRequest) {
     const minScore = parseFloat(process.env.X_MIN_SCORE || "60");
     const dailyLimit = parseInt(process.env.X_DAILY_LIMIT || "8");
     const sigAny = s as any;
+    const isStealth = sigAny.kind === "stealth";
     const liqOk = sigAny.meta?.liquidity && sigAny.meta.liquidity >= 10000;
     const mcapOk = sigAny.meta?.marketCap && sigAny.meta.marketCap >= 50000;
     const symbolOk = sigAny.token_symbol && !sigAny.token_address?.startsWith(sigAny.token_symbol);
     const buyerRanks: number[] = sigAny.meta?.buyerRanks || sigAny.buyer_ranks || [];
     const minRank = buyerRanks.length ? Math.min(...buyerRanks) : 9999;
-    const convictionOk = sigAny.buyer_count >= 2 || minRank <= 15;
+    // Stealth: conviction = strong holder growth (15%+) since the original signal
+    const stealthGrowth = sigAny.meta?.stealthGrowthPct || 0;
+    const convictionOk = isStealth ? stealthGrowth >= 15 : (sigAny.buyer_count >= 2 || minRank <= 15);
     const qualityOk = liqOk && mcapOk && symbolOk && convictionOk;
 
     if (s.score >= minScore && qualityOk) {

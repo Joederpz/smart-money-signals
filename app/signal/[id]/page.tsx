@@ -5,6 +5,7 @@ import Link from "next/link";
 import { SignalReplay } from "@/components/SignalReplay";
 import { Commentary } from "@/components/Commentary";
 import { TradeLinks, PrimaryBuyButton } from "@/components/TradeLinks";
+import { HolderChart } from "@/components/HolderChart";
 import { assessRisk, tierColor, tierLabel } from "@/lib/risk";
 import { formatDistanceToNow } from "date-fns";
 
@@ -25,6 +26,29 @@ async function getBuyers(signal: any) {
     .select("address, label, rank, pnl_30d_usd, win_rate")
     .in("address", signal.buyers || []);
   return (data || []).sort((a: any, b: any) => (a.rank || 9999) - (b.rank || 9999));
+}
+
+/**
+ * Pull holder-count history for this token from past signals (we record
+ * `meta.holderCount` on every persisted signal as of Phase 1). Plus a live
+ * "now" point from the current Birdeye fetch, appended in the page render.
+ */
+async function getHolderHistory(address: string, currentSignalId: number) {
+  const sb = publicClient();
+  if (!sb) return [];
+  const { data } = await sb
+    .from("signals")
+    .select("id, detected_at, meta")
+    .eq("token_address", address)
+    .order("detected_at", { ascending: true });
+  if (!data) return [];
+  return data
+    .filter((s: any) => typeof s.meta?.holderCount === "number")
+    .map((s: any) => ({
+      t: new Date(s.detected_at).getTime(),
+      holders: s.meta.holderCount,
+      isThis: s.id === currentSignalId
+    }));
 }
 
 async function getTokenSecurity(address: string): Promise<any> {
@@ -77,10 +101,11 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
   const signal = await getSignal(parseInt(id));
   if (!signal) notFound();
 
-  const [meta, buyers, security] = await Promise.all([
+  const [meta, buyers, security, holderHistory] = await Promise.all([
     safeTokenOverview(signal.token_address).catch(() => null),
     getBuyers(signal),
-    getTokenSecurity(signal.token_address)
+    getTokenSecurity(signal.token_address),
+    getHolderHistory(signal.token_address, signal.id)
   ]);
 
   // OHLCV chart data
@@ -255,6 +280,27 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
       <div className="glass rounded-2xl p-6">
         <h2 className="mb-4 text-lg font-semibold">Price action</h2>
         <SignalReplay candles={candles} signalTime={signalTime} priceAtSignal={signal.price_at_signal} />
+      </div>
+
+      {/* Holder accumulation chart — built on Birdeye's holder data */}
+      <div className="glass rounded-2xl p-6">
+        <div className="mb-1 flex items-baseline justify-between gap-3">
+          <h2 className="text-lg font-semibold">Holder accumulation</h2>
+          <span className="text-[10px] uppercase tracking-wider text-muted">Built on Birdeye</span>
+        </div>
+        <p className="mb-4 text-xs text-muted">
+          Holder count over time, captured at every signal we&apos;ve fired on this token.
+          Price charts can&apos;t show accumulation. Holder retention does — this is the leading indicator.
+        </p>
+        <HolderChart
+          data={[
+            ...holderHistory,
+            ...(meta?.holder != null && (!holderHistory.length || holderHistory[holderHistory.length - 1].holders !== meta.holder)
+              ? [{ t: Date.now(), holders: meta.holder }]
+              : [])
+          ]}
+          signalAt={signalTime}
+        />
       </div>
 
       <Commentary signalId={signal.id} />

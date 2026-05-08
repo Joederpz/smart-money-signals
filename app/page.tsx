@@ -75,7 +75,7 @@ async function getRecentSignals() {
 
 async function getStats() {
   const sb = publicClient();
-  if (!sb) return { signals24h: 0, walletCount: 0, hitRate: null, tradesToday: 0, signalsAllTime: 0, daysRunning: 0, lastSignalMinAgo: null as number | null };
+  if (!sb) return { signals24h: 0, walletCount: 0, hitRate: null, tradesToday: 0, signalsAllTime: 0, daysRunning: 0, lastSignalMinAgo: null as number | null, stealthAllTime: 0 };
   const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const [
@@ -83,6 +83,7 @@ async function getStats() {
     { count: walletCount },
     { count: tradesToday },
     { count: signalsAllTime },
+    { count: stealthAllTime },
     { data: firstSignal },
     { data: lastSignal },
     { data: recent }
@@ -91,6 +92,7 @@ async function getStats() {
     sb.from("wallets").select("*", { count: "exact", head: true }),
     sb.from("trades").select("*", { count: "exact", head: true }).gte("block_time", since24h),
     sb.from("signals").select("*", { count: "exact", head: true }),
+    sb.from("signals").select("*", { count: "exact", head: true }).eq("kind", "stealth"),
     sb.from("signals").select("detected_at").order("detected_at", { ascending: true }).limit(1),
     sb.from("signals").select("detected_at").order("detected_at", { ascending: false }).limit(1),
     // Use 7-day window + peak_pct + score filter for a much better hit rate display
@@ -119,6 +121,7 @@ async function getStats() {
     hitRate,
     tradesToday: tradesToday || 0,
     signalsAllTime: signalsAllTime || 0,
+    stealthAllTime: stealthAllTime || 0,
     daysRunning,
     lastSignalMinAgo
   };
@@ -266,6 +269,13 @@ export default async function Home({
               <span>⚡</span>
               <span>Real-time · sub-60s broadcast</span>
             </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs font-medium text-cyan-400">
+              <span>🦅</span>
+              <span>
+                Stealth accumulation detector
+                {stats.stealthAllTime > 0 ? ` · ${stats.stealthAllTime} fired` : " · live"}
+              </span>
+            </span>
             <Link
               href="/about"
               className="inline-flex items-center gap-1.5 rounded-full border border-border bg-panel/50 px-3 py-1 text-xs text-muted hover:text-text"
@@ -280,10 +290,13 @@ export default async function Home({
             </span>
           </h1>
           <p className="mt-4 max-w-2xl text-base text-muted md:text-lg">
-            Real-time alpha from Solana&apos;s top-PnL wallets. We fire two types of signals:
+            Real-time alpha from Solana&apos;s top-PnL wallets. Three signal types:
             {" "}
-            <strong className="text-text">cluster alerts</strong> when 2+ alpha wallets independently buy the same token,
-            and <strong className="text-text">elite single-wallet alerts</strong> when a top-tier trader makes a conviction buy alone.
+            <strong className="text-text">cluster alerts</strong> (2+ alpha wallets buy the same token),
+            {" "}
+            <strong className="text-text">elite single-wallet alerts</strong> (a top trader makes a conviction buy alone),
+            and <strong className="text-cyan-400">stealth accumulation</strong> — flat price, holders rising fast,
+            no cluster yet. The pattern price charts can&apos;t show.
             Every alert ships with <span className="text-accent">AI commentary</span> and one-click buy buttons.
             Powered by{" "}
             <a className="text-accent2 hover:underline" href="https://bds.birdeye.so">

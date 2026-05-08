@@ -20,6 +20,11 @@ export type SignalCandidate = {
   combined_volume_usd: number;
   first_buy_time: Date;
   buyer_ranks: number[];
+  // Stealth-specific fields (only populated for kind="stealth"):
+  growth_pct?: number;
+  old_holder_count?: number;
+  current_holder_count?: number;
+  old_signal_at?: string;
 };
 
 const WINDOW_MINUTES = parseInt(process.env.SIGNAL_WINDOW_MIN || "60");
@@ -352,6 +357,153 @@ export async function detectTrendingSignals(): Promise<SignalCandidate[]> {
   return candidates;
 }
 
+/**
+ * Stealth Accumulation detector.
+ *
+ * Built on Birdeye's claim: "Price charts don't show accumulation. Holder retention does."
+ *
+ * Source: Birdeye trending tokens (cached) + tokens with recent signals.
+ * For each candidate token we already have history for, compare current
+ * holder count (live tokenOverview) to a prior snapshot stored on a previous
+ * signal (meta.holderCount, populated by Phase 1).
+ *
+ * Fires when holders grew >= STEALTH_GROWTH_PCT in <= STEALTH_LOOKBACK_HOURS,
+ * AND price is still relatively flat (no smart-money cluster has triggered yet).
+ * That's the "stealth" pattern we want to surface.
+ *
+ * Cold-start caveat: needs at least one prior signal on the same token with
+ * holderCount stored. New tokens won't fire stealth signals until Phase 1
+ * has tracked them once.
+ */
+export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
+  const STEALTH_GROWTH_PCT = parseFloat(process.env.STEALTH_GROWTH_PCT || "10");
+  const STEALTH_LOOKBACK_HOURS = parseInt(process.env.STEALTH_LOOKBACK_HOURS || "24");
+  const STEALTH_PRICE_FLOOR_PCT = parseFloat(process.env.STEALTH_PRICE_FLOOR_PCT || "-15");
+  const STEALTH_PRICE_CEILING_PCT = parseFloat(process.env.STEALTH_PRICE_CEILING_PCT || "30");
+
+  const sb = adminClient();
+
+  // Source: trending tokens (cached) + tokens we already track.
+  // We need prior holderCount history, so the candidate must have at least
+  // one signal in the last 7d.
+  let trendingAddresses: Set<string>;
+  if (_trendingCache && Date.now() - _trendingCache.fetchedAt < TRENDING_TTL_MS) {
+    trendingAddresses = _trendingCache.addresses;
+  } else {
+    try {
+      const { tokens } = await trendingTokens(20, 0);
+      trendingAddresses = new Set(tokens.map((t: any) => t.address).filter(Boolean));
+      _trendingCache = { addresses: trendingAddresses, fetchedAt: Date.now() };
+    } catch {
+      trendingAddresses = _trendingCache?.addresses || new Set();
+    }
+  }
+
+  // Get tokens with prior signal history that have holderCount recorded
+  const lookbackCutoff = new Date(Date.now() - STEALTH_LOOKBACK_HOURS * 60 * 60 * 1000).toISOString();
+  const { data: priorSignals } = await sb
+    .from("signals")
+    .select("token_address, token_symbol, token_name, meta, detected_at")
+    .gte("detected_at", lookbackCutoff)
+    .not("meta->holderCount", "is", null)
+    .order("detected_at", { ascending: false });
+
+  if (!priorSignals?.length) return [];
+
+  // For each unique token, find its OLDEST signal in the lookback window
+  // (so we measure holder growth from earliest known point to now).
+  type Prior = { addr: string; symbol: string | null; name: string | null; oldHolders: number; oldAt: string };
+  const oldestPerToken = new Map<string, Prior>();
+  for (const s of priorSignals as any[]) {
+    const addr = s.token_address;
+    const oldHolders = s.meta?.holderCount;
+    if (typeof oldHolders !== "number" || oldHolders <= 0) continue;
+    if (EXCLUDED_TOKENS.has(addr)) continue;
+    if (isLikelyQuoteToken(s.token_symbol)) continue;
+    const existing = oldestPerToken.get(addr);
+    if (!existing || s.detected_at < existing.oldAt) {
+      oldestPerToken.set(addr, {
+        addr,
+        symbol: s.token_symbol,
+        name: s.token_name,
+        oldHolders,
+        oldAt: s.detected_at
+      });
+    }
+  }
+
+  if (!oldestPerToken.size) return [];
+
+  // Skip tokens that already had a buy/elite cluster fire in the last 6h
+  // (those would already be in the existing detector pipeline; stealth is
+  // for tokens that are quietly accumulating without a cluster yet).
+  const recentClusterCutoff = new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString();
+  const { data: recentClusters } = await sb
+    .from("signals")
+    .select("token_address")
+    .eq("kind", "buy")
+    .gte("detected_at", recentClusterCutoff)
+    .gte("buyer_count", 2);
+  const recentClusterAddrs = new Set((recentClusters || []).map((r: any) => r.token_address));
+
+  const candidates: SignalCandidate[] = [];
+  // Cap to ~12 tokens per run to control Birdeye CU spend (1 tokenOverview each)
+  const limit = parseInt(process.env.STEALTH_MAX_PER_RUN || "12");
+  // Prioritize trending tokens, then others
+  const sortedTokens = [...oldestPerToken.values()].sort((a, b) => {
+    const aTrend = trendingAddresses.has(a.addr) ? 0 : 1;
+    const bTrend = trendingAddresses.has(b.addr) ? 0 : 1;
+    return aTrend - bTrend;
+  });
+
+  for (const t of sortedTokens.slice(0, limit)) {
+    if (recentClusterAddrs.has(t.addr)) continue;
+
+    const meta = await safeTokenOverview(t.addr).catch(() => null);
+    if (!meta || typeof meta.holder !== "number") continue;
+    const currentHolders = meta.holder;
+
+    const growth = currentHolders - t.oldHolders;
+    const growthPct = (growth / t.oldHolders) * 100;
+    if (growthPct < STEALTH_GROWTH_PCT) continue;
+
+    // Price gate: must be relatively flat. Skip tokens that already pumped — those
+    // aren't stealth, they're confirmed momentum.
+    const priceChange = meta.priceChange24hPercent;
+    if (typeof priceChange === "number") {
+      if (priceChange < STEALTH_PRICE_FLOOR_PCT || priceChange > STEALTH_PRICE_CEILING_PCT) continue;
+    }
+
+    // Quality gates (same floor as other detectors)
+    const minLiq = parseFloat(process.env.SIGNAL_MIN_LIQUIDITY || "25000");
+    const minMcap = parseFloat(process.env.SIGNAL_MIN_MARKETCAP || "50000");
+    if ((meta.liquidity ?? 0) < minLiq) continue;
+    if ((meta.marketCap ?? 0) < minMcap) continue;
+
+    // Persist as a stealth candidate. We use buyer_count=0 and an empty buyers
+    // array because no smart-money cluster fired — the holders themselves are
+    // the signal.
+    candidates.push({
+      token_address: t.addr,
+      token_symbol: meta.symbol || t.symbol,
+      token_name: meta.name || t.name,
+      buyers: [],
+      buyer_count: 0,
+      combined_volume_usd: 0,
+      first_buy_time: new Date(),
+      buyer_ranks: [],
+      growth_pct: growthPct,
+      old_holder_count: t.oldHolders,
+      current_holder_count: currentHolders,
+      old_signal_at: t.oldAt
+    });
+
+    console.log(`[stealth] ${meta.symbol || t.addr.slice(0,8)} holders ${t.oldHolders} → ${currentHolders} (+${growthPct.toFixed(1)}%) over ${STEALTH_LOOKBACK_HOURS}h, price 24h: ${priceChange?.toFixed(1)}%`);
+  }
+
+  return candidates;
+}
+
 export function scoreSignal(c: SignalCandidate): number {
   // buyer_weight: sum of 1/sqrt(rank) — rank 1 = 1.0, rank 10 = 0.32, rank 50 = 0.14, rank 100 = 0.10
   const buyerWeight = c.buyer_ranks.reduce((s, r) => s + 1 / Math.sqrt(Math.max(1, r)), 0);
@@ -366,16 +518,24 @@ export function scoreSignal(c: SignalCandidate): number {
   return Math.max(0, Math.min(100, raw));
 }
 
-export async function persistSignals(candidates: SignalCandidate[], side: "buy" | "sell" = "buy") {
+export async function persistSignals(candidates: SignalCandidate[], side: "buy" | "sell" | "stealth" = "buy") {
   const sb = adminClient();
   const inserted: number[] = [];
   const minScore = parseFloat(process.env.SIGNAL_MIN_SCORE || "35");
+  const stealthMinScore = parseFloat(process.env.STEALTH_MIN_SCORE || "55");
   const kind = side;
 
   for (const c of candidates) {
-    const score = scoreSignal(c);
-    if (score < minScore) {
-      console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} score=${score.toFixed(1)} < minScore=${minScore}`);
+    // Stealth signals score by holder growth %, not buyer cluster strength.
+    // Baseline 50 + growth%, capped at 95. So 10% growth = 60 (STRONG), 25% = 75
+    // (CONVICTION), 50% = 95 (max). This puts genuine accumulation patterns
+    // into the postable tier.
+    const score = side === "stealth"
+      ? Math.max(0, Math.min(95, 50 + (c.growth_pct || 0)))
+      : scoreSignal(c);
+    const threshold = side === "stealth" ? stealthMinScore : minScore;
+    if (score < threshold) {
+      console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} score=${score.toFixed(1)} < threshold=${threshold} (kind=${kind})`);
       continue;
     }
 
@@ -544,7 +704,12 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
           buyerRanks: c.buyer_ranks,
           holderCount,
           holderDelta24h,
-          holderDeltaPct24h
+          holderDeltaPct24h,
+          // Stealth-specific (only populated when kind="stealth")
+          stealthGrowthPct: c.growth_pct,
+          stealthOldHolders: c.old_holder_count,
+          stealthCurrentHolders: c.current_holder_count,
+          stealthOldSignalAt: c.old_signal_at
         }
       })
       .select("id")
