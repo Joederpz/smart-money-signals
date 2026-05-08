@@ -79,20 +79,38 @@ export async function GET() {
               <span style={{ fontSize: 16, color: "#8a8a99", marginTop: 2 }}>Real-time alpha · Solana</span>
             </div>
           </div>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              padding: "8px 16px",
-              borderRadius: 999,
-              border: "1px solid rgba(34, 211, 238, 0.3)",
-              background: "rgba(34, 211, 238, 0.1)",
-              fontSize: 18,
-              color: "#22d3ee"
-            }}
-          >
-            🦅 Built on Birdeye
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 8 }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "8px 16px",
+                borderRadius: 999,
+                border: "1px solid rgba(34, 211, 238, 0.3)",
+                background: "rgba(34, 211, 238, 0.1)",
+                fontSize: 18,
+                color: "#22d3ee"
+              }}
+            >
+              🦅 Built on Birdeye
+            </div>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "6px 14px",
+                borderRadius: 999,
+                border: "1px solid rgba(34, 211, 238, 0.5)",
+                background: "rgba(34, 211, 238, 0.18)",
+                fontSize: 15,
+                fontWeight: 600,
+                color: "#67e8f9"
+              }}
+            >
+              NEW · Stealth Accumulation Detector
+            </div>
           </div>
         </div>
 
@@ -117,6 +135,9 @@ export async function GET() {
           <span style={{ fontSize: 22, marginTop: 8, color: "#8a8a99" }}>
             {signals7d} quality signals · last 7 days · best {bestPeak != null ? `+${Math.round(bestPeak)}%` : "—"}
             {bestSymbol ? ` on $${bestSymbol}` : ""}
+          </span>
+          <span style={{ fontSize: 18, marginTop: 6, color: "#67e8f9" }}>
+            Cluster · Elite · Stealth — three signal types, one Telegram bot
           </span>
         </div>
 
