@@ -33,22 +33,64 @@ async function getBuyers(signal: any) {
  * `meta.holderCount` on every persisted signal as of Phase 1). Plus a live
  * "now" point from the current Birdeye fetch, appended in the page render.
  */
-async function getHolderHistory(address: string, currentSignalId: number) {
+async function getHolderHistory(
+  address: string,
+  currentSignalId: number,
+  currentHolders?: number | null
+) {
   const sb = publicClient();
   if (!sb) return [];
-  const { data } = await sb
+
+  // Source 1: prior signals on this token that captured meta.holderCount.
+  const { data: sigData } = await sb
     .from("signals")
     .select("id, detected_at, meta")
     .eq("token_address", address)
     .order("detected_at", { ascending: true });
-  if (!data) return [];
-  return data
-    .filter((s: any) => typeof s.meta?.holderCount === "number")
-    .map((s: any) => ({
-      t: new Date(s.detected_at).getTime(),
-      holders: s.meta.holderCount,
-      isThis: s.id === currentSignalId
-    }));
+
+  // Source 2: holder_snapshots pool — has real timestamped holder counts even
+  // for tokens we haven't fired signals on yet (and earlier baselines for
+  // tokens we HAVE signaled). Lets us backfill points without faking history.
+  const { data: snapData } = await sb
+    .from("app_state")
+    .select("value")
+    .eq("key", "holder_snapshots")
+    .maybeSingle();
+  const snaps = (snapData?.value as Record<string, any>) || {};
+  const snap = snaps[address];
+
+  const points: Array<{ t: number; holders: number; isThis: boolean; isNow?: boolean }> = [];
+
+  if (snap && typeof snap.holders === "number" && snap.ts) {
+    points.push({ t: new Date(snap.ts).getTime(), holders: snap.holders, isThis: false });
+  }
+
+  for (const s of (sigData || []) as any[]) {
+    if (typeof s.meta?.holderCount === "number") {
+      points.push({
+        t: new Date(s.detected_at).getTime(),
+        holders: s.meta.holderCount,
+        isThis: s.id === currentSignalId
+      });
+    }
+  }
+
+  // Source 3: live "now" point from current Birdeye holder count. Always
+  // useful so old signals (pre-holder-tracking) still get at least one
+  // visible data point. Includes downward movement — holder bleed IS signal.
+  if (typeof currentHolders === "number" && currentHolders > 0) {
+    points.push({ t: Date.now(), holders: currentHolders, isThis: false, isNow: true });
+  }
+
+  // Sort and dedupe within ±60s windows to avoid stacked duplicate dots.
+  points.sort((a, b) => a.t - b.t);
+  const deduped: typeof points = [];
+  for (const p of points) {
+    const last = deduped[deduped.length - 1];
+    if (last && Math.abs(p.t - last.t) < 60_000 && last.holders === p.holders) continue;
+    deduped.push(p);
+  }
+  return deduped;
 }
 
 async function getTokenSecurity(address: string): Promise<any> {
@@ -101,11 +143,13 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
   const signal = await getSignal(parseInt(id));
   if (!signal) notFound();
 
-  const [meta, buyers, security, holderHistory] = await Promise.all([
-    safeTokenOverview(signal.token_address).catch(() => null),
+  // Fetch meta first so we can pass live holder count to getHolderHistory
+  // (lets the chart show a "now" point even for old signals without history).
+  const meta = await safeTokenOverview(signal.token_address).catch(() => null);
+  const [buyers, security, holderHistory] = await Promise.all([
     getBuyers(signal),
     getTokenSecurity(signal.token_address),
-    getHolderHistory(signal.token_address, signal.id)
+    getHolderHistory(signal.token_address, signal.id, meta?.holder)
   ]);
 
   // OHLCV chart data

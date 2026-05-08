@@ -18,7 +18,7 @@ export function HolderChart({ data, signalAt }: { data: Point[]; signalAt?: numb
   if (!data.length) {
     return (
       <div className="flex h-64 items-center justify-center text-xs text-muted">
-        No holder snapshots yet — collected when this token re-fires a signal.
+        No holder data — token isn&apos;t indexed by Birdeye.
       </div>
     );
   }
