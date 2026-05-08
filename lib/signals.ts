@@ -380,7 +380,7 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
   // within hours of Phase 1 backfill instead of days. After the first fire
   // posts to X, revert STEALTH_GROWTH_PCT to 10 and STEALTH_LOOKBACK_HOURS to 24
   // for production-quality stealth signals.
-  const STEALTH_GROWTH_PCT = parseFloat(process.env.STEALTH_GROWTH_PCT || "5");
+  const STEALTH_GROWTH_PCT = parseFloat(process.env.STEALTH_GROWTH_PCT || "4");
   const STEALTH_LOOKBACK_HOURS = parseInt(process.env.STEALTH_LOOKBACK_HOURS || "8");
   const STEALTH_PRICE_FLOOR_PCT = parseFloat(process.env.STEALTH_PRICE_FLOOR_PCT || "-15");
   const STEALTH_PRICE_CEILING_PCT = parseFloat(process.env.STEALTH_PRICE_CEILING_PCT || "30");
@@ -452,9 +452,10 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
     if (isLikelyQuoteToken(snap.symbol || null)) continue;
     const age = Date.now() - new Date(snap.ts).getTime();
     if (age > lookbackMs) continue; // too old
-    // Cold-start: 10min min age (was 30) so we can fire stealth shortly after
-    // seeding. Memecoins can shift holders 5%+ in 10 minutes.
-    if (age < 10 * 60 * 1000) continue;
+    // Cold-start: 5min min age (down from 10) so we can fire stealth shortly
+    // after seeding. Memecoins can shift holders 4%+ in 5 minutes when momentum
+    // is real. Will be raised to 30min after first fire.
+    if (age < 5 * 60 * 1000) continue;
     if (typeof snap.holders !== "number" || snap.holders <= 0) continue;
     oldestPerToken.set(addr, {
       addr,

@@ -153,7 +153,7 @@ export async function GET(req: NextRequest) {
     // Stealth: conviction = holder growth >= STEALTH_X_MIN_GROWTH (default 5% during contest cold-start;
     // raise to 15% after first fire for production-quality stealth posts on X).
     const stealthGrowth = sigAny.meta?.stealthGrowthPct || 0;
-    const stealthXMinGrowth = parseFloat(process.env.STEALTH_X_MIN_GROWTH || "5");
+    const stealthXMinGrowth = parseFloat(process.env.STEALTH_X_MIN_GROWTH || "4");
     const convictionOk = isStealth ? stealthGrowth >= stealthXMinGrowth : (sigAny.buyer_count >= 2 || minRank <= 15);
     const qualityOk = liqOk && mcapOk && symbolOk && convictionOk;
 
