@@ -33,7 +33,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const vol = fmtUSD(s?.combined_volume_usd);
   const liq = fmtUSD(s?.meta?.liquidity);
   const pnl = s?.pnl_pct as number | null;
+  const peakPct = s?.peak_pct as number | null;
   const scoreColor = score >= 80 ? "#22c55e" : score >= 60 ? "#f59e0b" : "#22d3ee";
+  const tierLabel = score >= 80 ? "CONVICTION" : score >= 60 ? "STRONG" : score >= 40 ? "MONITOR" : "WATCH";
 
   return new ImageResponse(
     (
@@ -84,8 +86,25 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
           }}
         >
           <div style={{ display: "flex", flexDirection: "column" }}>
-            <div style={{ display: "flex", fontSize: 26, color: "#8a8a99", marginBottom: 14 }}>
-              🚨 SMART MONEY SIGNAL
+            <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 14 }}>
+              <div
+                style={{
+                  display: "flex",
+                  padding: "4px 14px",
+                  borderRadius: 999,
+                  border: `1.5px solid ${scoreColor}`,
+                  background: `${scoreColor}15`,
+                  fontSize: 18,
+                  fontWeight: 700,
+                  color: scoreColor,
+                  letterSpacing: 1
+                }}
+              >
+                {tierLabel}
+              </div>
+              <div style={{ display: "flex", fontSize: 22, color: "#8a8a99" }}>
+                · SMART MONEY SIGNAL
+              </div>
             </div>
             <div
               style={{
@@ -98,6 +117,19 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
             >
               ${sym}
             </div>
+            {peakPct != null && peakPct > 5 && (
+              <div
+                style={{
+                  display: "flex",
+                  marginTop: 14,
+                  fontSize: 28,
+                  fontWeight: 700,
+                  color: "#22c55e"
+                }}
+              >
+                🏔 +{Math.round(peakPct)}% peak after signal
+              </div>
+            )}
           </div>
           <div
             style={{
@@ -145,9 +177,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
           }}
         >
           <div style={{ display: "flex" }}>
-            {buyers} top-PnL Solana wallets accumulated this in the last 60 min
+            {buyers} top-PnL Solana wallets accumulated · powered by @birdeye_data
           </div>
-          <div style={{ display: "flex", color: "#22d3ee" }}>smartmoneysignals.app</div>
+          <div style={{ display: "flex", color: "#22d3ee" }}>smart-money-sol.vercel.app</div>
         </div>
       </div>
     ),

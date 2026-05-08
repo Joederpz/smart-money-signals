@@ -20,27 +20,48 @@ function MiniBuyButton({ tokenAddress, sym }: { tokenAddress: string; sym: strin
   );
 }
 
-function ShareButton({ id, sym, score }: { id: number; sym: string; score: number }) {
-  function share() {
-    const url = `https://smart-money-sol.vercel.app/signal/${id}`;
-    const text = `🚨 Smart money signal: $${sym} — score ${Math.round(score)}/100\n${url}`;
-    if (navigator.share) {
-      navigator.share({ title: `$${sym} signal`, text, url }).catch(() => {});
-    } else {
-      navigator.clipboard.writeText(url).then(() => {
-        const btn = document.getElementById(`share-${id}`);
-        if (btn) { btn.textContent = "✓"; setTimeout(() => { btn.textContent = "⬆"; }, 1200); }
-      });
-    }
+function ShareButton({
+  id,
+  sym,
+  score,
+  buyerCount,
+  peakPct
+}: {
+  id: number;
+  sym: string;
+  score: number;
+  buyerCount?: number;
+  peakPct?: number | null;
+}) {
+  function share(e: React.MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    // Cache-bust the OG card so X re-scrapes with fresh image
+    const url = `https://smart-money-sol.vercel.app/signal/${id}?v=${Date.now()}`;
+
+    // Compose tweet with peak % if available, tag @birdeye_data
+    const peakLine = peakPct != null && peakPct > 0
+      ? ` · 🏔 +${peakPct.toFixed(0)}% peak`
+      : "";
+    const buyerLine = buyerCount && buyerCount > 1
+      ? `${buyerCount} elite wallets agreed`
+      : "elite wallet bought";
+
+    const text = `🚨 Smart money signal: $${sym}\n\n${buyerLine}${peakLine}\nScore ${Math.round(score)}/100\n\nLive on @birdeye_data 👇`;
+    const tweetUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}`;
+    window.open(tweetUrl, "_blank", "noopener,noreferrer");
   }
+
   return (
     <button
-      id={`share-${id}`}
-      onClick={(e) => { e.preventDefault(); e.stopPropagation(); share(); }}
-      title="Share signal"
-      className="flex h-6 w-6 items-center justify-center rounded-md border border-border bg-panel text-xs text-muted hover:border-accent hover:text-accent"
+      onClick={share}
+      title="Share on X — auto-tags @birdeye_data + unfurls signal card"
+      className="flex h-6 items-center gap-1 rounded-md border border-border bg-panel px-1.5 text-[10px] font-bold text-muted hover:border-accent hover:text-text"
     >
-      ⬆
+      <svg className="h-2.5 w-2.5" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
+      </svg>
+      Share
     </button>
   );
 }
@@ -229,7 +250,7 @@ export function SignalCard({ s }: { s: Signal }) {
               <span className="text-[10px] text-muted italic">tracking…</span>
             )}
             {s.kind !== "sell" && <MiniBuyButton tokenAddress={s.token_address} sym={sym} />}
-            <ShareButton id={s.id} sym={sym} score={s.score} />
+            <ShareButton id={s.id} sym={sym} score={s.score} buyerCount={s.buyer_count} peakPct={s.peak_pct} />
             <QuickActions tokenAddress={s.token_address} symbol={s.token_symbol} signalId={s.id} />
           </div>
         </div>
