@@ -376,8 +376,12 @@ export async function detectTrendingSignals(): Promise<SignalCandidate[]> {
  * has tracked them once.
  */
 export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
-  const STEALTH_GROWTH_PCT = parseFloat(process.env.STEALTH_GROWTH_PCT || "10");
-  const STEALTH_LOOKBACK_HOURS = parseInt(process.env.STEALTH_LOOKBACK_HOURS || "24");
+  // Lower thresholds during contest cold-start so the first stealth fires
+  // within hours of Phase 1 backfill instead of days. After the first fire
+  // posts to X, revert STEALTH_GROWTH_PCT to 10 and STEALTH_LOOKBACK_HOURS to 24
+  // for production-quality stealth signals.
+  const STEALTH_GROWTH_PCT = parseFloat(process.env.STEALTH_GROWTH_PCT || "5");
+  const STEALTH_LOOKBACK_HOURS = parseInt(process.env.STEALTH_LOOKBACK_HOURS || "8");
   const STEALTH_PRICE_FLOOR_PCT = parseFloat(process.env.STEALTH_PRICE_FLOOR_PCT || "-15");
   const STEALTH_PRICE_CEILING_PCT = parseFloat(process.env.STEALTH_PRICE_CEILING_PCT || "30");
 
@@ -408,7 +412,14 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
     .not("meta->holderCount", "is", null)
     .order("detected_at", { ascending: false });
 
-  if (!priorSignals?.length) return [];
+  // Also read seeded holder snapshots from app_state (populated by
+  // /api/debug/seed-holder-snapshots during cold-start).
+  const { data: seedRow } = await sb
+    .from("app_state")
+    .select("value")
+    .eq("key", "holder_snapshots")
+    .maybeSingle();
+  const seedMap = (seedRow?.value as Record<string, { holders: number; ts: string; symbol?: string }>) || {};
 
   // For each unique token, find its OLDEST signal in the lookback window
   // (so we measure holder growth from earliest known point to now).
@@ -430,6 +441,26 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
         oldAt: s.detected_at
       });
     }
+  }
+
+  // Backfill from seeded snapshots: for any token NOT already in oldestPerToken,
+  // add its seeded snapshot if it's within the lookback window.
+  const lookbackMs = STEALTH_LOOKBACK_HOURS * 60 * 60 * 1000;
+  for (const [addr, snap] of Object.entries(seedMap)) {
+    if (oldestPerToken.has(addr)) continue;
+    if (EXCLUDED_TOKENS.has(addr)) continue;
+    if (isLikelyQuoteToken(snap.symbol || null)) continue;
+    const age = Date.now() - new Date(snap.ts).getTime();
+    if (age > lookbackMs) continue; // too old
+    if (age < 30 * 60 * 1000) continue; // too fresh — need at least 30min for meaningful delta
+    if (typeof snap.holders !== "number" || snap.holders <= 0) continue;
+    oldestPerToken.set(addr, {
+      addr,
+      symbol: snap.symbol || null,
+      name: null,
+      oldHolders: snap.holders,
+      oldAt: snap.ts
+    });
   }
 
   if (!oldestPerToken.size) return [];
