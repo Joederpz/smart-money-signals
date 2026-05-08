@@ -11,16 +11,13 @@ type Tool = {
   url: (addr: string) => string;
 };
 
+// Ordered by popularity / pre-graduation compatibility.
+// Axiom + Photon + BullX handle bonding curves; Jupiter/Raydium for DEX-listed.
 const TOOLS: Tool[] = [
   {
-    name: "Trojan",
-    short: "TR",
-    url: (a) => `https://t.me/solana_trojanbot?start=${a}`
-  },
-  {
-    name: "BonkBot",
-    short: "BB",
-    url: (a) => `https://t.me/bonkbot_bot?start=ref_${a}`
+    name: "Axiom",
+    short: "AX",
+    url: (a) => `https://axiom.trade/meme/${a}`
   },
   {
     name: "Photon",
@@ -28,32 +25,75 @@ const TOOLS: Tool[] = [
     url: (a) => `https://photon-sol.tinyastro.io/en/lp/${a}`
   },
   {
-    name: "Maestro",
-    short: "MA",
-    url: (a) => `https://t.me/maestro?start=${a}`
+    name: "BullX",
+    short: "BX",
+    url: (a) => `https://bullx.io/terminal?chainId=1399811149&address=${a}`
+  },
+  {
+    name: "Pump.fun",
+    short: "PF",
+    url: (a) => `https://pump.fun/coin/${a}`
+  },
+  {
+    name: "Trojan",
+    short: "TR",
+    url: (a) => `https://t.me/solana_trojanbot?start=${a}`
   },
   {
     name: "Jupiter",
     short: "JUP",
     url: (a) => `https://jup.ag/swap/SOL-${a}`
+  },
+  {
+    name: "Raydium",
+    short: "RAY",
+    url: (a) => `https://raydium.io/swap/?inputMint=sol&outputMint=${a}`
+  },
+  {
+    name: "Maestro",
+    short: "MA",
+    url: (a) => `https://t.me/maestro?start=${a}`
+  },
+  {
+    name: "BonkBot",
+    short: "BB",
+    url: (a) => `https://t.me/bonkbot_bot?start=ref_${a}`
   }
 ];
 
 export function PrimaryBuyButton({ tokenAddress, symbol }: { tokenAddress: string; symbol?: string | null }) {
   const sym = symbol ? `$${symbol}` : "this token";
+  const isPump = tokenAddress.toLowerCase().endsWith("pump");
+  const primary = isPump
+    ? { label: "🚀 Pump.fun", url: `https://pump.fun/coin/${tokenAddress}` }
+    : { label: "⚡ Axiom", url: `https://axiom.trade/meme/${tokenAddress}` };
+  const secondary = isPump
+    ? { label: "⚡ Axiom", url: `https://axiom.trade/meme/${tokenAddress}` }
+    : { label: "⚡ Jupiter", url: `https://jup.ag/swap/SOL-${tokenAddress}` };
   return (
-    <a
-      href={`https://jup.ag/swap/SOL-${tokenAddress}`}
-      target="_blank"
-      rel="noreferrer"
-      onClick={(e) => e.stopPropagation()}
-      className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-green to-accent2 px-4 py-2 text-sm font-bold text-bg hover:opacity-90"
-    >
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M5 12l4-4v3h10v2H9v3z" transform="rotate(-90 12 12)" />
-      </svg>
-      Buy {sym}
-    </a>
+    <div className="flex flex-wrap items-center gap-2">
+      <a
+        href={primary.url}
+        target="_blank"
+        rel="noreferrer"
+        onClick={(e) => e.stopPropagation()}
+        className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-green to-accent2 px-4 py-2 text-sm font-bold text-bg hover:opacity-90"
+      >
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M5 12l4-4v3h10v2H9v3z" transform="rotate(-90 12 12)" />
+        </svg>
+        Buy {sym} · {primary.label}
+      </a>
+      <a
+        href={secondary.url}
+        target="_blank"
+        rel="noreferrer"
+        onClick={(e) => e.stopPropagation()}
+        className="inline-flex items-center gap-2 rounded-lg border border-border bg-panel/50 px-3 py-2 text-sm font-medium hover:border-accent hover:bg-panel2"
+      >
+        {secondary.label}
+      </a>
+    </div>
   );
 }
 
