@@ -302,10 +302,11 @@ function buildSignalPayloadInternal(s: SignalForMessage, aiText: string | null):
     `🌐 <a href="${signalUrl}">Full analysis →</a>  ·  @Smart_MoneySol`,
   ].filter((l) => l !== "").join("\n");
 
-  // Inline keyboard — buy links + research links
-  // Pump.fun tokens: addresses often end in "pump" or known via meta
+  // Inline keyboard — buy links + research links.
+  // Pump.fun tokens: addresses end in "pump" (their vanity-mint pattern).
   const isPump = addr.endsWith("pump") || s.meta?.source === "pump";
 
+  const axiomLink = `https://axiom.trade/meme/${addr}`;
   const jupLink = `https://jup.ag/swap/SOL-${addr}`;
   const rayLink = `https://raydium.io/swap/?inputMint=sol&outputMint=${addr}`;
   const pumpLink = `https://pump.fun/coin/${addr}`;
@@ -316,27 +317,36 @@ function buildSignalPayloadInternal(s: SignalForMessage, aiText: string | null):
   const keyboard: any[][] = [];
 
   if (!isExit) {
-    // Row 1: primary buy buttons
     if (isPump) {
+      // Pump tokens: Pump.fun + Axiom handle the bonding curve, Jupiter + Raydium
+      // pick up after graduation. All four slots populated for max coverage.
       keyboard.push([
-        { text: "🚀 Buy on Pump.fun", url: pumpLink },
-        { text: "⚡ Buy on Jupiter", url: jupLink },
+        { text: "🚀 Pump.fun", url: pumpLink },
+        { text: "⚡ Axiom", url: axiomLink },
+      ]);
+      keyboard.push([
+        { text: "⚡ Jupiter", url: jupLink },
+        { text: "🌊 Raydium", url: rayLink },
       ]);
     } else {
+      // Migrated/non-pump tokens: Axiom + Jupiter for routing, Raydium direct.
       keyboard.push([
-        { text: "⚡ Buy on Jupiter", url: jupLink },
-        { text: "🌊 Buy on Raydium", url: rayLink },
+        { text: "⚡ Axiom", url: axiomLink },
+        { text: "⚡ Jupiter", url: jupLink },
+      ]);
+      keyboard.push([
+        { text: "🌊 Raydium", url: rayLink },
       ]);
     }
   }
 
-  // Row 2: research
+  // Research row
   keyboard.push([
     { text: "📊 Dexscreener", url: dexLink },
     { text: "🦅 Birdeye", url: birdLink },
   ]);
 
-  // Row 3: track record
+  // Track row
   keyboard.push([
     { text: "🔍 Full Signal & Analysis", url: trackLink },
     { text: "📈 Track Record", url: "https://smart-money-sol.vercel.app/track-record" },
