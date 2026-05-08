@@ -380,7 +380,7 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
   // within hours of Phase 1 backfill instead of days. After the first fire
   // posts to X, revert STEALTH_GROWTH_PCT to 10 and STEALTH_LOOKBACK_HOURS to 24
   // for production-quality stealth signals.
-  const STEALTH_GROWTH_PCT = parseFloat(process.env.STEALTH_GROWTH_PCT || "4");
+  const STEALTH_GROWTH_PCT = parseFloat(process.env.STEALTH_GROWTH_PCT || "3");
   const STEALTH_LOOKBACK_HOURS = parseInt(process.env.STEALTH_LOOKBACK_HOURS || "8");
   const STEALTH_PRICE_FLOOR_PCT = parseFloat(process.env.STEALTH_PRICE_FLOOR_PCT || "-15");
   const STEALTH_PRICE_CEILING_PCT = parseFloat(process.env.STEALTH_PRICE_CEILING_PCT || "30");
@@ -508,9 +508,12 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
       if (priceChange < STEALTH_PRICE_FLOOR_PCT || priceChange > STEALTH_PRICE_CEILING_PCT) continue;
     }
 
-    // Quality gates (same floor as other detectors)
-    const minLiq = parseFloat(process.env.SIGNAL_MIN_LIQUIDITY || "25000");
-    const minMcap = parseFloat(process.env.SIGNAL_MIN_MARKETCAP || "50000");
+    // Quality gates — stealth-specific overrides. The whole premise of stealth
+    // is "catching tokens BEFORE they get discovered", so the cluster-tier
+    // floors ($25k liq / $50k mcap) filter out exactly the population we want.
+    // Use lower stealth floors but still high enough to reject scam dust.
+    const minLiq = parseFloat(process.env.STEALTH_MIN_LIQUIDITY || "5000");
+    const minMcap = parseFloat(process.env.STEALTH_MIN_MARKETCAP || "20000");
     if ((meta.liquidity ?? 0) < minLiq) continue;
     if ((meta.marketCap ?? 0) < minMcap) continue;
 
