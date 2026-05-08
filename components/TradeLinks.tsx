@@ -69,12 +69,14 @@ export function PrimaryBuyButton({ tokenAddress, symbol }: { tokenAddress: strin
   const cleanSym = symbol && !isAddressSlice ? symbol : null;
   const sym = cleanSym ? `$${cleanSym}` : "this token";
   const isPump = tokenAddress.toLowerCase().endsWith("pump");
+  // pump tokens: Pump.fun is always indexed → primary; Axiom secondary (also indexes bonding curves)
+  // non-pump tokens: Jupiter is universally reliable → primary; Axiom secondary (may 404 if not yet indexed)
   const primary = isPump
     ? { label: "🚀 Pump.fun", url: `https://pump.fun/coin/${tokenAddress}` }
-    : { label: "⚡ Axiom", url: `https://axiom.trade/meme/${tokenAddress}` };
+    : { label: "⚡ Jupiter", url: `https://jup.ag/swap/SOL-${tokenAddress}` };
   const secondary = isPump
     ? { label: "⚡ Axiom", url: `https://axiom.trade/meme/${tokenAddress}` }
-    : { label: "⚡ Jupiter", url: `https://jup.ag/swap/SOL-${tokenAddress}` };
+    : { label: "⚡ Axiom", url: `https://axiom.trade/meme/${tokenAddress}` };
   return (
     <div className="flex flex-wrap items-center gap-2">
       <a
