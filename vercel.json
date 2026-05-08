@@ -1,4 +1,30 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "alias": ["smart-money-sol.vercel.app"]
+  "alias": ["smart-money-sol.vercel.app"],
+  "crons": [
+    {
+      "path": "/api/cron/poll-wallets",
+      "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/cron/detect-signals",
+      "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/cron/refresh-signal-prices",
+      "schedule": "*/15 * * * *"
+    },
+    {
+      "path": "/api/cron/auto-import-wallets",
+      "schedule": "0 6 * * *"
+    },
+    {
+      "path": "/api/cron/refresh-trending",
+      "schedule": "*/30 * * * *"
+    },
+    {
+      "path": "/api/cron/fanout-alerts",
+      "schedule": "*/5 * * * *"
+    }
+  ]
 }

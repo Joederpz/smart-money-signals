@@ -16,9 +16,9 @@ import { computePnL } from "@/lib/pnl";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const BATCH = parseInt(process.env.POLL_BATCH_SIZE || "5");  // wallets per invocation
+const BATCH = parseInt(process.env.POLL_BATCH_SIZE || "30");  // wallets per invocation
 const DELAY_MS = 1300;       // pause between wallets to respect Birdeye free tier (~1 req/sec)
-const STALE_MINUTES = parseInt(process.env.POLL_STALE_MINUTES || "90"); // skip if polled < N min ago
+const STALE_MINUTES = parseInt(process.env.POLL_STALE_MINUTES || "5"); // re-poll every 5 min
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function GET(req: NextRequest) {
@@ -123,6 +123,17 @@ export async function GET(req: NextRequest) {
     for (let i = 0; i < updates.length; i += 50) {
       await sb.from("wallets").upsert(updates.slice(i, i + 50), { onConflict: "address" });
     }
+  }
+
+  // Trigger detect-signals immediately so any new trades surface as signals
+  // without waiting for the next detect-signals cron tick.
+  // Fire-and-forget — don't block the poll response on this.
+  if (process.env.CRON_SECRET || process.env.DEBUG_KEY) {
+    const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "https://smart-money-sol.vercel.app";
+    const token = process.env.CRON_SECRET || process.env.DEBUG_KEY;
+    fetch(`${baseUrl}/api/cron/detect-signals`, {
+      headers: { authorization: `Bearer ${token}` }
+    }).catch(() => {}); // intentional no-await
   }
 
   return NextResponse.json({ ok: true, polled: results.length, results });
