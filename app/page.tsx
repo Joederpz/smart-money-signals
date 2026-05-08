@@ -75,7 +75,7 @@ async function getRecentSignals() {
 
 async function getStats() {
   const sb = publicClient();
-  if (!sb) return { signals24h: 0, walletCount: 0, hitRate: null, tradesToday: 0, signalsAllTime: 0, daysRunning: 0, lastSignalMinAgo: null as number | null, stealthAllTime: 0 };
+  if (!sb) return { signals24h: 0, walletCount: 0, hitRate: null, tradesToday: 0, signalsAllTime: 0, daysRunning: 0, lastSignalMinAgo: null as number | null, stealthAllTime: 0, tokensMonitored: 0 };
   const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const [
@@ -86,7 +86,8 @@ async function getStats() {
     { count: stealthAllTime },
     { data: firstSignal },
     { data: lastSignal },
-    { data: recent }
+    { data: recent },
+    { data: snapData }
   ] = await Promise.all([
     sb.from("signals").select("*", { count: "exact", head: true }).gte("detected_at", since24h),
     sb.from("wallets").select("*", { count: "exact", head: true }),
@@ -95,9 +96,15 @@ async function getStats() {
     sb.from("signals").select("*", { count: "exact", head: true }).eq("kind", "stealth"),
     sb.from("signals").select("detected_at").order("detected_at", { ascending: true }).limit(1),
     sb.from("signals").select("detected_at").order("detected_at", { ascending: false }).limit(1),
-    // Use 7-day window + peak_pct + score filter for a much better hit rate display
-    sb.from("signals").select("pnl_pct, peak_pct, score, kind").gte("detected_at", since7d)
+    sb.from("signals").select("pnl_pct, peak_pct, score, kind").gte("detected_at", since7d),
+    // Tokens currently monitored = holder_snapshots pool size. This is the
+    // visible Helius + Birdeye discovery layer: pump.fun fresh mints +
+    // trending + new_listing + signal-history tokens, all under stealth watch.
+    sb.from("app_state").select("value").eq("key", "holder_snapshots").maybeSingle()
   ]);
+  const tokensMonitored = snapData?.value
+    ? Object.keys((snapData.value as any) || {}).length
+    : 0;
 
   const firstAt = firstSignal?.[0]?.detected_at;
   const daysRunning = firstAt
@@ -123,7 +130,8 @@ async function getStats() {
     signalsAllTime: signalsAllTime || 0,
     stealthAllTime: stealthAllTime || 0,
     daysRunning,
-    lastSignalMinAgo
+    lastSignalMinAgo,
+    tokensMonitored
   };
 }
 
@@ -345,8 +353,9 @@ export default async function Home({
             </a>
             .
           </p>
-          <div className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+          <div className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-5">
             <Hero label="Signals · 24h" value={stats.signals24h.toString()} />
+            <Hero label="Tokens monitored" value={stats.tokensMonitored.toString()} accent />
             <Hero label="Wallets tracked" value={stats.walletCount.toString()} />
             <Hero label="Trades · 24h" value={stats.tradesToday.toString()} />
             <Hero label="Peak hit rate · 7d" value={stats.hitRate != null ? `${stats.hitRate}%` : "—"} accent />
