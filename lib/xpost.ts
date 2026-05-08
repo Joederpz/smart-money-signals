@@ -97,19 +97,63 @@ export async function xPost(text: string): Promise<{ ok: boolean; skipped?: bool
   return { ok: true, id: j.data?.id };
 }
 
+function fmtUsd(n: number): string {
+  if (n >= 1e6) return `$${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `$${(n / 1e3).toFixed(1)}k`;
+  return `$${Math.round(n)}`;
+}
+
+function tierLabel(score: number): string {
+  if (score >= 80) return "CONVICTION";
+  if (score >= 60) return "STRONG";
+  if (score >= 40) return "MONITOR";
+  return "WATCH";
+}
+
 export function formatXSignal(s: {
+  id?: number;
   token_symbol: string | null;
   token_address: string;
   score: number;
   buyer_count: number;
   combined_volume_usd: number;
+  peak_pct?: number | null;
+  meta?: any;
+  kind?: "buy" | "sell";
 }): string {
   const sym = s.token_symbol || s.token_address.slice(0, 6);
-  const vol = `$${Math.round(s.combined_volume_usd).toLocaleString()}`;
+  const tier = tierLabel(s.score);
+  const isExit = s.kind === "sell";
+  const action = isExit ? "EXIT" : "ALERT";
+  const verb = isExit ? "sold" : "bought";
+
+  const buyerLine =
+    s.buyer_count > 1
+      ? `${s.buyer_count} elite Solana wallets ${verb} $${sym}`
+      : `Elite Solana wallet ${verb} $${sym}`;
+
+  // Stats line — only include if meta is real
+  const statBits: string[] = [];
+  if (s.meta?.liquidity) statBits.push(`Liq ${fmtUsd(s.meta.liquidity)}`);
+  if (s.meta?.marketCap) statBits.push(`MC ${fmtUsd(s.meta.marketCap)}`);
+  const statLine = statBits.length ? statBits.join(" · ") : "";
+
+  const peakLine =
+    s.peak_pct != null && s.peak_pct > 5 && !isExit
+      ? `🏔 +${s.peak_pct.toFixed(0)}% peak\n`
+      : "";
+
+  // Always link to OUR signal page so X unfurls our token-specific OG card
+  const url = s.id
+    ? `https://smart-money-sol.vercel.app/signal/${s.id}?v=${Date.now()}`
+    : `https://smart-money-sol.vercel.app`;
+
   return (
-    `🚨 SMART MONEY SIGNAL · Score ${s.score.toFixed(0)}/100\n\n` +
-    `$${sym} — ${s.buyer_count} top Solana wallets just bought (${vol} combined, last 60min)\n\n` +
-    `https://birdeye.so/token/${s.token_address}?chain=solana\n\n` +
-    `#Solana #BirdeyeAPI`
+    `🚨 ${tier} · ${Math.round(s.score)}/100\n\n` +
+    `${buyerLine} — ${fmtUsd(s.combined_volume_usd)} combined, last 60min\n` +
+    (statLine ? `${statLine}\n` : "") +
+    peakLine +
+    `\nLive on @birdeye_data 👇\n` +
+    `${url}`
   );
 }
