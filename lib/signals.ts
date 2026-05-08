@@ -389,6 +389,15 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
     // Enrich with token meta + holder concentration
     const meta = await safeTokenOverview(c.token_address).catch(() => null);
 
+    // Require Birdeye meta to persist — this gives us symbol, name, liquidity,
+    // mcap, vol. Without it, the signal would ship with null fields and we
+    // can't verify the token isn't garbage. If Birdeye rate-limits or the
+    // token isn't indexed yet, skip — it'll retry on next detect run.
+    if (!meta || !meta.symbol) {
+      console.log(`[persistSignals] skip ${c.token_address.slice(0,8)} — no Birdeye meta (rate limit or unindexed token)`);
+      continue;
+    }
+
     // Final symbol check after meta lookup — Birdeye returns the canonical symbol,
     // which is more reliable than what was stored in the trade row at swap time.
     // This catches LSDs and stablecoins where the trade row had null/wrong symbol.

@@ -16,9 +16,9 @@ import { computePnL } from "@/lib/pnl";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const BATCH = parseInt(process.env.POLL_BATCH_SIZE || "30");  // wallets per invocation
+const BATCH = parseInt(process.env.POLL_BATCH_SIZE || "10");  // wallets per invocation
 const DELAY_MS = 1300;       // pause between wallets to respect Birdeye free tier (~1 req/sec)
-const STALE_MINUTES = parseInt(process.env.POLL_STALE_MINUTES || "5"); // re-poll every 5 min
+const STALE_MINUTES = parseInt(process.env.POLL_STALE_MINUTES || "20"); // re-poll every 20 min — balance of fresh data vs Birdeye CU budget
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function GET(req: NextRequest) {
