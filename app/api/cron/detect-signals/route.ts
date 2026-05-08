@@ -70,7 +70,9 @@ export async function GET(req: NextRequest) {
   const { data: watches } = await sb.from("watchlist").select("chat_id, token_address");
 
   for (const s of newSigs || []) {
-    const sent = await tgBroadcast(await buildSignalPayloadWithAi(s as any));
+    const payload = await buildSignalPayloadWithAi(s as any);
+    const sent = await tgBroadcast(payload);
+    console.log(`[detect-signals] tgBroadcast ${(s as any).token_symbol || s.id} → ${sent} chats received`);
     if (sent > 0) {
       await sb.from("posts").insert({ signal_id: s.id, channel: "telegram" });
     }
@@ -142,10 +144,17 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  // Diagnostic: count active TG subscribers so we know whether broadcasts have an audience
+  const { count: subCount } = await sb
+    .from("subscriptions")
+    .select("*", { count: "exact", head: true })
+    .eq("wallet", "*");
+
   return NextResponse.json({
     ok: true,
     candidates: buyCandidates.length + sellCandidates.length,
     persisted: ids.length,
+    telegramSubscribers: subCount || 0,
     posted
   });
 }
