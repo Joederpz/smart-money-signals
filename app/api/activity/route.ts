@@ -59,6 +59,7 @@ export async function GET() {
 
   const symbolMap: Record<string, string> = {};
   if (needsLookup.length) {
+    // Source 1: signals table (canonical when we've fired)
     const { data: sigs } = await sb
       .from("signals")
       .select("token_address, token_symbol")
@@ -68,6 +69,23 @@ export async function GET() {
       const sym = (s as any).token_symbol;
       const addr = (s as any).token_address;
       if (sym && !isAddressSlice(addr, sym)) symbolMap[addr] = sym;
+    }
+    // Source 2: holder_snapshots pool — covers tokens we discovered but
+    // haven't fired signals on (113+ pump.fun fresh mints from pump-scan).
+    if (Object.keys(symbolMap).length < needsLookup.length) {
+      const { data: snapData } = await sb
+        .from("app_state")
+        .select("value")
+        .eq("key", "holder_snapshots")
+        .maybeSingle();
+      const snaps = (snapData?.value as Record<string, any>) || {};
+      for (const addr of needsLookup) {
+        if (symbolMap[addr]) continue;
+        const sym = snaps[addr]?.symbol;
+        if (sym && !isAddressSlice(addr, sym) && !sym.includes("...")) {
+          symbolMap[addr] = sym;
+        }
+      }
     }
   }
 
