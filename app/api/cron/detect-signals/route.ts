@@ -104,10 +104,16 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // X posting: gated by score AND daily cap to protect free tier (500/mo).
+    // X posting: gated by score, quality, AND daily cap to protect credit budget.
     const minScore = parseFloat(process.env.X_MIN_SCORE || "75");
     const dailyLimit = parseInt(process.env.X_DAILY_LIMIT || "5");
-    if (s.score >= minScore) {
+    const sigAny = s as any;
+    const liqOk = sigAny.meta?.liquidity && sigAny.meta.liquidity >= 1000;
+    const mcapOk = sigAny.meta?.marketCap && sigAny.meta.marketCap >= 1000;
+    const symbolOk = sigAny.token_symbol && !sigAny.token_address?.startsWith(sigAny.token_symbol);
+    const qualityOk = liqOk && mcapOk && symbolOk;
+
+    if (s.score >= minScore && qualityOk) {
       const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
       const { count } = await sb
         .from("posts")
@@ -115,7 +121,7 @@ export async function GET(req: NextRequest) {
         .eq("channel", "x")
         .gte("posted_at", since);
       if ((count || 0) < dailyLimit) {
-        const xRes = await xPost(formatXSignal(s as any));
+        const xRes = await xPost(formatXSignal(sigAny));
         if (xRes.ok) {
           await sb.from("posts").insert({ signal_id: s.id, channel: "x", external_id: xRes.id });
         }
