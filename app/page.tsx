@@ -179,6 +179,11 @@ const EXCLUDED_TOKEN_ADDRS = [
   "9BEcn9aPEmhSPbPQeFGjidRiEKki46fVQDyPpSQXPA2D"
 ];
 
+function isAddressSlice(addr: string | null | undefined, sym: string | null | undefined) {
+  if (!addr || !sym) return false;
+  return addr.toLowerCase().startsWith(sym.toLowerCase()) && sym.length <= 8;
+}
+
 async function getTickerItems() {
   const sb = publicClient();
   if (!sb) return [];
@@ -188,22 +193,58 @@ async function getTickerItems() {
     .gte("volume_usd", 50)
     .not("token_address", "in", `(${EXCLUDED_TOKEN_ADDRS.map((a) => `"${a}"`).join(",")})`)
     .order("block_time", { ascending: false })
-    .limit(80);
-  return (
-    data
-      ?.filter((t: any) => !t.token_symbol || !QUOTE_RE.test(t.token_symbol))
-      .slice(0, 40)
-      .map((t: any) => ({
+    .limit(150);
+  if (!data) return [];
+
+  // Enrich missing/address-slice symbols from the signals table (which has
+  // the canonical Birdeye symbol after our quality gate).
+  const needsLookup = Array.from(
+    new Set(
+      data
+        .filter((t: any) => !t.token_symbol || isAddressSlice(t.token_address, t.token_symbol))
+        .map((t: any) => t.token_address)
+    )
+  );
+
+  const symbolMap: Record<string, string> = {};
+  if (needsLookup.length) {
+    const { data: sigs } = await sb
+      .from("signals")
+      .select("token_address, token_symbol")
+      .in("token_address", needsLookup)
+      .not("token_symbol", "is", null);
+    for (const s of sigs || []) {
+      const sym = (s as any).token_symbol;
+      const addr = (s as any).token_address;
+      if (sym && !isAddressSlice(addr, sym)) symbolMap[addr] = sym;
+    }
+  }
+
+  return data
+    .map((t: any) => {
+      let sym = t.token_symbol;
+      if (!sym || isAddressSlice(t.token_address, sym)) {
+        sym = symbolMap[t.token_address] || null;
+      }
+      return { ...t, _sym: sym };
+    })
+    .filter((t: any) => {
+      if (!t._sym) return false;
+      if (QUOTE_RE.test(t._sym)) return false;
+      if (isAddressSlice(t.token_address, t._sym)) return false;
+      return true;
+    })
+    .slice(0, 40)
+    .map((t: any) => ({
       wallet: t.wallet,
       wallet_label: t.wallets?.label || null,
       wallet_rank: t.wallets?.rank || null,
       side: t.side,
       token_address: t.token_address,
-      token_symbol: t.token_symbol,
+      token_symbol: t._sym,
       volume_usd: t.volume_usd,
       block_time: t.block_time
-    })) || []
-  );
+    }));
 }
 
 export default async function Home({

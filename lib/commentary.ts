@@ -21,6 +21,16 @@ export type CommentaryInput = {
   v24hUSD?: number | null;
   buyer_ranks?: number[];
   pnl_pct?: number | null;
+  // Holder retention data — Birdeye Token Holder Chart API surfaces these.
+  // Holder accumulation often leads price; mention when notable.
+  holderCount?: number | null;
+  holderDelta24h?: number | null;
+  holderDeltaPct24h?: number | null;
+  // For stealth-accumulation signals — pattern is "holders rising, price flat"
+  kind?: "buy" | "sell" | "stealth";
+  stealthGrowthPct?: number | null;
+  stealthOldHolders?: number | null;
+  stealthCurrentHolders?: number | null;
 };
 
 export async function generateCommentary(input: CommentaryInput): Promise<string> {
@@ -54,18 +64,46 @@ export async function generateCommentary(input: CommentaryInput): Promise<string
 }
 
 const SYSTEM_PROMPT =
-  "You are a sharp on-chain analyst writing terse commentary for crypto traders. Two sentences max. Mention concrete numbers. No fluff, no emoji, no hedging language like 'could' or 'might'. State conclusions directly.";
+  "You are a sharp on-chain analyst writing terse commentary for crypto traders. Two sentences max. Mention concrete numbers. No fluff, no emoji, no hedging language like 'could' or 'might'. State conclusions directly. When holder retention data is provided, weight it heavily — holder growth precedes price (price charts don't show accumulation, holder retention does).";
 
 function buildUserPrompt(x: CommentaryInput): string {
   const risk = assessRisk(x);
   const topRanks = x.buyer_ranks?.slice().sort((a, b) => a - b).slice(0, 3) || [];
+
+  // Stealth signals get their own framing — there's no buyer cluster to discuss,
+  // the holder growth IS the signal. Lean into Birdeye's holder-retention thesis.
+  if (x.kind === "stealth") {
+    const oldH = x.stealthOldHolders;
+    const newH = x.stealthCurrentHolders;
+    const growth = x.stealthGrowthPct;
+    const growthLine =
+      typeof oldH === "number" && typeof newH === "number" && typeof growth === "number"
+        ? `Holders went from ${oldH.toLocaleString()} to ${newH.toLocaleString()} (+${growth.toFixed(1)}%)`
+        : `Holder count rising fast`;
+    return `Solana stealth-accumulation signal: $${x.symbol}.
+
+${growthLine} while price stayed flat — no smart-money cluster has fired yet. This is exactly the pattern Birdeye's Token Holder Chart API surfaces: holder retention leading price.
+
+Liquidity: $${x.liquidity?.toLocaleString() || "?"}. Market cap: $${x.marketCap?.toLocaleString() || "?"}. 24h volume: $${x.v24hUSD?.toLocaleString() || "?"}. Top-10 holders: ${x.topHolderPct?.toFixed(0) ?? "?"}%. Risk tier: ${risk.tier}.
+
+Write 2 sentences for a trader. Frame this as an early-entry opportunity (or call out the trap if structure is bad). Mention holder count and growth rate explicitly.`;
+  }
+
+  // Buy/sell cluster signal — include holder data when it adds context.
+  const holderLine =
+    typeof x.holderCount === "number"
+      ? typeof x.holderDeltaPct24h === "number" && Math.abs(x.holderDeltaPct24h) >= 1
+        ? ` Holder count ${x.holderCount.toLocaleString()} (${x.holderDeltaPct24h >= 0 ? "+" : ""}${x.holderDeltaPct24h.toFixed(1)}% / 24h — ${x.holderDeltaPct24h > 0 ? "adoption accelerating" : "holders bleeding"}).`
+        : ` Holder count ${x.holderCount.toLocaleString()}.`
+      : "";
+
   return `Solana token signal: $${x.symbol}.
 
 ${x.buyer_count} top-PnL wallets bought this in the last 60 minutes (combined volume $${Math.round(x.combined_volume_usd).toLocaleString()}). Top buyer ranks: ${topRanks.join(", ") || "n/a"}.
 
-Liquidity: $${x.liquidity?.toLocaleString() || "?"}. Market cap: $${x.marketCap?.toLocaleString() || "?"}. 24h volume: $${x.v24hUSD?.toLocaleString() || "?"}. Top-10 holders: ${x.topHolderPct?.toFixed(0) ?? "?"}%. Risk tier: ${risk.tier}.${x.pnl_pct != null ? ` Up ${x.pnl_pct.toFixed(1)}% since signal.` : ""}
+Liquidity: $${x.liquidity?.toLocaleString() || "?"}. Market cap: $${x.marketCap?.toLocaleString() || "?"}. 24h volume: $${x.v24hUSD?.toLocaleString() || "?"}. Top-10 holders: ${x.topHolderPct?.toFixed(0) ?? "?"}%. Risk tier: ${risk.tier}.${holderLine}${x.pnl_pct != null ? ` Up ${x.pnl_pct.toFixed(1)}% since signal.` : ""}
 
-Write 2 sentences a trader should read in 5 seconds.`;
+Write 2 sentences a trader should read in 5 seconds. ${typeof x.holderCount === "number" ? "Reference the holder data when it strengthens or weakens the case." : ""}`.trim();
 }
 
 async function grokCommentary(x: CommentaryInput): Promise<string> {

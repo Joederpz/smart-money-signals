@@ -25,6 +25,11 @@ function isQuoteSymbol(s: string | null | undefined) {
   return false;
 }
 
+function isAddressSlice(addr: string | null | undefined, sym: string | null | undefined) {
+  if (!addr || !sym) return false;
+  return addr.toLowerCase().startsWith(sym.toLowerCase()) && sym.length <= 8;
+}
+
 export async function GET() {
   const sb = publicClient();
   if (!sb) return NextResponse.json({ items: [] });
@@ -34,27 +39,60 @@ export async function GET() {
     .gte("volume_usd", 50)
     .not("token_address", "in", `(${EXCLUDED_TOKENS.map((a) => `"${a}"`).join(",")})`)
     .order("block_time", { ascending: false })
-    .limit(80);
+    .limit(150);
 
-  const items =
-    data
-      ?.filter((t: any) => {
-        if (!t.token_symbol || isQuoteSymbol(t.token_symbol)) return false;
-        // Reject address-slice fallback symbols (e.g. "GxFAdw" for an address starting with "GxFAdw...")
-        if (t.token_address?.toLowerCase().startsWith(t.token_symbol.toLowerCase()) && t.token_symbol.length <= 8) return false;
-        return true;
-      })
-      .slice(0, 40)
-      .map((t: any) => ({
-        wallet: t.wallet,
-        wallet_label: t.wallets?.label || null,
-        wallet_rank: t.wallets?.rank || null,
-        side: t.side,
-        token_address: t.token_address,
-        token_symbol: t.token_symbol,
-        volume_usd: t.volume_usd,
-        block_time: t.block_time
-      })) || [];
+  if (!data) return NextResponse.json({ items: [] });
+
+  // Enrich missing/bad symbols by looking up the canonical symbol from signals.
+  // Helius doesn't return tokenSymbol on trade rows, so we'd otherwise show
+  // address-slice fallbacks like "$GxFAdw" — yuck. Cheap one-shot batch fetch.
+  const needsLookup = Array.from(
+    new Set(
+      data
+        .filter((t: any) => !t.token_symbol || isAddressSlice(t.token_address, t.token_symbol))
+        .map((t: any) => t.token_address)
+    )
+  );
+
+  const symbolMap: Record<string, string> = {};
+  if (needsLookup.length) {
+    const { data: sigs } = await sb
+      .from("signals")
+      .select("token_address, token_symbol")
+      .in("token_address", needsLookup)
+      .not("token_symbol", "is", null);
+    for (const s of sigs || []) {
+      const sym = (s as any).token_symbol;
+      const addr = (s as any).token_address;
+      if (sym && !isAddressSlice(addr, sym)) symbolMap[addr] = sym;
+    }
+  }
+
+  const items = data
+    .map((t: any) => {
+      let sym = t.token_symbol;
+      if (!sym || isAddressSlice(t.token_address, sym)) {
+        sym = symbolMap[t.token_address] || null;
+      }
+      return { ...t, _sym: sym };
+    })
+    .filter((t: any) => {
+      if (!t._sym) return false;
+      if (isQuoteSymbol(t._sym)) return false;
+      if (isAddressSlice(t.token_address, t._sym)) return false;
+      return true;
+    })
+    .slice(0, 40)
+    .map((t: any) => ({
+      wallet: t.wallet,
+      wallet_label: t.wallets?.label || null,
+      wallet_rank: t.wallets?.rank || null,
+      side: t.side,
+      token_address: t.token_address,
+      token_symbol: t._sym,
+      volume_usd: t.volume_usd,
+      block_time: t.block_time
+    }));
 
   return NextResponse.json({ items });
 }

@@ -195,6 +195,15 @@ export async function buildSignalPayloadWithAi(s: SignalForMessage): Promise<TgP
       topHolderPct: s.meta?.topHolderPct,
       v24hUSD: s.meta?.v24hUSD,
       buyer_ranks: (s.buyer_ranks && s.buyer_ranks.length ? s.buyer_ranks : s.meta?.buyerRanks) || [],
+      // Holder data — Phase 1 + stealth metadata — improves Grok's commentary
+      // by giving it a concrete adoption-curve signal beyond price/volume.
+      kind: s.kind,
+      holderCount: s.meta?.holderCount,
+      holderDelta24h: s.meta?.holderDelta24h,
+      holderDeltaPct24h: s.meta?.holderDeltaPct24h,
+      stealthGrowthPct: s.meta?.stealthGrowthPct,
+      stealthOldHolders: s.meta?.stealthOldHolders,
+      stealthCurrentHolders: s.meta?.stealthCurrentHolders,
     });
   } catch (e) {
     console.error("[telegram] AI commentary failed, sending without:", e);
