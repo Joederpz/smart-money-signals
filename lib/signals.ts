@@ -26,7 +26,7 @@ const WINDOW_MINUTES = parseInt(process.env.SIGNAL_WINDOW_MIN || "60");
 const MIN_BUYERS = parseInt(process.env.SIGNAL_MIN_BUYERS || "2");
 const MAX_WALLET_RANK = parseInt(process.env.SIGNAL_MAX_WALLET_RANK || "30");
 const MIN_WALLET_PNL_OVERRIDE = parseFloat(process.env.SIGNAL_MIN_WALLET_PNL_OVERRIDE || "10000");
-const FRESH_MINUTES = parseInt(process.env.SIGNAL_REQUIRE_FRESH_MINUTES || "60");
+const FRESH_MINUTES = parseInt(process.env.SIGNAL_REQUIRE_FRESH_MINUTES || "360");
 
 /**
  * Tokens we never emit signals for — these are "money tokens" (stables, LSTs,
