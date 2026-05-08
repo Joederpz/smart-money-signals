@@ -66,15 +66,23 @@ async function refreshTokens(refresh_token: string): Promise<TokenPair | null> {
   };
 }
 
-export async function xPost(text: string): Promise<{ ok: boolean; skipped?: boolean; id?: string; error?: string }> {
+export async function xPost(
+  text: string,
+  opts: { replyToId?: string } = {}
+): Promise<{ ok: boolean; skipped?: boolean; id?: string; error?: string }> {
   let tokens = await getStoredTokens();
   if (!tokens) return { ok: false, skipped: true };
+
+  const body: any = { text };
+  if (opts.replyToId) {
+    body.reply = { in_reply_to_tweet_id: opts.replyToId };
+  }
 
   const tryPost = async (accessToken: string) => {
     return fetch(TWEET_URL, {
       method: "POST",
       headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ text })
+      body: JSON.stringify(body)
     });
   };
 
@@ -95,6 +103,25 @@ export async function xPost(text: string): Promise<{ ok: boolean; skipped?: bool
   }
   const j = (await res.json()) as { data?: { id: string } };
   return { ok: true, id: j.data?.id };
+}
+
+/**
+ * Post a thread: an array of tweets, each replying to the previous.
+ * Returns the array of {ok, id, error} per tweet.
+ * If a tweet fails, subsequent tweets are skipped (no orphaned thread).
+ */
+export async function xPostThread(texts: string[]): Promise<Array<{ ok: boolean; id?: string; error?: string }>> {
+  const results: Array<{ ok: boolean; id?: string; error?: string }> = [];
+  let prevId: string | undefined;
+  for (const text of texts) {
+    const res = await xPost(text, { replyToId: prevId });
+    results.push(res);
+    if (!res.ok) break;
+    prevId = res.id;
+    // Tiny delay to avoid rapid-fire and ensure ordering
+    await new Promise((r) => setTimeout(r, 800));
+  }
+  return results;
 }
 
 function fmtUsd(n: number): string {
@@ -174,4 +201,52 @@ export function formatXSignal(s: {
     `\nLive on @birdeye_data 👇\n` +
     `${url}`
   );
+}
+
+/**
+ * THREE-TWEET THREAD for the very first stealth-accumulation signal we
+ * ever fire. Posts as the celebration that we shipped a contest-relevant
+ * product on Birdeye's Token Holder Chart API within days of its release.
+ *
+ * Used exactly once. detect-signals reads app_state.first_stealth_posted_at
+ * to gate this; subsequent stealth signals use the standard formatXSignal.
+ */
+export function formatXFirstStealthThread(s: {
+  id?: number;
+  token_symbol: string | null;
+  token_address: string;
+  score: number;
+  meta?: any;
+}): string[] {
+  const sym = s.token_symbol || s.token_address.slice(0, 6);
+  const tier = tierLabel(s.score);
+  const oldH = s.meta?.stealthOldHolders;
+  const newH = s.meta?.stealthCurrentHolders;
+  const growth = s.meta?.stealthGrowthPct;
+  const url = s.id
+    ? `https://smart-money-sol.vercel.app/signal/${s.id}?v=${Date.now()}`
+    : `https://smart-money-sol.vercel.app`;
+
+  const tweet1 =
+    `🦅 FIRST EVER STEALTH ACCUMULATION SIGNAL · ${tier}\n\n` +
+    `$${sym} Holders ${oldH ?? "?"} → ${newH ?? "?"}` +
+    (typeof growth === "number" ? ` (+${growth.toFixed(1)}%)` : "") +
+    ` — flat price, no smart-money cluster yet.\n\n` +
+    `This is the pattern @birdeye_data's holder data exposes: retention before pump. We just caught it live.\n\n` +
+    `${url}`;
+
+  const tweet2 =
+    `Built for @birdeye_data Build-In-Public Sprint 3.\n\n` +
+    `Their Token Holder Chart API shipped May 4. We shipped a product on top 4 days later — a real-time alert when holders accumulate quietly, before any cluster forms.\n\n` +
+    `3 signal types live: Cluster · Elite · Stealth.`;
+
+  const tweet3 =
+    `"Price charts don't show accumulation. Holder retention does." — @birdeye_data\n\n` +
+    `Going forward this unlocks:\n` +
+    `→ adoption curves at second-level precision\n` +
+    `→ pre-cluster entry alerts\n` +
+    `→ holder-bleed rug detection\n\n` +
+    `Built on Birdeye → https://smart-money-sol.vercel.app`;
+
+  return [tweet1, tweet2, tweet3];
 }

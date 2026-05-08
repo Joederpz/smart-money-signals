@@ -6,7 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { detectSignals, detectTrendingSignals, detectEliteSignals, detectStealthAccumulation, persistSignals, scoreSignal } from "@/lib/signals";
 import { adminClient } from "@/lib/db";
 import { tgBroadcast, buildSignalPayloadWithAi } from "@/lib/telegram";
-import { xPost, formatXSignal } from "@/lib/xpost";
+import { xPost, xPostThread, formatXSignal, formatXFirstStealthThread } from "@/lib/xpost";
 import { discordBroadcast, formatDiscordEmbed } from "@/lib/discord";
 
 export const dynamic = "force-dynamic";
@@ -143,10 +143,40 @@ export async function GET(req: NextRequest) {
         .eq("channel", "x")
         .gte("posted_at", since);
       if ((count || 0) < dailyLimit) {
-        const xRes = await xPost(formatXSignal(sigAny));
-        if (xRes.ok) {
-          await sb.from("posts").insert({ signal_id: s.id, channel: "x", external_id: xRes.id });
-          console.log(`[detect-signals] X posted ${sigAny.token_symbol} score=${s.score.toFixed(0)} liq=$${sigAny.meta.liquidity} mcap=$${sigAny.meta.marketCap}`);
+        // FIRST STEALTH SIGNAL EVER → 3-tweet contest celebration thread.
+        // Subsequent stealth + normal signals use the regular formatter.
+        const { data: firstFlag } = await sb
+          .from("app_state")
+          .select("value")
+          .eq("key", "first_stealth_posted_at")
+          .maybeSingle();
+        const alreadyPostedFirstStealth = !!firstFlag?.value;
+
+        if (isStealth && !alreadyPostedFirstStealth) {
+          const thread = formatXFirstStealthThread(sigAny);
+          const results = await xPostThread(thread);
+          const okResults = results.filter((r) => r.ok);
+          if (okResults.length > 0) {
+            // Persist all successful tweets so daily-cap accounting is correct.
+            for (const r of okResults) {
+              await sb.from("posts").insert({ signal_id: s.id, channel: "x", external_id: r.id });
+            }
+            // Set the flag — never post the celebration thread again, even if
+            // this run only got 1 of 3 tweets up.
+            await sb.from("app_state").upsert({
+              key: "first_stealth_posted_at",
+              value: { at: new Date().toISOString(), signal_id: s.id, tweets_posted: okResults.length }
+            });
+            console.log(`[detect-signals] 🦅 FIRST STEALTH thread posted: ${okResults.length}/3 tweets · ${sigAny.token_symbol}`);
+          } else {
+            console.log(`[detect-signals] first stealth thread FAILED — ${results[0]?.error}`);
+          }
+        } else {
+          const xRes = await xPost(formatXSignal(sigAny));
+          if (xRes.ok) {
+            await sb.from("posts").insert({ signal_id: s.id, channel: "x", external_id: xRes.id });
+            console.log(`[detect-signals] X posted ${sigAny.token_symbol} score=${s.score.toFixed(0)} liq=$${sigAny.meta.liquidity} mcap=$${sigAny.meta.marketCap}${isStealth ? " (stealth)" : ""}`);
+          }
         }
       }
     } else if (s.score >= minScore) {
