@@ -19,7 +19,9 @@ import { trendingTokens, safeTokenOverview } from "@/lib/birdeye";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const DELAY_MS = 1300; // respect Birdeye rate limit
+const DELAY_MS = 800; // respect Birdeye rate limit (free tier ~50 rps, premium higher)
+const MAX_CANDIDATES = 18; // keep total runtime under Vercel 60s function timeout
+const PERSIST_EVERY = 4; // checkpoint every N successful fetches so partial progress survives timeouts
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function POST(req: NextRequest) {
@@ -54,12 +56,27 @@ export async function POST(req: NextRequest) {
     .order("detected_at", { ascending: false });
 
   const recentTokenAddrs = Array.from(new Set((recentSignals || []).map((s: any) => s.token_address)));
-  const allCandidates = Array.from(new Set([...trendingAddrs, ...recentTokenAddrs])).slice(0, 30);
+
+  // Load existing snapshot map up front so we can:
+  //  (a) skip addresses we already have an old snapshot for (preserve oldest)
+  //  (b) checkpoint progress incrementally
+  const { data: existing } = await sb.from("app_state").select("value").eq("key", "holder_snapshots").maybeSingle();
+  const existingMap: Record<string, { holders: number; ts: string; symbol?: string }> =
+    (existing?.value as any) || {};
+
+  // Prioritise addresses that aren't already snapshotted
+  const allUnique = Array.from(new Set([...trendingAddrs, ...recentTokenAddrs]));
+  const fresh = allUnique.filter((a) => !existingMap[a]);
+  const allCandidates = fresh.slice(0, MAX_CANDIDATES);
 
   // 3. Fetch holder count for each (Birdeye token_overview already returns `holder`)
-  const snapshots: Record<string, { holders: number; ts: string; symbol?: string }> = {};
   let fetched = 0;
   let skipped = 0;
+  const sample: Array<{ address: string; symbol?: string; holders: number }> = [];
+
+  const persist = async () => {
+    await sb.from("app_state").upsert({ key: "holder_snapshots", value: existingMap });
+  };
 
   for (let i = 0; i < allCandidates.length; i++) {
     const addr = allCandidates[i];
@@ -67,12 +84,22 @@ export async function POST(req: NextRequest) {
     try {
       const meta = await safeTokenOverview(addr);
       if (meta && typeof meta.holder === "number" && meta.holder > 0) {
-        snapshots[addr] = {
-          holders: meta.holder,
-          ts: new Date().toISOString(),
-          symbol: meta.symbol || trendingMeta[addr]?.symbol
-        };
-        fetched++;
+        // Only insert if missing — don't overwrite the older snapshot, that's our delta baseline.
+        if (!existingMap[addr]) {
+          existingMap[addr] = {
+            holders: meta.holder,
+            ts: new Date().toISOString(),
+            symbol: meta.symbol || trendingMeta[addr]?.symbol
+          };
+          fetched++;
+          if (sample.length < 5) {
+            sample.push({ address: addr.slice(0, 12), symbol: existingMap[addr].symbol, holders: meta.holder });
+          }
+          // Checkpoint so partial progress survives a function timeout
+          if (fetched % PERSIST_EVERY === 0) {
+            try { await persist(); } catch {}
+          }
+        }
       } else {
         skipped++;
       }
@@ -82,20 +109,8 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // 4. Persist to app_state — merge with any existing snapshots so we accumulate
-  //    over time rather than overwrite.
-  const { data: existing } = await sb.from("app_state").select("value").eq("key", "holder_snapshots").maybeSingle();
-  const existingMap = (existing?.value as Record<string, any>) || {};
-  // Only overwrite if the new snapshot is newer (preserves OLDER snapshots if we re-seed)
-  for (const [addr, snap] of Object.entries(snapshots)) {
-    if (!existingMap[addr] || new Date(snap.ts).getTime() > new Date(existingMap[addr].ts).getTime()) {
-      // Actually, we want to KEEP the older snapshot for delta computation.
-      // So only insert if missing — don't overwrite.
-      if (!existingMap[addr]) existingMap[addr] = snap;
-    }
-  }
-
-  await sb.from("app_state").upsert({ key: "holder_snapshots", value: existingMap });
+  // 4. Final flush
+  await persist();
 
   return NextResponse.json({
     ok: true,
@@ -103,11 +118,7 @@ export async function POST(req: NextRequest) {
     fetched,
     skipped,
     totalStoredSnapshots: Object.keys(existingMap).length,
-    sample: Object.entries(snapshots).slice(0, 5).map(([addr, snap]) => ({
-      address: addr.slice(0, 12),
-      symbol: snap.symbol,
-      holders: snap.holders
-    }))
+    sample
   });
 }
 
