@@ -77,7 +77,7 @@ async function grokCommentary(x: CommentaryInput): Promise<string> {
       "content-type": "application/json"
     },
     body: JSON.stringify({
-      model: "grok-2-latest",
+      model: "grok-4-fast-non-reasoning",
       max_tokens: 180,
       temperature: 0.4,
       messages: [
