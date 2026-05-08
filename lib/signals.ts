@@ -565,7 +565,9 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
   const sb = adminClient();
   const inserted: number[] = [];
   const minScore = parseFloat(process.env.SIGNAL_MIN_SCORE || "35");
-  const stealthMinScore = parseFloat(process.env.STEALTH_MIN_SCORE || "55");
+  // CONTEST COLD-START — was 55 (requires 5%+ growth on 50 + growth_pct formula).
+  // Dropping to 51 lets 1%+ growth signals through. Tighten back post-contest.
+  const stealthMinScore = parseFloat(process.env.STEALTH_MIN_SCORE || "51");
   const kind = side;
 
   for (const c of candidates) {
