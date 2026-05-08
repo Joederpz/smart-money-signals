@@ -5,7 +5,6 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import Anthropic from "@anthropic-ai/sdk";
 import { PriceChart } from "@/components/PriceChart";
-import { Commentary } from "@/components/Commentary";
 import { Rotation } from "@/components/Rotation";
 import { TradeLinks, PrimaryBuyButton } from "@/components/TradeLinks";
 
@@ -154,12 +153,17 @@ async function getBuyersForToken(address: string) {
   const sb = publicClient();
   if (!sb) return [];
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  // Only fetch trades with real volume — Helius polling sometimes records
+  // null/zero volume when neither leg of the swap was a quote token we
+  // can price (rare but happens on niche AMMs). Showing $0 buys looks
+  // broken to users; better to suppress them than display garbage.
   const { data } = await sb
     .from("trades")
     .select("wallet, block_time, volume_usd, price_usd, wallets!inner(label, rank, pnl_30d_usd)")
     .eq("token_address", address)
     .eq("side", "buy")
     .gte("block_time", since)
+    .gt("volume_usd", 0)
     .order("block_time", { ascending: false })
     .limit(30);
   return data || [];
@@ -241,6 +245,14 @@ export default async function TokenPage({ params }: { params: Promise<{ address:
           <Stat label="24h vol" value={meta?.v24hUSD ? `$${Math.round(meta.v24hUSD).toLocaleString()}` : "—"} />
           <Stat label="Signals" value={signals.length.toString()} />
         </div>
+        {/* Surface a clear note for tokens not yet indexed by Birdeye (e.g.
+            fresh pump.fun pre-graduation). Dashes alone make the page look
+            broken; this explains why and what to do about it. */}
+        {!meta?.liquidity && !meta?.marketCap && !meta?.v24hUSD && (
+          <div className="mt-3 rounded-xl border border-amber/20 bg-amber/5 p-3 text-xs text-amber">
+            ⚠ Birdeye hasn&apos;t indexed liquidity / market cap / volume for this token yet — common for fresh pump.fun tokens still on the bonding curve. Trade buttons below still work; data fills in once it migrates to a DEX.
+          </div>
+        )}
 
         <div className="mt-6">
           <div className="mb-2 text-xs uppercase tracking-wider text-muted">Trade now</div>
@@ -285,7 +297,9 @@ export default async function TokenPage({ params }: { params: Promise<{ address:
         </div>
       )}
 
-      {signals[0]?.id && <Commentary signalId={signals[0].id} />}
+      {/* AI Summary above already covers the read for this token. The
+          per-signal Commentary belongs on /signal/[id], not here — having
+          both panels back-to-back was redundant. */}
 
       {candles.length > 0 && (
         <div className="glass rounded-2xl p-6">
