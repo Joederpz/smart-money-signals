@@ -256,18 +256,30 @@ export async function detectEliteSignals(): Promise<SignalCandidate[]> {
  * Lowers the bar from 2+ wallets to 1 for trending tokens (different signal type).
  * Returns candidates with buyer_count ≥ 1.
  */
+// Module-level cache for trending tokens — refreshes every 30 min instead of
+// per-detect-run. Saves ~1400 Birdeye CUs/day.
+let _trendingCache: { addresses: Set<string>; fetchedAt: number } | null = null;
+const TRENDING_TTL_MS = 30 * 60 * 1000;
+
 export async function detectTrendingSignals(): Promise<SignalCandidate[]> {
   const sb = adminClient();
   const TREND_WINDOW = 12 * 60 * 60 * 1000; // look back 12h for wallet activity
   const since = new Date(Date.now() - TREND_WINDOW).toISOString();
 
-  // Get trending tokens from Birdeye
+  // Get trending tokens from Birdeye (cached for 30 min)
   let trendingAddresses: Set<string>;
-  try {
-    const { tokens } = await trendingTokens(20, 0);
-    trendingAddresses = new Set(tokens.map((t: any) => t.address).filter(Boolean));
-  } catch {
-    return [];
+  if (_trendingCache && Date.now() - _trendingCache.fetchedAt < TRENDING_TTL_MS) {
+    trendingAddresses = _trendingCache.addresses;
+  } else {
+    try {
+      const { tokens } = await trendingTokens(20, 0);
+      trendingAddresses = new Set(tokens.map((t: any) => t.address).filter(Boolean));
+      _trendingCache = { addresses: trendingAddresses, fetchedAt: Date.now() };
+    } catch {
+      // Fall back to last cached if available, otherwise empty
+      trendingAddresses = _trendingCache?.addresses || new Set();
+      if (!trendingAddresses.size) return [];
+    }
   }
 
   if (!trendingAddresses.size) return [];
@@ -397,13 +409,40 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
       continue;
     }
 
-    // Enrich with token meta + holder concentration
-    const meta = await safeTokenOverview(c.token_address).catch(() => null);
+    // CACHE LAYER: reuse recent meta to save Birdeye CUs.
+    // If we have a signal for this token from the last 30 min with valid meta,
+    // reuse it instead of calling Birdeye again. Token meta (liq/mcap/vol)
+    // doesn't shift dramatically in a 30-min window.
+    const cacheCutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+    const { data: cachedSig } = await sb
+      .from("signals")
+      .select("token_symbol, token_name, meta")
+      .eq("token_address", c.token_address)
+      .gte("detected_at", cacheCutoff)
+      .order("detected_at", { ascending: false })
+      .limit(1);
 
-    // Require Birdeye meta to persist — this gives us symbol, name, liquidity,
-    // mcap, vol. Without it, the signal would ship with null fields and we
-    // can't verify the token isn't garbage. If Birdeye rate-limits or the
-    // token isn't indexed yet, skip — it'll retry on next detect run.
+    let meta: any = null;
+    if (cachedSig?.[0]?.meta?.liquidity && cachedSig[0].token_symbol) {
+      // Reuse cached meta — saves a Birdeye call
+      meta = {
+        symbol: cachedSig[0].token_symbol,
+        name: cachedSig[0].token_name,
+        liquidity: cachedSig[0].meta.liquidity,
+        marketCap: cachedSig[0].meta.marketCap,
+        v24hUSD: cachedSig[0].meta.v24hUSD,
+        priceChange24hPercent: cachedSig[0].meta.priceChange24h,
+        price: cachedSig[0].meta.price
+      };
+    } else {
+      // No recent cache — fetch from Birdeye
+      meta = await safeTokenOverview(c.token_address).catch(() => null);
+    }
+
+    // Require meta to persist — this gives us symbol, name, liquidity, mcap, vol.
+    // Without it, the signal would ship with null fields and we can't verify
+    // the token isn't garbage. If Birdeye rate-limits or token isn't indexed,
+    // skip — it'll retry on next detect run.
     if (!meta || !meta.symbol) {
       console.log(`[persistSignals] skip ${c.token_address.slice(0,8)} — no Birdeye meta (rate limit or unindexed token)`);
       continue;
@@ -436,13 +475,16 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
       continue;
     }
 
-    let topHolderPct: number | null = null;
-    try {
-      const h = await tokenHolders(c.token_address, 10);
-      const top = h.items.slice(0, 10).reduce((s, x) => s + (x.uiAmount || 0), 0);
-      const total = h.items.reduce((s, x) => s + (x.uiAmount || 0), 0);
-      topHolderPct = total > 0 ? (top / total) * 100 : null;
-    } catch {}
+    // Reuse cached topHolderPct if available (saves another Birdeye call)
+    let topHolderPct: number | null = cachedSig?.[0]?.meta?.topHolderPct ?? null;
+    if (topHolderPct == null) {
+      try {
+        const h = await tokenHolders(c.token_address, 10);
+        const top = h.items.slice(0, 10).reduce((s, x) => s + (x.uiAmount || 0), 0);
+        const total = h.items.reduce((s, x) => s + (x.uiAmount || 0), 0);
+        topHolderPct = total > 0 ? (top / total) * 100 : null;
+      } catch {}
+    }
 
     // Rug filter: skip if top 10 wallets hold >60% of supply (high concentration = rug risk)
     if (topHolderPct != null && topHolderPct > 60) {
@@ -465,7 +507,7 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
         buyers: c.buyers,
         buyer_count: c.buyer_count,
         combined_volume_usd: c.combined_volume_usd,
-        price_at_signal: meta?.price ?? (await tokenPrice(c.token_address).then(p => p.value).catch(() => null)),
+        price_at_signal: meta?.price ?? null,
         price_now: meta?.price ?? null,
         meta: {
           liquidity: meta?.liquidity,

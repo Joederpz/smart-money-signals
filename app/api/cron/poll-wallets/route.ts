@@ -125,15 +125,28 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // Trigger detect-signals immediately so any new trades surface as signals
-  // without waiting for the next detect-signals cron tick.
-  // Fire-and-forget — don't block the poll response on this.
+  // Trigger detect-signals — but only if it hasn't run in the last 3 min.
+  // We check the latest signal's detected_at as a proxy for "did detect run recently?".
+  // Throttling here saves Birdeye CUs (each detect run can call Birdeye 5-30x).
   if (process.env.CRON_SECRET || process.env.DEBUG_KEY) {
-    const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "https://smart-money-sol.vercel.app";
-    const token = process.env.CRON_SECRET || process.env.DEBUG_KEY;
-    fetch(`${baseUrl}/api/cron/detect-signals`, {
-      headers: { authorization: `Bearer ${token}` }
-    }).catch(() => {}); // intentional no-await
+    const { data: lastSig } = await sb
+      .from("signals")
+      .select("detected_at")
+      .order("detected_at", { ascending: false })
+      .limit(1);
+    const lastSigMinAgo = lastSig?.[0]?.detected_at
+      ? (Date.now() - new Date(lastSig[0].detected_at).getTime()) / 60000
+      : 999;
+
+    // Only trigger detect if it's been > 3 min since last signal (rough proxy)
+    // OR if there's likely fresh trade data worth checking
+    if (lastSigMinAgo > 3 || results.some((r) => r.trades > 0)) {
+      const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "https://smart-money-sol.vercel.app";
+      const token = process.env.CRON_SECRET || process.env.DEBUG_KEY;
+      fetch(`${baseUrl}/api/cron/detect-signals`, {
+        headers: { authorization: `Bearer ${token}` }
+      }).catch(() => {}); // intentional no-await
+    }
   }
 
   return NextResponse.json({ ok: true, polled: results.length, results });
