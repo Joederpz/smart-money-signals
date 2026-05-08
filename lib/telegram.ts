@@ -229,6 +229,18 @@ function buildSignalPayloadInternal(s: SignalForMessage, aiText: string | null):
   const liq = s.meta?.liquidity ? fmtUsd(s.meta.liquidity) : null;
   const top10 = s.meta?.topHolderPct ? `${Math.round(s.meta.topHolderPct)}%` : null;
 
+  // Holders + 24h delta — built on Birdeye holder data
+  const fmtN = (n: number) =>
+    n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : `${n}`;
+  const holders = typeof s.meta?.holderCount === "number" ? fmtN(s.meta.holderCount) : null;
+  const hd = s.meta?.holderDelta24h;
+  const hdPct = s.meta?.holderDeltaPct24h;
+  const holdersLine = holders
+    ? typeof hd === "number" && typeof hdPct === "number" && hd !== 0
+      ? `👥 Holders: <b>${holders}</b> (${hd > 0 ? "+" : ""}${fmtN(Math.abs(hd))} / 24h · ${hdPct >= 0 ? "+" : ""}${hdPct.toFixed(1)}%)`
+      : `👥 Holders: <b>${holders}</b>`
+    : "";
+
   // Peak context
   const peakLine =
     s.peak_pct != null && s.peak_pct > 0 && !isExit
@@ -264,6 +276,7 @@ function buildSignalPayloadInternal(s: SignalForMessage, aiText: string | null):
       mcap ? `MCap: ${mcap}` : "",
       vol24 ? `Vol 24h: ${vol24}` : "",
     ].filter(Boolean).join("  ·  "),
+    holdersLine,
     peakLine,
     `\n${pred.emoji} <b>${pred.label}</b> · ${pred.horizon}`,
     aiText ? `🤖 <b>${process.env.XAI_API_KEY ? "Grok read" : "AI read"}:</b> <i>${aiText}</i>\n` : ``,

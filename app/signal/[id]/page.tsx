@@ -165,7 +165,7 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
 
         {/* Token stats row */}
         {meta && (
-          <div className="mt-4 grid grid-cols-2 gap-2 border-t border-border pt-4 text-sm md:grid-cols-5">
+          <div className="mt-4 grid grid-cols-2 gap-2 border-t border-border pt-4 text-sm md:grid-cols-3 lg:grid-cols-6">
             {meta.price != null && (
               <div>
                 <div className="text-[10px] uppercase text-muted">Price now</div>
@@ -200,6 +200,32 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
                 </div>
               </div>
             )}
+            {/* Holders — Birdeye holder count + delta since signal fired */}
+            {(meta.holder != null || signal.meta?.holderCount != null) && (() => {
+              const live = typeof meta.holder === "number" ? meta.holder : null;
+              const atSig = typeof signal.meta?.holderCount === "number" ? signal.meta.holderCount : null;
+              const sinceDelta = live != null && atSig != null ? live - atSig : null;
+              const sincePct = sinceDelta != null && atSig ? (sinceDelta / atSig) * 100 : null;
+              const fmt = (n: number) => n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : `${n}`;
+              const headline = live ?? atSig ?? 0;
+              return (
+                <div>
+                  <div className="text-[10px] uppercase text-muted">Holders</div>
+                  <div className="font-mono font-semibold">{fmt(headline)}</div>
+                  {sinceDelta != null && sinceDelta !== 0 && (
+                    <div className={`text-[10px] font-mono ${sinceDelta > 0 ? "text-emerald-400" : "text-red-400"}`}>
+                      {sinceDelta > 0 ? "+" : ""}{fmt(Math.abs(sinceDelta))}
+                      {sincePct != null ? ` (${sincePct >= 0 ? "+" : ""}${sincePct.toFixed(1)}%)` : ""} since signal
+                    </div>
+                  )}
+                  {sinceDelta == null && typeof signal.meta?.holderDelta24h === "number" && signal.meta.holderDelta24h !== 0 && (
+                    <div className={`text-[10px] font-mono ${signal.meta.holderDelta24h > 0 ? "text-emerald-400" : "text-red-400"}`}>
+                      {signal.meta.holderDelta24h > 0 ? "+" : ""}{fmt(Math.abs(signal.meta.holderDelta24h))} pre-signal 24h
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         )}
       </div>

@@ -64,6 +64,7 @@ export type TokenMeta = {
   marketCap?: number;
   v24hUSD?: number;
   priceChange24hPercent?: number;
+  holder?: number;       // total holder count (from /defi/token_overview)
 };
 
 export type WalletPortfolioItem = {

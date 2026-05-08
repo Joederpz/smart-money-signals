@@ -432,7 +432,8 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
         marketCap: cachedSig[0].meta.marketCap,
         v24hUSD: cachedSig[0].meta.v24hUSD,
         priceChange24hPercent: cachedSig[0].meta.priceChange24h,
-        price: cachedSig[0].meta.price
+        price: cachedSig[0].meta.price,
+        holder: cachedSig[0].meta.holderCount
       };
     } else {
       // No recent cache — fetch from Birdeye
@@ -496,6 +497,31 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
     // Per-wallet quality was vetted at import (Birdeye gainers-losers leaderboards);
     // independent agreement on a token is what we're trying to surface.
 
+    // Holder delta: compare current holder count to a signal for the same token
+    // from ~24h ago. Holder growth = adoption signal that price charts can't show.
+    // (Birdeye Token Holder Chart API requires a higher tier — we approximate using
+    // our own signal history, which gives us a useful 24h delta after backfill.)
+    const holderCount: number | null = meta?.holder ?? null;
+    let holderDelta24h: number | null = null;
+    let holderDeltaPct24h: number | null = null;
+    if (holderCount != null) {
+      const dayAgoFrom = new Date(Date.now() - 26 * 60 * 60 * 1000).toISOString();
+      const dayAgoTo = new Date(Date.now() - 22 * 60 * 60 * 1000).toISOString();
+      const { data: oldSig } = await sb
+        .from("signals")
+        .select("meta")
+        .eq("token_address", c.token_address)
+        .gte("detected_at", dayAgoFrom)
+        .lte("detected_at", dayAgoTo)
+        .order("detected_at", { ascending: false })
+        .limit(1);
+      const oldCount = oldSig?.[0]?.meta?.holderCount;
+      if (typeof oldCount === "number" && oldCount > 0) {
+        holderDelta24h = holderCount - oldCount;
+        holderDeltaPct24h = (holderDelta24h / oldCount) * 100;
+      }
+    }
+
     const { data, error } = await sb
       .from("signals")
       .insert({
@@ -515,7 +541,10 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
           v24hUSD: meta?.v24hUSD,
           priceChange24h: meta?.priceChange24hPercent,
           topHolderPct,
-          buyerRanks: c.buyer_ranks
+          buyerRanks: c.buyer_ranks,
+          holderCount,
+          holderDelta24h,
+          holderDeltaPct24h
         }
       })
       .select("id")
