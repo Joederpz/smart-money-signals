@@ -5,7 +5,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { tgBroadcast } from "@/lib/telegram";
-import { publicClient } from "@/lib/db";
+import { adminClient } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const sb = publicClient();
+  const sb = adminClient();
   const { count } = sb
     ? await sb.from("subscriptions").select("*", { count: "exact", head: true }).eq("wallet", "*")
     : { count: null };

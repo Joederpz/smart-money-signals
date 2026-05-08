@@ -61,11 +61,15 @@ export async function tgBroadcast(payload: string | TgPayload): Promise<number> 
 
   let chatIds: string[] = [];
   try {
-    const sb = publicClient();
+    // Use adminClient so RLS doesn't block reads from subscriptions table.
+    // publicClient can't read it (correctly — chat_ids are private),
+    // but server-side code needs to fan out to all subs.
+    const sb = adminClient();
     if (!sb) return 0;
     const { data } = await sb.from("subscriptions").select("chat_id").eq("wallet", "*");
     chatIds = Array.from(new Set((data || []).map((r: any) => String(r.chat_id))));
-  } catch {
+  } catch (e) {
+    console.error("[tgBroadcast] subscription query failed:", e);
     return 0;
   }
 
