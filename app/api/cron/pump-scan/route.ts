@@ -1,0 +1,142 @@
+/**
+ * Cron: lightweight pump.fun mint discovery via Helius.
+ *
+ * Helius-only, NO Birdeye CU spend. Safe to run every 5-15 min.
+ *
+ * Discovers fresh pump.fun mints from the last 60 min, counts holders via
+ * Helius RPC, and adds qualifying tokens (>=5 holders) to the holder_snapshots
+ * pool. The fuller /api/cron/refresh-pool also does Birdeye seeding +
+ * holder_history capture (paid CU) — run that less frequently.
+ *
+ * Auth: Bearer CRON_SECRET or DEBUG_KEY.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { adminClient } from "@/lib/db";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+const PUMP_FUN_PROGRAM = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function rpc(key: string, method: string, params: any[]): Promise<any> {
+  const res = await fetch(`https://mainnet.helius-rpc.com/?api-key=${key}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })
+  });
+  return (await res.json()).result;
+}
+
+export async function GET(req: NextRequest) {
+  const auth = req.headers.get("authorization");
+  const cronOk = process.env.CRON_SECRET && auth === `Bearer ${process.env.CRON_SECRET}`;
+  const debugOk = process.env.DEBUG_KEY && auth === `Bearer ${process.env.DEBUG_KEY}`;
+  if (!cronOk && !debugOk) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  const heliusKey = process.env.HELIUS_API_KEY;
+  if (!heliusKey) {
+    return NextResponse.json({ error: "no HELIUS_API_KEY" }, { status: 500 });
+  }
+
+  const url = new URL(req.url);
+  const lookbackMin = parseInt(url.searchParams.get("lookback") || "60");
+  const minHolders = parseInt(url.searchParams.get("minHolders") || "5");
+  const maxNewMints = parseInt(url.searchParams.get("max") || "25");
+
+  const sb = adminClient();
+
+  // Pull existing pool first so we can dedupe
+  const { data: existing } = await sb
+    .from("app_state")
+    .select("value")
+    .eq("key", "holder_snapshots")
+    .maybeSingle();
+  const snaps: Record<string, any> = (existing?.value as any) || {};
+  const before = Object.keys(snaps).length;
+
+  // 1. Pull recent pump.fun program transactions via Helius enhanced API
+  let txs: any[] = [];
+  try {
+    const enhUrl = `https://api.helius.xyz/v0/addresses/${PUMP_FUN_PROGRAM}/transactions?api-key=${heliusKey}&limit=100`;
+    const r = await fetch(enhUrl);
+    if (!r.ok) {
+      const err = await r.text();
+      return NextResponse.json({ error: `helius enhanced ${r.status}`, detail: err.slice(0, 200) }, { status: 500 });
+    }
+    txs = await r.json();
+  } catch (e: any) {
+    return NextResponse.json({ error: `helius fetch threw: ${e.message}` }, { status: 500 });
+  }
+
+  // 2. Extract pump.fun mints created in lookback window
+  const cutoffSec = Math.floor((Date.now() - lookbackMin * 60 * 1000) / 1000);
+  const newMints = new Map<string, { ts: number }>();
+  for (const tx of txs) {
+    if (!tx.timestamp || tx.timestamp < cutoffSec) continue;
+    for (const t of tx.tokenTransfers || []) {
+      const m = t.mint;
+      if (m && m.toLowerCase().endsWith("pump") && !newMints.has(m)) {
+        newMints.set(m, { ts: tx.timestamp });
+      }
+    }
+    for (const ix of tx.instructions || []) {
+      for (const a of ix.accounts || []) {
+        if (typeof a === "string" && a.toLowerCase().endsWith("pump") && !newMints.has(a)) {
+          newMints.set(a, { ts: tx.timestamp });
+        }
+      }
+    }
+  }
+
+  // 3. For each new mint not already in pool, count holders
+  let added = 0;
+  let skipped = 0;
+  const sample: Array<{ mint: string; holders: number; symbol?: string }> = [];
+
+  for (const [mint, info] of [...newMints.entries()].slice(0, maxNewMints)) {
+    if (snaps[mint]) {
+      skipped++;
+      continue;
+    }
+    await sleep(150);
+    try {
+      const result = await rpc(heliusKey, "getTokenLargestAccounts", [mint, { commitment: "confirmed" }]);
+      const accounts: any[] = result?.value || [];
+      const holders = accounts.filter((a) => parseFloat(a.uiAmountString || "0") > 0).length;
+      if (holders < minHolders) {
+        skipped++;
+        continue;
+      }
+
+      let symbol: string | undefined;
+      try {
+        const asset = await rpc(heliusKey, "getAsset", [mint]);
+        symbol = asset?.content?.metadata?.symbol;
+      } catch {}
+
+      const ts = info.ts ? new Date(info.ts * 1000).toISOString() : new Date(Date.now() - 6 * 60 * 1000).toISOString();
+      snaps[mint] = { holders, ts, symbol: symbol || mint.slice(0, 6) };
+      added++;
+      if (sample.length < 5) sample.push({ mint: mint.slice(0, 12), holders, symbol });
+    } catch {
+      skipped++;
+    }
+  }
+
+  await sb.from("app_state").upsert({ key: "holder_snapshots", value: snaps });
+
+  return NextResponse.json({
+    ok: true,
+    txs_scanned: txs.length,
+    lookback_min: lookbackMin,
+    mints_found: newMints.size,
+    added,
+    skipped,
+    pool_size_before: before,
+    pool_size_now: Object.keys(snaps).length,
+    sample
+  });
+}
