@@ -307,7 +307,7 @@ function buildSignalPayloadInternal(s: SignalForMessage, aiText: string | null):
   const isPump = addr.endsWith("pump") || s.meta?.source === "pump";
 
   const axiomLink = `https://axiom.trade/meme/${addr}`;
-  const jupLink = `https://jup.ag/swap/SOL-${addr}`;
+  const jupLink = `https://jup.ag/swap?sell=So11111111111111111111111111111111111111112&buy=${addr}`;
   const rayLink = `https://raydium.io/swap/?inputMint=sol&outputMint=${addr}`;
   const pumpLink = `https://pump.fun/coin/${addr}`;
   const dexLink = `https://dexscreener.com/solana/${addr}`;

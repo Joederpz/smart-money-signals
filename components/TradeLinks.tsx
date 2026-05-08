@@ -42,7 +42,7 @@ const TOOLS: Tool[] = [
   {
     name: "Jupiter",
     short: "JUP",
-    url: (a) => `https://jup.ag/swap/SOL-${a}`
+    url: (a) => `https://jup.ag/swap?sell=So11111111111111111111111111111111111111112&buy=${a}`
   },
   {
     name: "Raydium",
@@ -73,7 +73,7 @@ export function PrimaryBuyButton({ tokenAddress, symbol }: { tokenAddress: strin
   // non-pump tokens: Jupiter is universally reliable → primary; Axiom secondary (may 404 if not yet indexed)
   const primary = isPump
     ? { label: "🚀 Pump.fun", url: `https://pump.fun/coin/${tokenAddress}` }
-    : { label: "⚡ Jupiter", url: `https://jup.ag/swap/SOL-${tokenAddress}` };
+    : { label: "⚡ Jupiter", url: `https://jup.ag/swap?sell=So11111111111111111111111111111111111111112&buy=${tokenAddress}` };
   const secondary = isPump
     ? { label: "⚡ Axiom", url: `https://axiom.trade/meme/${tokenAddress}` }
     : { label: "⚡ Axiom", url: `https://axiom.trade/meme/${tokenAddress}` };
