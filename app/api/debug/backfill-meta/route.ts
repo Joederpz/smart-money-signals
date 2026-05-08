@@ -27,13 +27,24 @@ export async function POST(req: NextRequest) {
 
   const sb = adminClient();
 
-  // Find signals with null symbol OR null name OR empty meta
-  const { data: signals } = await sb
+  // Find signals needing meta backfill: any of:
+  // - token_symbol is null
+  // - token_name is null
+  // - meta has no liquidity (failed Birdeye lookup at signal-create time)
+  // - token_symbol == address-prefix (fallback when Birdeye returned null)
+  const { data: rawSignals } = await sb
     .from("signals")
     .select("id, token_address, token_symbol, token_name, meta")
-    .or("token_symbol.is.null,token_name.is.null")
     .order("id", { ascending: false })
-    .limit(limit);
+    .limit(limit * 3); // pull more then filter
+
+  const signals = (rawSignals || []).filter((s: any) => {
+    if (!s.token_symbol || !s.token_name) return true;
+    if (!s.meta?.liquidity) return true;
+    // address-prefix fallback case (e.g. "2KRj" from "2KRjCQUe...")
+    if (s.token_symbol && s.token_address?.startsWith(s.token_symbol)) return true;
+    return false;
+  }).slice(0, limit);
 
   if (!signals || signals.length === 0) {
     return NextResponse.json({ ok: true, message: "No empty signals to backfill", count: 0 });
