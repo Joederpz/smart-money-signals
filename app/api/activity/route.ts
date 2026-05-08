@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { publicClient } from "@/lib/db";
 
-export const revalidate = 10;
+export const revalidate = 30;
 
 const EXCLUDED_TOKENS = [
   "So11111111111111111111111111111111111111112",

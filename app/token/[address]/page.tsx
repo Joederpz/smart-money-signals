@@ -8,7 +8,7 @@ import { PriceChart } from "@/components/PriceChart";
 import { Rotation } from "@/components/Rotation";
 import { TradeLinks, PrimaryBuyButton } from "@/components/TradeLinks";
 
-export const revalidate = 60;
+export const revalidate = 300;
 
 export async function generateMetadata({ params }: { params: Promise<{ address: string }> }) {
   const { address } = await params;

@@ -18,6 +18,22 @@ function key(): string {
 
 const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+// Data-cache TTL by endpoint shape. Token meta/OHLCV/trending all move slowly
+// at the macro level — caching for 5 min instead of 30s cuts Birdeye CU spend
+// ~10× without making the dashboard feel stale (price/liq numbers don't shift
+// meaningfully in 5 min for the tokens we track). Trades/wallet history use
+// short TTLs because those drive signal detection.
+function cacheTtl(path: string): number {
+  if (path.startsWith("/defi/token_overview")) return 300;          // 5 min
+  if (path.startsWith("/defi/ohlcv")) return 300;                   // 5 min
+  if (path.startsWith("/defi/token_trending")) return 180;          // 3 min
+  if (path.startsWith("/defi/token_security")) return 3600;         // 1 hr (rarely changes)
+  if (path.startsWith("/defi/v3/token/holder")) return 300;         // 5 min
+  if (path.startsWith("/defi/price")) return 30;                    // 30 s (used in hot signal paths)
+  if (path.startsWith("/trader/")) return 30;                       // 30 s (wallet trades — drive detection)
+  return 60;                                                        // default 1 min
+}
+
 async function get<T>(
   path: string,
   params: Record<string, string | number | undefined> = {},
@@ -33,7 +49,7 @@ async function get<T>(
       "x-chain": CHAIN,
       accept: "application/json"
     },
-    next: { revalidate: 30 }
+    next: { revalidate: cacheTtl(path) }
   });
 
   // Auto-retry on rate limit (up to 2x with exponential backoff)

@@ -9,7 +9,7 @@ import { HolderChart } from "@/components/HolderChart";
 import { assessRisk, tierColor, tierLabel } from "@/lib/risk";
 import { formatDistanceToNow } from "date-fns";
 
-export const revalidate = 30;
+export const revalidate = 180;
 
 async function getSignal(id: number) {
   const sb = publicClient();
