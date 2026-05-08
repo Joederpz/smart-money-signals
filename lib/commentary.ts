@@ -24,6 +24,18 @@ export type CommentaryInput = {
 };
 
 export async function generateCommentary(input: CommentaryInput): Promise<string> {
+  // Priority order:
+  // 1. Grok (xAI) — X-native, on-brand for the Birdeye/X ecosystem
+  // 2. Anthropic Claude — fallback if Grok fails
+  // 3. Groq Llama — fallback if Anthropic fails
+  // 4. Rule-based template — final fallback if all LLMs fail
+  if (process.env.XAI_API_KEY) {
+    try {
+      return await grokCommentary(input);
+    } catch (e) {
+      console.error("Grok commentary failed, trying Anthropic:", e);
+    }
+  }
   if (process.env.ANTHROPIC_API_KEY) {
     try {
       return await anthropicCommentary(input);
@@ -54,6 +66,29 @@ ${x.buyer_count} top-PnL wallets bought this in the last 60 minutes (combined vo
 Liquidity: $${x.liquidity?.toLocaleString() || "?"}. Market cap: $${x.marketCap?.toLocaleString() || "?"}. 24h volume: $${x.v24hUSD?.toLocaleString() || "?"}. Top-10 holders: ${x.topHolderPct?.toFixed(0) ?? "?"}%. Risk tier: ${risk.tier}.${x.pnl_pct != null ? ` Up ${x.pnl_pct.toFixed(1)}% since signal.` : ""}
 
 Write 2 sentences a trader should read in 5 seconds.`;
+}
+
+async function grokCommentary(x: CommentaryInput): Promise<string> {
+  // xAI uses an OpenAI-compatible chat completions API.
+  const res = await fetch("https://api.x.ai/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${process.env.XAI_API_KEY}`,
+      "content-type": "application/json"
+    },
+    body: JSON.stringify({
+      model: "grok-2-latest",
+      max_tokens: 180,
+      temperature: 0.4,
+      messages: [
+        { role: "system", content: SYSTEM_PROMPT },
+        { role: "user", content: buildUserPrompt(x) }
+      ]
+    })
+  });
+  if (!res.ok) throw new Error(`xAI ${res.status}: ${await res.text().catch(() => "")}`);
+  const j = (await res.json()) as { choices: Array<{ message: { content: string } }> };
+  return (j.choices?.[0]?.message?.content || "").trim() || ruleCommentary(x);
 }
 
 async function anthropicCommentary(x: CommentaryInput): Promise<string> {

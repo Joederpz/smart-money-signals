@@ -266,7 +266,7 @@ function buildSignalPayloadInternal(s: SignalForMessage, aiText: string | null):
     ].filter(Boolean).join("  ·  "),
     peakLine,
     `\n${pred.emoji} <b>${pred.label}</b> · ${pred.horizon}`,
-    aiText ? `🤖 <b>AI read:</b> <i>${aiText}</i>\n` : ``,
+    aiText ? `🤖 <b>${process.env.XAI_API_KEY ? "Grok read" : "AI read"}:</b> <i>${aiText}</i>\n` : ``,
     `🌐 <a href="${signalUrl}">Full analysis →</a>  ·  @Smart_MoneySol`,
   ].filter((l) => l !== "").join("\n");
 
