@@ -125,6 +125,15 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  // Also fire scheduled tweets (cheap — most runs find nothing due)
+  if (process.env.CRON_SECRET || process.env.DEBUG_KEY) {
+    const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "https://smart-money-sol.vercel.app";
+    const token = process.env.CRON_SECRET || process.env.DEBUG_KEY;
+    fetch(`${baseUrl}/api/cron/scheduled-tweets`, {
+      headers: { authorization: `Bearer ${token}` }
+    }).catch(() => {});
+  }
+
   // Trigger detect-signals — but only if it hasn't run in the last 3 min.
   // We check the latest signal's detected_at as a proxy for "did detect run recently?".
   // Throttling here saves Birdeye CUs (each detect run can call Birdeye 5-30x).
