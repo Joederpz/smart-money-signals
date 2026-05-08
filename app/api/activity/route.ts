@@ -38,7 +38,12 @@ export async function GET() {
 
   const items =
     data
-      ?.filter((t: any) => !isQuoteSymbol(t.token_symbol))
+      ?.filter((t: any) => {
+        if (!t.token_symbol || isQuoteSymbol(t.token_symbol)) return false;
+        // Reject address-slice fallback symbols (e.g. "GxFAdw" for an address starting with "GxFAdw...")
+        if (t.token_address?.toLowerCase().startsWith(t.token_symbol.toLowerCase()) && t.token_symbol.length <= 8) return false;
+        return true;
+      })
       .slice(0, 40)
       .map((t: any) => ({
         wallet: t.wallet,

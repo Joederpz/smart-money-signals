@@ -27,15 +27,21 @@ export async function POST(req: NextRequest) {
   const sb = adminClient();
   const { data: signals } = await sb
     .from("signals")
-    .select("id, token_symbol, token_name, meta")
+    .select("id, token_symbol, token_name, token_address, meta")
     .order("id", { ascending: false });
 
   if (!signals) return NextResponse.json({ error: "no signals" });
 
   const bad = signals.filter((s: any) => {
-    const liq = s.meta?.liquidity ?? 0;
-    const mcap = s.meta?.marketCap ?? 0;
-    return liq < 1000 || mcap < 1000;
+    const liq = s.meta?.liquidity;
+    const mcap = s.meta?.marketCap;
+    if (liq == null || liq < 1000) return true; // null or dust liq
+    if (mcap == null || mcap < 1000) return true; // null or dust mcap
+    // Address-slice fallback (e.g. symbol="2tXp" for address starting with "2tXp...")
+    const addr: string = s.token_address || "";
+    const sym: string = s.token_symbol || "";
+    if (sym && addr.toLowerCase().startsWith(sym.toLowerCase()) && sym.length <= 8) return true;
+    return false;
   });
 
   const sample = bad.slice(0, 10).map((s: any) => ({

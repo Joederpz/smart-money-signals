@@ -642,6 +642,15 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
       continue;
     }
 
+    // GUARD: reject the safeTokenOverview address-slice fallback. When Birdeye
+    // returns nothing real, that wrapper synthesizes { symbol: address.slice(0,4) }.
+    // Those tokens are typically pump.fun ones not yet indexed — almost always
+    // garbage from a signal-quality standpoint and they ship as "$2tXp" in alerts.
+    if (c.token_address.toLowerCase().startsWith((meta.symbol || "").toLowerCase()) && meta.symbol.length <= 8) {
+      console.log(`[persistSignals] skip ${c.token_address.slice(0,8)} — address-slice symbol fallback (token unindexed by Birdeye)`);
+      continue;
+    }
+
     // Final symbol check after meta lookup — Birdeye returns the canonical symbol,
     // which is more reliable than what was stored in the trade row at swap time.
     // This catches LSDs and stablecoins where the trade row had null/wrong symbol.
@@ -651,21 +660,23 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
       continue;
     }
 
-    // Quality filters: skip dust tokens
+    // Quality filters: skip dust tokens. ALSO skip when the field is missing
+    // (Birdeye returns null for unindexed/rugged tokens — those bypassed the
+    // gate before because `null < N` is false).
     const minLiq = parseFloat(process.env.SIGNAL_MIN_LIQUIDITY || "25000");
     const minVol = parseFloat(process.env.SIGNAL_MIN_24H_VOL || "5000");
     const minMcap = parseFloat(process.env.SIGNAL_MIN_MARKETCAP || "50000");
 
-    if (meta?.liquidity != null && meta.liquidity < minLiq) {
-      console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} liquidity=${meta.liquidity} < minLiq=${minLiq}`);
+    if (meta?.liquidity == null || meta.liquidity < minLiq) {
+      console.log(`[persistSignals] skip ${canonicalSymbol || c.token_address.slice(0,8)} liquidity=${meta?.liquidity} < minLiq=${minLiq} (or null)`);
+      continue;
+    }
+    if (meta?.marketCap == null || meta.marketCap < minMcap) {
+      console.log(`[persistSignals] skip ${canonicalSymbol || c.token_address.slice(0,8)} mcap=${meta?.marketCap} < minMcap=${minMcap} (or null)`);
       continue;
     }
     if (meta?.v24hUSD != null && meta.v24hUSD < minVol) {
-      console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} 24hVol=${meta.v24hUSD} < minVol=${minVol}`);
-      continue;
-    }
-    if (meta?.marketCap != null && meta.marketCap < minMcap) {
-      console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} mcap=${meta.marketCap} < minMcap=${minMcap}`);
+      console.log(`[persistSignals] skip ${canonicalSymbol || c.token_address.slice(0,8)} 24hVol=${meta.v24hUSD} < minVol=${minVol}`);
       continue;
     }
 

@@ -29,10 +29,17 @@ export function LiveTicker({ items: initial }: { items: TickerItem[] }) {
     return () => clearInterval(id);
   }, []);
 
-  if (!items.length) return null;
+  // Defense in depth — even if /api/activity slips an address-slice row through,
+  // never render a row whose "symbol" is just a slice of the address.
+  const cleaned = items.filter((it) => {
+    if (!it.token_symbol) return false;
+    if (it.token_address?.toLowerCase().startsWith(it.token_symbol.toLowerCase()) && it.token_symbol.length <= 8) return false;
+    return true;
+  });
+  if (!cleaned.length) return null;
 
   // Duplicate for seamless infinite scroll
-  const loop = [...items, ...items];
+  const loop = [...cleaned, ...cleaned];
 
   return (
     <div className="glass relative overflow-hidden rounded-xl">
