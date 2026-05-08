@@ -343,3 +343,46 @@ function buildSignalPayloadInternal(s: SignalForMessage, aiText: string | null):
 export function formatSignalMessage(s: SignalForMessage): string {
   return buildSignalPayload(s).text;
 }
+
+/**
+ * One-time celebration broadcast for the very first stealth-accumulation
+ * signal we ever fire. Pure announcement (no buy buttons) — the regular
+ * stealth alert with buy buttons fires immediately after.
+ *
+ * detect-signals gates this on app_state.first_stealth_telegram_at so it
+ * only ever broadcasts once.
+ */
+export function buildFirstStealthCelebration(s: SignalForMessage): TgPayload {
+  const sym = s.token_symbol || s.token_address.slice(0, 6);
+  const oldH = (s.meta as any)?.stealthOldHolders;
+  const newH = (s.meta as any)?.stealthCurrentHolders;
+  const growth = (s.meta as any)?.stealthGrowthPct;
+  const signalUrl = s.id
+    ? `https://smart-money-sol.vercel.app/signal/${s.id}`
+    : `https://smart-money-sol.vercel.app`;
+
+  const growthLine =
+    typeof oldH === "number" && typeof newH === "number"
+      ? `$${sym} holders <b>${oldH} → ${newH}</b>${typeof growth === "number" ? ` (<b>+${growth.toFixed(1)}%</b>)` : ""} — flat price, no cluster yet.`
+      : `$${sym} caught in a stealth-accumulation pattern.`;
+
+  const text = [
+    `🦅 <b>FIRST EVER STEALTH ACCUMULATION SIGNAL</b>`,
+    ``,
+    `We just caught a stealth pattern live — the first ever fired by Smart Money Signals.`,
+    ``,
+    growthLine,
+    ``,
+    `Built on @birdeye_data's Token Holder Chart API (shipped May 7). We shipped a product on top of it May 8 — <b>24-hour turnaround</b>.`,
+    ``,
+    `<i>"Price charts don't show accumulation. Holder retention does."</i>`,
+    ``,
+    `Three signal types now live: 🚨 Cluster · 👑 Elite · 🦅 Stealth`,
+    ``,
+    `🔗 <a href="${signalUrl}">Full signal</a>  ·  <a href="https://smart-money-sol.vercel.app">Dashboard</a>`,
+    ``,
+    `Built for @birdeye_data Build-In-Public Sprint 3.`,
+  ].join("\n");
+
+  return { text }; // pure announcement, no reply_markup
+}

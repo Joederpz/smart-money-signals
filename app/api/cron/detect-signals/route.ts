@@ -5,7 +5,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { detectSignals, detectTrendingSignals, detectEliteSignals, detectStealthAccumulation, persistSignals, scoreSignal } from "@/lib/signals";
 import { adminClient } from "@/lib/db";
-import { tgBroadcast, buildSignalPayloadWithAi } from "@/lib/telegram";
+import { tgBroadcast, buildSignalPayloadWithAi, buildFirstStealthCelebration } from "@/lib/telegram";
 import { xPost, xPostThread, formatXSignal, formatXFirstStealthThread } from "@/lib/xpost";
 import { discordBroadcast, formatDiscordEmbed } from "@/lib/discord";
 
@@ -77,6 +77,28 @@ export async function GET(req: NextRequest) {
   const { data: watches } = await sb.from("watchlist").select("chat_id, token_address");
 
   for (const s of newSigs || []) {
+    // FIRST STEALTH SIGNAL EVER — broadcast a one-time celebration to Telegram
+    // BEFORE the regular alert. Gated by app_state.first_stealth_telegram_at
+    // so it only fires once across the whole product lifetime.
+    if ((s as any).kind === "stealth") {
+      const { data: tgFirstFlag } = await sb
+        .from("app_state")
+        .select("value")
+        .eq("key", "first_stealth_telegram_at")
+        .maybeSingle();
+      if (!tgFirstFlag?.value) {
+        const celebPayload = buildFirstStealthCelebration(s as any);
+        const celebSent = await tgBroadcast(celebPayload);
+        console.log(`[detect-signals] 🦅 FIRST STEALTH celebration → ${celebSent} chats`);
+        await sb.from("app_state").upsert({
+          key: "first_stealth_telegram_at",
+          value: { at: new Date().toISOString(), signal_id: s.id, sent_to: celebSent }
+        });
+        // Brief pause so the celebration message renders before the alert hits
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+
     const payload = await buildSignalPayloadWithAi(s as any);
     const sent = await tgBroadcast(payload);
     console.log(`[detect-signals] tgBroadcast ${(s as any).token_symbol || s.id} → ${sent} chats received`);
