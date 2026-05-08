@@ -145,8 +145,13 @@ export async function GET(req: NextRequest) {
     const dailyLimit = parseInt(process.env.X_DAILY_LIMIT || "8");
     const sigAny = s as any;
     const isStealth = sigAny.kind === "stealth";
-    const liqOk = sigAny.meta?.liquidity && sigAny.meta.liquidity >= 10000;
-    const mcapOk = sigAny.meta?.marketCap && sigAny.meta.marketCap >= 50000;
+    // Cold-start contest gates: bonding-curve pump.fun tokens have $0 liq
+    // until graduation, so allow zero-liq when mcap proves the token is real.
+    // X_MIN_LIQUIDITY/X_MIN_MARKETCAP env overrides for tightening post-contest.
+    const xMinLiq = parseFloat(process.env.X_MIN_LIQUIDITY || "0");
+    const xMinMcap = parseFloat(process.env.X_MIN_MARKETCAP || "25000");
+    const liqOk = sigAny.meta?.liquidity != null && sigAny.meta.liquidity >= xMinLiq;
+    const mcapOk = sigAny.meta?.marketCap != null && sigAny.meta.marketCap >= xMinMcap;
     const symbolOk = sigAny.token_symbol && !sigAny.token_address?.startsWith(sigAny.token_symbol);
     const buyerRanks: number[] = sigAny.meta?.buyerRanks || sigAny.buyer_ranks || [];
     const minRank = buyerRanks.length ? Math.min(...buyerRanks) : 9999;
