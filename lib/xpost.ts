@@ -236,9 +236,9 @@ export function formatXFirstStealthThread(s: {
     `${url}`;
 
   const tweet2 =
-    `Built for @birdeye_data Build-In-Public Sprint 3.\n\n` +
-    `Their Token Holder Chart API shipped May 4. We shipped a product on top 4 days later — a real-time alert when holders accumulate quietly, before any cluster forms.\n\n` +
-    `3 signal types live: Cluster · Elite · Stealth.`;
+    `For @birdeye_data Build-In-Public Sprint 3.\n\n` +
+    `Their Token Holder Chart API shipped May 7. We shipped a product on top of it May 8 — a real-time alert when holders accumulate quietly before any cluster forms.\n\n` +
+    `24-hour turnaround. 3 signal types live: Cluster · Elite · Stealth.`;
 
   const tweet3 =
     `"Price charts don't show accumulation. Holder retention does." — @birdeye_data\n\n` +
