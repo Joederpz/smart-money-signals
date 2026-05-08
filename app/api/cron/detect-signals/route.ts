@@ -104,14 +104,24 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // X posting: gated by score, quality, AND daily cap to protect credit budget.
-    const minScore = parseFloat(process.env.X_MIN_SCORE || "75");
-    const dailyLimit = parseInt(process.env.X_DAILY_LIMIT || "5");
+    // X posting: ONLY high-conviction signals worth showing the world.
+    // Hard gates (all must pass):
+    //   - Score >= 60 (STRONG or CONVICTION tier only — no MONITOR/WATCH)
+    //   - Real liquidity (>= $10k currently, not just at signal time)
+    //   - Real market cap (>= $50k)
+    //   - Real symbol (not address-slice fallback)
+    //   - Cluster (2+ buyers) OR top-15 elite single
+    //   - Daily cap to control credit spend
+    const minScore = parseFloat(process.env.X_MIN_SCORE || "60");
+    const dailyLimit = parseInt(process.env.X_DAILY_LIMIT || "8");
     const sigAny = s as any;
-    const liqOk = sigAny.meta?.liquidity && sigAny.meta.liquidity >= 1000;
-    const mcapOk = sigAny.meta?.marketCap && sigAny.meta.marketCap >= 1000;
+    const liqOk = sigAny.meta?.liquidity && sigAny.meta.liquidity >= 10000;
+    const mcapOk = sigAny.meta?.marketCap && sigAny.meta.marketCap >= 50000;
     const symbolOk = sigAny.token_symbol && !sigAny.token_address?.startsWith(sigAny.token_symbol);
-    const qualityOk = liqOk && mcapOk && symbolOk;
+    const buyerRanks: number[] = sigAny.meta?.buyerRanks || sigAny.buyer_ranks || [];
+    const minRank = buyerRanks.length ? Math.min(...buyerRanks) : 9999;
+    const convictionOk = sigAny.buyer_count >= 2 || minRank <= 15;
+    const qualityOk = liqOk && mcapOk && symbolOk && convictionOk;
 
     if (s.score >= minScore && qualityOk) {
       const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
@@ -124,8 +134,11 @@ export async function GET(req: NextRequest) {
         const xRes = await xPost(formatXSignal(sigAny));
         if (xRes.ok) {
           await sb.from("posts").insert({ signal_id: s.id, channel: "x", external_id: xRes.id });
+          console.log(`[detect-signals] X posted ${sigAny.token_symbol} score=${s.score.toFixed(0)} liq=$${sigAny.meta.liquidity} mcap=$${sigAny.meta.marketCap}`);
         }
       }
+    } else if (s.score >= minScore) {
+      console.log(`[detect-signals] X skipped ${sigAny.token_symbol || sigAny.token_address.slice(0,8)} — quality gate failed (liq:${liqOk} mcap:${mcapOk} sym:${symbolOk} conv:${convictionOk})`);
     }
     posted.push({ id: s.id, symbol: s.token_symbol, score: s.score });
 
