@@ -3,7 +3,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { publicClient, adminClient, isConfigured } from "@/lib/db";
-import { generateCommentary } from "@/lib/commentary";
+import { generateCommentaryDetailed } from "@/lib/commentary";
 
 export const revalidate = 600;
 
@@ -19,9 +19,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
   // Use cached commentary in meta if present
   const cached = (s.meta as any)?.commentary;
-  if (cached) return NextResponse.json({ commentary: cached, cached: true });
+  const cachedProvider = (s.meta as any)?.commentaryProvider;
+  if (cached) return NextResponse.json({ commentary: cached, provider: cachedProvider || "Grok", cached: true });
 
-  const text = await generateCommentary({
+  const { text, provider } = await generateCommentaryDetailed({
     symbol: s.token_symbol || s.token_address.slice(0, 6),
     buyer_count: s.buyer_count,
     combined_volume_usd: s.combined_volume_usd,
@@ -31,7 +32,14 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     topHolderPct: (s.meta as any)?.topHolderPct,
     v24hUSD: (s.meta as any)?.v24hUSD,
     buyer_ranks: (s.meta as any)?.buyerRanks,
-    pnl_pct: s.pnl_pct
+    pnl_pct: s.pnl_pct,
+    kind: s.kind,
+    holderCount: (s.meta as any)?.holderCount,
+    holderDelta24h: (s.meta as any)?.holderDelta24h,
+    holderDeltaPct24h: (s.meta as any)?.holderDeltaPct24h,
+    stealthGrowthPct: (s.meta as any)?.stealthGrowthPct,
+    stealthOldHolders: (s.meta as any)?.stealthOldHolders,
+    stealthCurrentHolders: (s.meta as any)?.stealthCurrentHolders
   });
 
   // Persist to meta so we don't regenerate
@@ -39,9 +47,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const admin = adminClient();
     await admin
       .from("signals")
-      .update({ meta: { ...(s.meta as any), commentary: text } })
+      .update({ meta: { ...(s.meta as any), commentary: text, commentaryProvider: provider } })
       .eq("id", id);
   } catch {}
 
-  return NextResponse.json({ commentary: text, cached: false });
+  return NextResponse.json({ commentary: text, provider, cached: false });
 }

@@ -33,7 +33,18 @@ export type CommentaryInput = {
   stealthCurrentHolders?: number | null;
 };
 
+export type Provider = "Grok" | "Claude" | "Groq" | "Rule-based";
+
 export async function generateCommentary(input: CommentaryInput): Promise<string> {
+  return (await generateCommentaryDetailed(input)).text;
+}
+
+/**
+ * Same as generateCommentary but also reports which provider produced the text.
+ * Used by the API + UI so we can label "Grok read" / "Claude read" accurately
+ * instead of guessing from env-var presence.
+ */
+export async function generateCommentaryDetailed(input: CommentaryInput): Promise<{ text: string; provider: Provider }> {
   // Priority order:
   // 1. Grok (xAI) — X-native, on-brand for the Birdeye/X ecosystem
   // 2. Anthropic Claude — fallback if Grok fails
@@ -41,26 +52,29 @@ export async function generateCommentary(input: CommentaryInput): Promise<string
   // 4. Rule-based template — final fallback if all LLMs fail
   if (process.env.XAI_API_KEY) {
     try {
-      return await grokCommentary(input);
+      const text = await grokCommentary(input);
+      if (text) return { text, provider: "Grok" };
     } catch (e) {
       console.error("Grok commentary failed, trying Anthropic:", e);
     }
   }
   if (process.env.ANTHROPIC_API_KEY) {
     try {
-      return await anthropicCommentary(input);
+      const text = await anthropicCommentary(input);
+      if (text) return { text, provider: "Claude" };
     } catch (e) {
       console.error("Anthropic commentary failed, trying Groq:", e);
     }
   }
   if (process.env.GROQ_API_KEY) {
     try {
-      return await groqCommentary(input);
+      const text = await groqCommentary(input);
+      if (text) return { text, provider: "Groq" };
     } catch (e) {
       console.error("Groq commentary failed, falling back to rules:", e);
     }
   }
-  return ruleCommentary(input);
+  return { text: ruleCommentary(input), provider: "Rule-based" };
 }
 
 const SYSTEM_PROMPT =

@@ -283,7 +283,12 @@ async function SearchResults({ q }: { q: string }) {
       />
 
       {/* ── AI Analysis ── */}
-      <AiPanel analysis={aiAnalysis} hasKey={!!(process.env.ANTHROPIC_API_KEY || process.env.GROQ_API_KEY)} />
+      <AiPanel analysis={aiAnalysis} provider={
+        process.env.XAI_API_KEY ? "Grok" :
+        process.env.ANTHROPIC_API_KEY ? "Claude" :
+        process.env.GROQ_API_KEY ? "Groq" :
+        "Rule-based"
+      } />
 
       {/* ── Smart money summary ── */}
       <div className="glass rounded-2xl p-6">
@@ -414,7 +419,7 @@ function SafetyPanel({
 
 // ─── AI panel ─────────────────────────────────────────────────────────────────
 
-function AiPanel({ analysis, hasKey }: { analysis: string; hasKey: boolean }) {
+function AiPanel({ analysis, provider }: { analysis: string; provider: string }) {
   return (
     <div className="relative glass rounded-2xl border border-accent/20 p-5" style={{ background: "rgba(124,92,255,0.04)" }}>
       <div className="absolute inset-x-0 top-0 h-px rounded-t-2xl" style={{ background: "linear-gradient(90deg,transparent,#7c5cff55,transparent)" }} />
@@ -425,7 +430,7 @@ function AiPanel({ analysis, hasKey }: { analysis: string; hasKey: boolean }) {
         <div className="min-w-0 flex-1">
           <div className="mb-1.5 flex items-center gap-2">
             <span className="text-xs font-bold uppercase tracking-wider text-accent">AI Analysis</span>
-            <span className="text-[10px] text-muted">{hasKey ? "Claude / Groq" : "Rule-based"}</span>
+            <span className="text-[10px] text-muted">{provider}</span>
           </div>
           <p className="text-sm leading-relaxed">{analysis}</p>
         </div>

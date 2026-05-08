@@ -80,6 +80,26 @@ Freeze authority active: ${params.freezeAuthActive ? "YES" : "no"}
 
 Write 2 sentences: (1) what the smart money data and token fundamentals tell us, (2) overall verdict — is this worth a position? Be direct, use numbers, no hedging, no emoji.`;
 
+  // Priority: Grok (xAI) → Anthropic Claude → Groq Llama → rule-based.
+  // Same precedence as the per-signal Telegram commentary.
+  try {
+    if (process.env.XAI_API_KEY) {
+      const res = await fetch("https://api.x.ai/v1/chat/completions", {
+        method: "POST",
+        headers: { authorization: `Bearer ${process.env.XAI_API_KEY}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "grok-4-fast-non-reasoning", max_tokens: 180, temperature: 0.3,
+          messages: [{ role: "user", content: prompt }]
+        })
+      });
+      if (res.ok) {
+        const j = await res.json() as { choices: Array<{ message: { content: string } }> };
+        const text = j.choices?.[0]?.message?.content?.trim();
+        if (text) return text;
+      }
+    }
+  } catch {}
+
   try {
     if (process.env.ANTHROPIC_API_KEY) {
       const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
@@ -257,7 +277,7 @@ export default async function TokenPage({ params }: { params: Promise<{ address:
             <div className="flex-1 min-w-0">
               <div className="mb-1.5 flex items-center gap-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-accent">AI Summary</span>
-                <span className="text-[10px] text-muted">{process.env.ANTHROPIC_API_KEY ? "Claude" : process.env.GROQ_API_KEY ? "Groq" : "Rule-based"}</span>
+                <span className="text-[10px] text-muted">{process.env.XAI_API_KEY ? "Grok" : process.env.ANTHROPIC_API_KEY ? "Claude" : process.env.GROQ_API_KEY ? "Groq" : "Rule-based"}</span>
               </div>
               <p className="text-sm leading-relaxed">{aiSummary}</p>
             </div>

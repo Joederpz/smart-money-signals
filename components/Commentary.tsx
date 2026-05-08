@@ -3,12 +3,16 @@ import { useEffect, useState } from "react";
 
 export function Commentary({ signalId }: { signalId: number }) {
   const [text, setText] = useState<string | null>(null);
+  const [provider, setProvider] = useState<string | null>(null);
   const [err, setErr] = useState(false);
 
   useEffect(() => {
     fetch(`/api/commentary/${signalId}`)
       .then((r) => r.json())
-      .then((j) => setText(j.commentary || null))
+      .then((j) => {
+        setText(j.commentary || null);
+        setProvider(j.provider || null);
+      })
       .catch(() => setErr(true));
   }, [signalId]);
 
@@ -25,6 +29,9 @@ export function Commentary({ signalId }: { signalId: number }) {
           <span className="rounded-md bg-accent/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-accent">
             AI Read
           </span>
+          {provider && (
+            <span className="text-[10px] text-muted">{provider}</span>
+          )}
           {!text && <span className="text-xs text-muted">analyzing…</span>}
         </div>
         {text ? (
