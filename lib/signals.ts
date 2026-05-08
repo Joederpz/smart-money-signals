@@ -105,16 +105,11 @@ export async function detectSignals(side: "buy" | "sell" = "buy"): Promise<Signa
     wallets: { rank: number | null; pnl_30d_usd: number | null };
   };
 
-  // Quality cut: only count wallets that are top-ranked OR have high $ PnL
-  // Strict quality filter: only verified alpha wallets contribute to signals.
-  // (a wallet ranked 50 with $50k 30d PnL is still smart money)
-  // Wallets with null rank AND null pnl are excluded — they may have been
-  // imported but haven't been verified as currently profitable.
-  const qualityRows = (data as unknown as Row[]).filter((r) => {
-    const rank = r.wallets?.rank ?? 9999;
-    const pnl = r.wallets?.pnl_30d_usd ?? 0;
-    return rank <= MAX_WALLET_RANK || pnl >= MIN_WALLET_PNL_OVERRIDE;
-  });
+  // The signal IS the agreement — if 2+ tracked wallets independently buy
+  // the same token in window, that's alpha regardless of individual rank/PnL.
+  // All wallets in our DB were Birdeye-verified at import; we trust that bar.
+  // Quality gates downstream (liquidity, mcap, rug) still apply.
+  const qualityRows = data as unknown as Row[]; // no per-wallet filter
 
   const freshCutoff = Date.now() - FRESH_MINUTES * 60 * 1000;
 
@@ -412,12 +407,9 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
       continue;
     }
 
-    // Quality gate: require at least one buyer in the top 40 wallets
-    const hasTopBuyer = c.buyer_ranks.some((r) => r <= 40);
-    if (!hasTopBuyer) {
-      console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} no top-40 wallet in buyers (ranks: ${c.buyer_ranks.join(",")})`);
-      continue;
-    }
+    // No buyer-rank gate: agreement of 2+ tracked wallets is itself the signal.
+    // Per-wallet quality was vetted at import (Birdeye gainers-losers leaderboards);
+    // independent agreement on a token is what we're trying to surface.
 
     const { data, error } = await sb
       .from("signals")
