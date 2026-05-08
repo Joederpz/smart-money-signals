@@ -6,16 +6,22 @@ import { QuickActions } from "./QuickActions";
 import { InfoTip } from "./Tooltip";
 
 function MiniBuyButton({ tokenAddress, sym }: { tokenAddress: string; sym: string }) {
+  // Smart routing: pump tokens go to Pump.fun (works pre-graduation),
+  // everything else goes to Axiom (handles bonding curves AND DEX-listed tokens).
+  const isPump = tokenAddress.toLowerCase().endsWith("pump");
+  const route = isPump
+    ? { url: `https://pump.fun/coin/${tokenAddress}`, label: "🚀 Buy", title: `Buy $${sym} on Pump.fun` }
+    : { url: `https://axiom.trade/meme/${tokenAddress}`, label: "⚡ Buy", title: `Buy $${sym} on Axiom` };
   return (
     <a
-      href={`https://jup.ag/swap/SOL-${tokenAddress}`}
+      href={route.url}
       target="_blank"
       rel="noreferrer"
       onClick={(e) => e.stopPropagation()}
-      title={`Buy $${sym} on Jupiter`}
+      title={route.title}
       className="inline-flex items-center gap-1 rounded-md bg-gradient-to-r from-green to-accent2 px-2.5 py-1 text-[11px] font-bold text-bg hover:opacity-90"
     >
-      Buy
+      {route.label}
     </a>
   );
 }

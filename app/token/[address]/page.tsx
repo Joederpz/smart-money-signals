@@ -7,7 +7,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { PriceChart } from "@/components/PriceChart";
 import { Commentary } from "@/components/Commentary";
 import { Rotation } from "@/components/Rotation";
-import { TradeLinks } from "@/components/TradeLinks";
+import { TradeLinks, PrimaryBuyButton } from "@/components/TradeLinks";
 
 export const revalidate = 60;
 
@@ -224,6 +224,9 @@ export default async function TokenPage({ params }: { params: Promise<{ address:
 
         <div className="mt-6">
           <div className="mb-2 text-xs uppercase tracking-wider text-muted">Trade now</div>
+          <div className="mb-3">
+            <PrimaryBuyButton tokenAddress={address} symbol={meta?.symbol} />
+          </div>
           <TradeLinks tokenAddress={address} />
         </div>
         <div className="mt-4 flex flex-wrap gap-2 text-xs">
