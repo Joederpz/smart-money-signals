@@ -210,12 +210,12 @@ export async function detectEliteSignals(): Promise<SignalCandidate[]> {
       const row = rows.find((r) => r.wallet === w);
       return row?.wallets.rank || 9999;
     }));
-    // Volume floor scales by rank tier: deeper ranks need more conviction
+    // Volume floor — minimum to be a meaningful position, scaled by rank tier
     const volFloor =
-      minRank <= 5 ? 200 :
-      minRank <= 15 ? 400 :
-      minRank <= 25 ? 600 :
-      800;
+      minRank <= 5 ? 100 :
+      minRank <= 15 ? 200 :
+      minRank <= 25 ? 300 :
+      400;
     if (combined_volume_usd < volFloor) continue;
 
     const buyer_ranks = buyers.map((w) => {
