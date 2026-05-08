@@ -132,6 +132,13 @@ export async function detectSignals(side: "buy" | "sell" = "buy"): Promise<Signa
     if (!hasFreshTrade) continue;
 
     const combined_volume_usd = rows.reduce((s, r) => s + (r.volume_usd || 0), 0);
+
+    // Dust filter: reject clusters where avg volume per wallet is under $50
+    // (catches bot/dust trades like the $21/wallet $Apple exit that was noise).
+    // Real conviction trades are >$100 even from low-rank wallets.
+    const avgVolPerWallet = combined_volume_usd / buyers.length;
+    if (avgVolPerWallet < 50) continue;
+
     const first_buy_time = new Date(rows[0].block_time);
     const buyer_ranks = buyers.map((w) => {
       const row = rows.find((r) => r.wallet === w);
@@ -360,6 +367,22 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
       .limit(1);
     if (dup && dup.length) {
       console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} dedup (recent signal exists)`);
+      continue;
+    }
+
+    // Race-condition guard: also reject if ANY signal (any kind) for this
+    // token was inserted in last 60 seconds. Catches concurrent invocations
+    // (poll-wallets chain + scheduled cron firing simultaneously) where
+    // both pass the 6h dedup before either inserts.
+    const raceWindow = new Date(Date.now() - 60 * 1000).toISOString();
+    const { data: raceDup } = await sb
+      .from("signals")
+      .select("id")
+      .eq("token_address", c.token_address)
+      .gte("detected_at", raceWindow)
+      .limit(1);
+    if (raceDup && raceDup.length) {
+      console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} race-window (signal in last 60s)`);
       continue;
     }
 
