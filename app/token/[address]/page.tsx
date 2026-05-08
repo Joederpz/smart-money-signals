@@ -179,6 +179,17 @@ export default async function TokenPage({ params }: { params: Promise<{ address:
 
   if (!meta && signals.length === 0) notFound();
 
+  // Resolve canonical symbol — Birdeye's safeTokenOverview synthesizes
+  // address-slice fallbacks (e.g. "3Uit" for "3UitvHHB...pump") when a
+  // token isn't indexed yet. Prefer a real symbol from any prior signal,
+  // then real Birdeye meta, then null. We never display the fallback.
+  const isAddressSlice = (sym: string | undefined) =>
+    !!sym && address.toLowerCase().startsWith(sym.toLowerCase()) && sym.length <= 8;
+  const signalSym = signals.find((s: any) => s.token_symbol && !isAddressSlice(s.token_symbol))?.token_symbol;
+  const signalName = signals.find((s: any) => s.token_name)?.token_name;
+  const realSymbol = signalSym || (isAddressSlice(meta?.symbol) ? null : meta?.symbol) || null;
+  const realName = signalName || meta?.name || "";
+
   // Risk + AI summary
   const mintAuthActive = !!(security?.mintAuthority);
   const freezeAuthActive = !!(security?.freezeAuthority);
@@ -194,8 +205,8 @@ export default async function TokenPage({ params }: { params: Promise<{ address:
 
   const aiSummary = await Promise.race([
     getTokenAiSummary({
-      symbol: meta?.symbol || address.slice(0, 6),
-      name: meta?.name || "",
+      symbol: realSymbol || address.slice(0, 6),
+      name: realName,
       liquidity: meta?.liquidity,
       marketCap: meta?.marketCap,
       v24hUSD: meta?.v24hUSD,
@@ -210,8 +221,8 @@ export default async function TokenPage({ params }: { params: Promise<{ address:
     new Promise<string>(r => setTimeout(() => r(""), 4000))
   ]);
 
-  const sym = meta?.symbol || address.slice(0, 6);
-  const name = meta?.name || "";
+  const sym = realSymbol || "Token";
+  const name = realName;
   const price = meta?.price;
   const change = meta?.priceChange24hPercent;
 
@@ -221,7 +232,11 @@ export default async function TokenPage({ params }: { params: Promise<{ address:
         <div className="flex items-start justify-between gap-6">
           <div>
             <div className="flex items-baseline gap-3">
-              <h1 className="text-3xl font-bold">${sym}</h1>
+              {realSymbol ? (
+                <h1 className="text-3xl font-bold">${sym}</h1>
+              ) : (
+                <h1 className="text-3xl font-bold text-muted">Untracked Token</h1>
+              )}
               {name && <span className="text-muted">{name}</span>}
             </div>
             <div className="mt-1 font-mono text-xs text-muted">{address}</div>
