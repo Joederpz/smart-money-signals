@@ -265,9 +265,11 @@ export default async function Home({
             </span>
           </h1>
           <p className="mt-4 max-w-2xl text-base text-muted md:text-lg">
-            Real-time alpha from Solana&apos;s top-PnL wallets. We fire a signal the moment 2+ of them
-            independently buy the same token — every alert ships with{" "}
-            <span className="text-accent">AI-generated commentary</span> and one-click buy buttons.
+            Real-time alpha from Solana&apos;s top-PnL wallets. We fire two types of signals:
+            {" "}
+            <strong className="text-text">cluster alerts</strong> when 2+ alpha wallets independently buy the same token,
+            and <strong className="text-text">elite single-wallet alerts</strong> when a top-tier trader makes a conviction buy alone.
+            Every alert ships with <span className="text-accent">AI commentary</span> and one-click buy buttons.
             Powered by{" "}
             <a className="text-accent2 hover:underline" href="https://bds.birdeye.so">
               Birdeye Data

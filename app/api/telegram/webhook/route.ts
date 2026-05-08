@@ -111,7 +111,7 @@ export async function POST(req: NextRequest) {
         chatId,
         [
           "🧠 <b>Smart Money Signals</b>",
-          "Real-time Solana alpha. We fire an alert the moment 2+ elite wallets independently buy the same token.",
+          "Real-time Solana alpha. Two signal types: <b>cluster alerts</b> (2+ alpha wallets agree) and <b>elite single-wallet alerts</b> (1 top-tier trader makes a conviction buy). Every alert is clearly labeled.",
           "",
           "✅ <b>You're subscribed</b> — I'll DM you every new signal with one-click buy links.",
           "",
