@@ -121,7 +121,10 @@ export async function GET(req: NextRequest) {
     } catch {}
     try {
       const { items } = await newTokens(15, 1000);
-      for (const t of items) if (t.address) { candidateAddrs.add(t.address); symMap[t.address] = t.symbol; }
+      for (const t of items) if (t.address) {
+        candidateAddrs.add(t.address);
+        if (t.symbol) symMap[t.address] = t.symbol;
+      }
     } catch {}
 
     let bdAdded = 0;
