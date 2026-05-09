@@ -59,9 +59,9 @@ export default async function CaseStudyPage() {
           📖 Case studies · real signals · real on-chain data
         </div>
         <h1 className="text-3xl font-bold tracking-tight md:text-4xl">
-          Two real signals.{" "}
-          <span className="bg-gradient-to-r from-green to-accent2 bg-clip-text text-transparent">
-            Two different stories.
+          Three real signals.{" "}
+          <span className="bg-gradient-to-r from-green via-accent2 to-cyan-300 bg-clip-text text-transparent">
+            Three different stories.
           </span>
         </h1>
         <p className="mt-3 max-w-2xl text-muted">
