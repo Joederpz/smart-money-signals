@@ -28,27 +28,42 @@ export async function POST(req: NextRequest) {
 
   const body = await req.json().catch(() => ({}));
   const dryRun = body.dryRun !== false;
+  const ids: number[] | null = Array.isArray(body.ids) ? body.ids : null;
 
   const sb = adminClient();
 
-  const { data: snapData } = await sb
-    .from("app_state")
-    .select("value")
-    .eq("key", "holder_snapshots")
-    .maybeSingle();
-  const snaps = (snapData?.value as Record<string, any>) || {};
+  let stale: any[] = [];
 
-  const { data: grads } = await sb
-    .from("signals")
-    .select("id, token_symbol, token_address, detected_at")
-    .eq("kind", "graduation");
+  if (ids) {
+    // Direct ID-list mode: delete specifically these graduation signals.
+    const { data } = await sb
+      .from("signals")
+      .select("id, token_symbol, token_address, detected_at")
+      .in("id", ids)
+      .eq("kind", "graduation");
+    stale = data || [];
+  } else {
+    // Heuristic mode: graduations on tokens whose snapshot is OLDER than 48h
+    // (i.e., the snapshot pre-existed the fresh-snapshot gate; not a fresh graduation).
+    const { data: snapData } = await sb
+      .from("app_state")
+      .select("value")
+      .eq("key", "holder_snapshots")
+      .maybeSingle();
+    const snaps = (snapData?.value as Record<string, any>) || {};
 
-  const STALE_MS = 48 * 60 * 60 * 1000;
-  const stale = (grads || []).filter((g: any) => {
-    const snap = snaps[g.token_address];
-    if (!snap?.ts) return true; // no snapshot = pre-fresh-gate fire = stale
-    return Date.now() - new Date(snap.ts).getTime() >= STALE_MS;
-  });
+    const { data: grads } = await sb
+      .from("signals")
+      .select("id, token_symbol, token_address, detected_at")
+      .eq("kind", "graduation");
+
+    const STALE_MS = 48 * 60 * 60 * 1000;
+    stale = (grads || []).filter((g: any) => {
+      const snap = snaps[g.token_address];
+      if (!snap?.ts) return true;
+      return Date.now() - new Date(snap.ts).getTime() >= STALE_MS;
+    });
+  }
 
   if (dryRun) {
     return NextResponse.json({
@@ -64,13 +79,13 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  const ids = stale.map((g: any) => g.id);
-  if (!ids.length) return NextResponse.json({ ok: true, deleted: 0 });
+  const delIds = stale.map((g: any) => g.id);
+  if (!delIds.length) return NextResponse.json({ ok: true, deleted: 0 });
 
   // Also remove related rows from posts to avoid orphan FK refs
-  await sb.from("posts").delete().in("signal_id", ids);
-  const { error } = await sb.from("signals").delete().in("id", ids);
+  await sb.from("posts").delete().in("signal_id", delIds);
+  const { error } = await sb.from("signals").delete().in("id", delIds);
   if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
 
-  return NextResponse.json({ ok: true, deleted: ids.length, ids });
+  return NextResponse.json({ ok: true, deleted: delIds.length, ids: delIds });
 }
