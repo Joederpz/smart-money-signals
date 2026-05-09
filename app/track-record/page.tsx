@@ -23,6 +23,7 @@ export const metadata = {
 type Sig = {
   id: number;
   token_symbol: string | null;
+  token_address: string | null;
   score: number;
   pnl_pct: number | null;
   pnl_1h_pct: number | null;
@@ -41,7 +42,7 @@ async function loadAll(days: number): Promise<Sig[]> {
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
   const { data } = await sb
     .from("signals")
-    .select("id, token_symbol, score, pnl_pct, pnl_1h_pct, pnl_6h_pct, pnl_24h_pct, peak_pct, detected_at, buyer_count, kind, combined_volume_usd")
+    .select("id, token_symbol, token_address, score, pnl_pct, pnl_1h_pct, pnl_6h_pct, pnl_24h_pct, peak_pct, detected_at, buyer_count, kind, combined_volume_usd")
     .gte("detected_at", since)
     .order("detected_at", { ascending: true })
     .limit(2000); // hard ceiling — protects render time as signals table grows
