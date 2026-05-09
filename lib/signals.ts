@@ -889,6 +889,31 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
       meta = await safeTokenOverview(c.token_address).catch(() => null);
     }
 
+    // DexScreener fallback for liq/mcap/price when Birdeye is missing data —
+    // tracks pump.fun bonding curves and Raydium pools faster than Birdeye for
+    // fresh mints. Also fills gaps when Birdeye has the token but holder/price
+    // aren't populated yet.
+    if (!meta || meta.liquidity == null || meta.marketCap == null) {
+      try {
+        const { dexScreenerStats } = await import("./dexscreener");
+        const dex = await dexScreenerStats(c.token_address);
+        if (dex) {
+          meta = {
+            symbol: meta?.symbol || dex.symbol || c.token_symbol,
+            name: meta?.name || c.token_name,
+            decimals: meta?.decimals ?? 6,
+            address: c.token_address,
+            liquidity: meta?.liquidity ?? dex.liquidity,
+            marketCap: meta?.marketCap ?? dex.marketCap,
+            v24hUSD: meta?.v24hUSD ?? dex.v24hUSD,
+            priceChange24hPercent: meta?.priceChange24hPercent ?? dex.priceChange24hPercent,
+            price: meta?.price ?? dex.priceUsd,
+            holder: meta?.holder
+          };
+        }
+      } catch {}
+    }
+
     // Require meta to persist — for cluster/elite/bleed signals, we need
     // symbol+liq+mcap to verify the token isn't garbage. STEALTH is the
     // exception: it fires on fresh pump.fun mints Birdeye doesn't index yet,
