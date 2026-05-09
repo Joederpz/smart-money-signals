@@ -80,7 +80,7 @@ export async function POST(req: NextRequest) {
   };
 
   const tradesByToken = new Map<string, Trade[]>();
-  for (const t of (trades || []) as Trade[]) {
+  for (const t of (trades || []) as unknown as Trade[]) {
     const arr = tradesByToken.get(t.token_address) || [];
     arr.push(t);
     tradesByToken.set(t.token_address, arr);
