@@ -44,11 +44,31 @@ export default async function CaseStudyPage() {
   // - TROLLUDI: cluster-buy (multi-wallet) — shows escalation arc
   // - COPE: elite single-wallet (rank #2 caught it solo, score 100)
   // - HATCHER: stealth accumulation — Sprint 3 first fire on Token Holder Chart API
-  const [trolludi, cope, hatcher] = await Promise.all([
+  const [trolludi, cope, hatcher, stealthMoonshots] = await Promise.all([
     loadSignals(["TROLLUDI"]).then((sigs) => sigs.filter((s) => s.kind === "buy")),
     loadSignals(["COPE"]).then((sigs) => sigs.filter((s) => s.kind === "buy")),
-    loadSignals(["HATCHER"]).then((sigs) => sigs.filter((s) => s.kind === "stealth"))
+    loadSignals(["HATCHER"]).then((sigs) => sigs.filter((s) => s.kind === "stealth")),
+    loadSignals(["UFO", "ALPHA", "Lani", "DELL", "ALIEN BOY"]).then((sigs) =>
+      sigs.filter((s) => s.kind === "stealth")
+    )
   ]);
+  // Build the moonshot list: pick best return per token, sort desc
+  const moonshotByToken = new Map<string, any>();
+  for (const s of stealthMoonshots) {
+    const ret = s.peak_pct ?? s.pnl_pct ?? s.meta?.priceChange24h ?? null;
+    if (ret == null) continue;
+    const sym = s.token_symbol || "?";
+    const cur = moonshotByToken.get(sym);
+    if (!cur || ret > (cur.peak_pct ?? cur.pnl_pct ?? cur.meta?.priceChange24h ?? 0)) {
+      moonshotByToken.set(sym, s);
+    }
+  }
+  const moonshots = [...moonshotByToken.values()].sort((a, b) => {
+    const ra = a.peak_pct ?? a.pnl_pct ?? a.meta?.priceChange24h ?? 0;
+    const rb = b.peak_pct ?? b.pnl_pct ?? b.meta?.priceChange24h ?? 0;
+    return rb - ra;
+  });
+  const ufo = moonshots.find((s) => s.token_symbol === "UFO");
 
   return (
     <div className="space-y-8">
@@ -59,9 +79,9 @@ export default async function CaseStudyPage() {
           📖 Case studies · real signals · real on-chain data
         </div>
         <h1 className="text-3xl font-bold tracking-tight md:text-4xl">
-          Three real signals.{" "}
+          Four real signals.{" "}
           <span className="bg-gradient-to-r from-green via-accent2 to-cyan-300 bg-clip-text text-transparent">
-            Three different stories.
+            Four different stories.
           </span>
         </h1>
         <p className="mt-3 max-w-2xl text-muted">
@@ -80,6 +100,9 @@ export default async function CaseStudyPage() {
           </a>
           <a href="#hatcher" className="rounded-md border border-cyan-400/40 bg-cyan-400/10 px-4 py-2 font-medium text-cyan-300 hover:bg-cyan-400/20">
             ↓ 🦅 Stealth: $HATCHER (first fire)
+          </a>
+          <a href="#ufo" className="rounded-md border-2 border-purple-400/50 bg-purple-400/10 px-4 py-2 font-medium text-purple-300 hover:bg-purple-400/20">
+            ↓ 🌙 Stealth ROI: $UFO +1864%
           </a>
         </div>
       </div>
@@ -453,6 +476,154 @@ export default async function CaseStudyPage() {
           </Link>
         </div>
       </div>
+
+      {/* UFO + STEALTH MOONSHOTS — proves stealth signals print real ROI */}
+      {ufo && (
+        <div
+          id="ufo"
+          className="glass glow relative overflow-hidden rounded-2xl border-2 border-purple-400/40 p-6"
+        >
+          <div
+            className="pointer-events-none absolute inset-0 opacity-40"
+            style={{
+              background:
+                "radial-gradient(700px 350px at 50% 0%, rgba(168,85,247,0.3), transparent), radial-gradient(500px 250px at 80% 100%, rgba(34,197,94,0.2), transparent)"
+            }}
+          />
+          <div className="relative">
+            <div className="text-[10px] uppercase tracking-wider text-purple-300">
+              🌙 Sprint 3 case study · stealth ROI · the moonshots
+            </div>
+            <h2 className="mt-1 text-2xl font-bold tracking-tight md:text-3xl">
+              $UFO:{" "}
+              <span className="bg-gradient-to-r from-purple-300 via-accent2 to-green bg-clip-text text-transparent">
+                +1,864% after stealth caught it
+              </span>
+            </h2>
+            <p className="mt-2 max-w-3xl text-sm text-muted">
+              The whole point of stealth: catch tokens BEFORE they pump.{" "}
+              <strong className="text-text">$UFO</strong> stealth signal fired with only{" "}
+              <strong className="text-text">+6% holder growth</strong> — small accumulation, easy to miss
+              for any human watching the order book. Twenty-four hours later, price was up{" "}
+              <strong className="text-green">+1,864%</strong>. Holder data is leading data.
+            </p>
+
+            {/* Hero stats for UFO */}
+            <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-4">
+              <div className="rounded-xl border-2 border-purple-400/50 bg-purple-400/10 p-4 text-center">
+                <div className="text-3xl font-extrabold text-purple-300 md:text-4xl">
+                  +{Math.round(
+                    ufo.peak_pct ?? ufo.pnl_pct ?? ufo.meta?.priceChange24h ?? 0
+                  )}%
+                </div>
+                <div className="mt-1 text-[10px] font-semibold uppercase tracking-widest text-purple-200/80">
+                  24h price after signal
+                </div>
+              </div>
+              <div className="rounded-xl border border-cyan-400/40 bg-cyan-400/5 p-4 text-center">
+                <div className="text-3xl font-extrabold text-cyan-300 md:text-4xl">
+                  +{Math.round(ufo.meta?.stealthGrowthPct ?? 0)}%
+                </div>
+                <div className="mt-1 text-[10px] font-semibold uppercase tracking-widest text-cyan-200/80">
+                  Holder growth at signal
+                </div>
+              </div>
+              <div className="rounded-xl border border-border bg-panel/40 p-4 text-center">
+                <div className="text-3xl font-extrabold text-text md:text-4xl">
+                  {Math.round(ufo.score)}
+                </div>
+                <div className="mt-1 text-[10px] font-semibold uppercase tracking-widest text-muted">
+                  Stealth score
+                </div>
+              </div>
+              <div className="rounded-xl border border-border bg-panel/40 p-4 text-center">
+                <div className="text-3xl font-extrabold text-text md:text-4xl">
+                  {ufo.meta?.marketCap
+                    ? `$${(ufo.meta.marketCap / 1000).toFixed(0)}K`
+                    : "—"}
+                </div>
+                <div className="mt-1 text-[10px] font-semibold uppercase tracking-widest text-muted">
+                  Mcap at signal
+                </div>
+              </div>
+            </div>
+
+            {/* The moonshot list */}
+            {moonshots.length > 1 && (
+              <div className="mt-6">
+                <div className="mb-3 flex items-center gap-2">
+                  <span className="text-sm font-bold text-green">🏆 Other stealth moonshots from the same week</span>
+                </div>
+                <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-4">
+                  {moonshots
+                    .filter((s) => s.token_symbol !== "UFO")
+                    .map((s) => {
+                      const ret =
+                        s.peak_pct ?? s.pnl_pct ?? s.meta?.priceChange24h ?? 0;
+                      const grow = s.meta?.stealthGrowthPct ?? null;
+                      return (
+                        <Link
+                          key={s.id}
+                          href={`/signal/${s.id}`}
+                          className="rounded-xl border border-green/30 bg-green/5 p-3 transition-colors hover:border-green/60"
+                        >
+                          <div className="flex items-baseline justify-between">
+                            <div className="text-base font-bold">
+                              ${s.token_symbol}
+                            </div>
+                            <div className="font-mono text-xl font-extrabold text-green">
+                              +{Math.round(ret)}%
+                            </div>
+                          </div>
+                          <div className="mt-1 text-[10px] text-muted">
+                            {grow != null
+                              ? `+${Math.round(grow)}% holders at signal`
+                              : "stealth detected"}
+                          </div>
+                        </Link>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
+
+            {/* Why it matters */}
+            <div className="mt-5 rounded-xl border border-border bg-panel/40 p-4 text-sm">
+              <div className="text-xs font-semibold uppercase tracking-widest text-muted">
+                Why this works
+              </div>
+              <p className="mt-2 text-sm text-muted">
+                Smart wallets are slow to enter brand-new pump.fun mints — no track record yet,
+                no Birdeye index. Holders move first. By querying Birdeye&apos;s Token Holder Chart
+                API on every fresh mint we discover via Helius, we surface the accumulation
+                pattern <em>before</em> traders can. That&apos;s how a +6% holder bump on $UFO
+                turned into a +1,864% price chart 24 hours later.
+              </p>
+            </div>
+
+            <div className="mt-5 flex flex-wrap gap-3 text-sm">
+              <Link
+                href={`/signal/${ufo.id}`}
+                className="rounded-md border border-purple-400/50 bg-purple-400/10 px-4 py-2 font-medium text-purple-300 hover:bg-purple-400/20"
+              >
+                View $UFO live signal →
+              </Link>
+              <Link
+                href={ufo.token_address ? `/token/${ufo.token_address}` : "#"}
+                className="rounded-md border border-border bg-panel/60 px-4 py-2 hover:border-purple-400"
+              >
+                View token page
+              </Link>
+              <Link
+                href="/track-record#stealth"
+                className="rounded-md border border-border bg-panel/60 px-4 py-2 hover:border-purple-400"
+              >
+                Full stealth track record
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* CTAs */}
       <div className="glass rounded-2xl p-6 text-center">
