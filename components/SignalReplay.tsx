@@ -23,7 +23,20 @@ export function SignalReplay({
   priceAtSignal: number | null;
 }) {
   if (!candles.length) {
-    return <div className="py-12 text-center text-sm text-muted">No price data available.</div>;
+    // Most common case: token isn't on Birdeye yet (fresh pump.fun mint
+    // pre-graduation). Birdeye starts indexing OHLCV once the token
+    // migrates to a DEX (Raydium) with real liquidity.
+    return (
+      <div className="flex flex-col items-center gap-2 py-12 text-center">
+        <div className="text-[10px] uppercase tracking-widest text-muted">Price chart pending</div>
+        <div className="text-2xl font-semibold text-muted/80">—</div>
+        <div className="max-w-sm text-xs text-muted">
+          Token isn&apos;t indexed by Birdeye yet — typical for pre-graduation pump.fun mints.
+          Price candles populate once the token migrates to a DEX with real liquidity (graduation event).
+          Holder accumulation below is the leading indicator until then.
+        </div>
+      </div>
+    );
   }
   const data = candles.map((c) => ({ t: c.unixTime * 1000, c: c.c }));
 
