@@ -109,7 +109,26 @@ async function getStealthSpotlight() {
     .gte("detected_at", since)
     .order("score", { ascending: false })
     .limit(1);
-  if (data && data.length) return data[0] as any;
+  if (data && data.length) {
+    const sig = data[0] as any;
+    // If liq/mcap are missing (fresh pump.fun token Birdeye hadn't indexed
+    // when the signal was persisted), live-fetch DexScreener as a fallback
+    // so the spotlight card renders real numbers instead of '—'.
+    if (sig.token_address && (sig.meta?.liquidity == null || sig.meta?.marketCap == null)) {
+      const { dexScreenerStats } = await import("@/lib/dexscreener");
+      const dex = await dexScreenerStats(sig.token_address);
+      if (dex) {
+        sig.meta = {
+          ...(sig.meta || {}),
+          liquidity: sig.meta?.liquidity ?? dex.liquidity,
+          marketCap: sig.meta?.marketCap ?? dex.marketCap,
+          v24hUSD: sig.meta?.v24hUSD ?? dex.v24hUSD,
+          priceChange24h: sig.meta?.priceChange24h ?? dex.priceChange24hPercent
+        };
+      }
+    }
+    return sig;
+  }
   // Fallback: first-ever stealth (canonical Sprint 3 reference)
   const { data: first } = await sb
     .from("signals")

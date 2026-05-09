@@ -10,6 +10,7 @@
  */
 import { adminClient } from "./db";
 import { safeTokenOverview, tokenHolders, tokenPrice, trendingTokens, liveHolderCount } from "./birdeye";
+import { dexScreenerStats } from "./dexscreener";
 
 export type SignalCandidate = {
   token_address: string;
@@ -500,7 +501,7 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
     // Try Birdeye first for full meta (price/liq/mcap + holder count).
     // For brand-new pump.fun mints Birdeye returns null entirely — we still
     // want to fire stealth on those if Helius confirms holder growth.
-    const meta = await safeTokenOverview(t.addr).catch(() => null);
+    let meta = await safeTokenOverview(t.addr).catch(() => null);
     let currentHolders: number | null = null;
     if (meta && typeof meta.holder === "number" && meta.holder > 0) {
       currentHolders = meta.holder;
@@ -508,6 +509,28 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
       currentHolders = await liveHolderCount(t.addr);
     }
     if (currentHolders == null) continue;
+
+    // If Birdeye has no meta, try DexScreener for liquidity/mcap/price —
+    // it tracks pump.fun bonding curves before Birdeye indexes them.
+    // Synthesize a meta-like object so the spotlight card and signal page
+    // render real numbers instead of '—'.
+    if (!meta || (meta.liquidity == null && meta.marketCap == null)) {
+      const dex = await dexScreenerStats(t.addr);
+      if (dex) {
+        meta = {
+          ...(meta || {}),
+          symbol: meta?.symbol || dex.symbol || t.symbol || t.addr.slice(0, 4),
+          name: meta?.name || t.name || "",
+          decimals: meta?.decimals ?? 6,
+          address: t.addr,
+          liquidity: meta?.liquidity ?? dex.liquidity ?? undefined,
+          marketCap: meta?.marketCap ?? dex.marketCap ?? undefined,
+          v24hUSD: meta?.v24hUSD ?? dex.v24hUSD ?? undefined,
+          price: meta?.price ?? dex.priceUsd ?? undefined,
+          priceChange24hPercent: meta?.priceChange24hPercent ?? dex.priceChange24hPercent ?? undefined
+        } as any;
+      }
+    }
 
     const growth = currentHolders - t.oldHolders;
     const growthPct = (growth / t.oldHolders) * 100;
