@@ -165,7 +165,7 @@ export type SignalForMessage = {
   price_at_signal: number | null;
   peak_pct?: number | null;
   meta: any;
-  kind?: "buy" | "sell" | "stealth" | "graduation";
+  kind?: "buy" | "sell" | "stealth" | "graduation" | "bleed";
   id?: number;
 };
 
@@ -264,26 +264,33 @@ function buildSignalPayloadInternal(s: SignalForMessage, aiText: string | null):
   const pred = getPrediction(s);
   const isStealth = (s as any).kind === "stealth";
   const isGraduation = (s as any).kind === "graduation";
+  const isBleed = (s as any).kind === "bleed";
   const header = isExit
     ? `🔴 <b>EXIT SIGNAL · ${tierLabel} · ${Math.round(s.score)}/100</b>`
     : isGraduation
       ? `🎓 <b>GRADUATED · pump.fun → Raydium</b>`
-      : isStealth
-        ? `🦅 <b>STEALTH ACCUMULATION · ${tierLabel} · ${Math.round(s.score)}/100</b>`
-        : `🚨 <b>${tierLabel} · ${Math.round(s.score)}/100</b>`;
+      : isBleed
+        ? `🩸 <b>HOLDER BLEED · DISTRIBUTION WARNING · ${Math.round(s.score)}/100</b>`
+        : isStealth
+          ? `🦅 <b>STEALTH ACCUMULATION · ${tierLabel} · ${Math.round(s.score)}/100</b>`
+          : `🚨 <b>${tierLabel} · ${Math.round(s.score)}/100</b>`;
 
-  // Stealth signals don't have a buyer cluster — the holder growth IS the signal.
-  // Show holder growth pattern instead of buyer/volume line.
-  // Graduation signals show: bonding curve closed, $X new Raydium liq.
+  // Per-kind second-line copy:
+  //  cluster — buyer count + volume
+  //  stealth — holder growth (positive direction)
+  //  graduation — bonding curve closed + new Raydium liq
+  //  bleed — holder drop + distribution warning
   const stealthGrowth = (s.meta as any)?.stealthGrowthPct;
   const stealthOld = (s.meta as any)?.stealthOldHolders;
   const stealthNew = (s.meta as any)?.stealthCurrentHolders;
   const action = isExit ? "SOLD" : "BOUGHT";
   const volumeLine = isGraduation
     ? `🎓 Bonding curve closed · <b>${liq || "—"}</b> Raydium liquidity unlocked`
-    : isStealth
-      ? `🦅 Holders <b>${stealthOld ?? "?"} → ${stealthNew ?? "?"}</b>${typeof stealthGrowth === "number" ? ` (+${stealthGrowth.toFixed(1)}%)` : ""} · no cluster yet`
-      : `💰 ${s.buyer_count} wallet${s.buyer_count > 1 ? "s" : ""} ${action} · ${fmtUsd(s.combined_volume_usd)} combined`;
+    : isBleed
+      ? `🩸 Holders <b>${stealthOld ?? "?"} → ${stealthNew ?? "?"}</b>${typeof stealthGrowth === "number" ? ` (${stealthGrowth.toFixed(1)}%)` : ""} · distribution underway`
+      : isStealth
+        ? `🦅 Holders <b>${stealthOld ?? "?"} → ${stealthNew ?? "?"}</b>${typeof stealthGrowth === "number" ? ` (+${stealthGrowth.toFixed(1)}%)` : ""} · no cluster yet`
+        : `💰 ${s.buyer_count} wallet${s.buyer_count > 1 ? "s" : ""} ${action} · ${fmtUsd(s.combined_volume_usd)} combined`;
 
   const lines = [
     header,

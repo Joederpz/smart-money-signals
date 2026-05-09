@@ -277,10 +277,15 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
                   🎓 GRADUATED
                 </span>
               )}
+              {signal.kind === "bleed" && (
+                <span className="rounded-full border border-red-400/40 bg-red-400/15 px-2 py-0.5 text-[10px] font-bold text-red-300">
+                  🩸 BLEED
+                </span>
+              )}
             </div>
             <div className="mt-2 flex flex-wrap gap-3 text-sm text-muted">
               <span>Signal fired {formatDistanceToNow(new Date(signal.detected_at))} ago</span>
-              {signal.kind === "stealth" ? (
+              {signal.kind === "stealth" || signal.kind === "bleed" ? (
                 <>
                   <span>·</span>
                   <span>
@@ -290,8 +295,10 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
                   {signal.meta?.stealthGrowthPct != null && (
                     <>
                       <span>·</span>
-                      <span className="text-cyan-300">
-                        +{signal.meta.stealthGrowthPct.toFixed(2)}% growth
+                      <span className={signal.kind === "bleed" ? "text-red-300" : "text-cyan-300"}>
+                        {signal.meta.stealthGrowthPct >= 0 ? "+" : ""}
+                        {signal.meta.stealthGrowthPct.toFixed(2)}%{" "}
+                        {signal.kind === "bleed" ? "drop" : "growth"}
                       </span>
                     </>
                   )}

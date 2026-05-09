@@ -56,13 +56,17 @@ score          = 25·buyer + 25·volume + 50·recency  (clamped 0–100)`}
 
       <Section title="🦅 Sprint 3 Build — Token Holder Chart API">
         <div className="mb-4 rounded-xl border border-cyan-400/30 bg-cyan-400/5 p-5">
-          <div className="text-xs font-bold uppercase tracking-widest text-cyan-300">24-hour turnaround</div>
+          <div className="text-xs font-bold uppercase tracking-widest text-cyan-300">24-hour turnaround · two-sided alpha</div>
           <ul className="mt-3 space-y-2 text-sm">
             <li><strong className="text-cyan-300">May 7</strong> — Birdeye releases the Token Holder Chart API</li>
-            <li><strong className="text-cyan-300">May 8</strong> — we ship two new signal types built on top of it:</li>
+            <li><strong className="text-cyan-300">May 8</strong> — we ship <strong>three new signal types</strong> built on top of it:</li>
             <li className="ml-4">
-              🦅 <strong>Stealth Accumulation</strong> — fires when holders grow ≥3% in minutes while price stays flat. The
-              pattern price charts can&apos;t show. <Link href="/signal/223" className="text-cyan-300 hover:underline">First fire: $HATCHER #223</Link>.
+              🦅 <strong>Stealth Accumulation</strong> — fires when holders grow ≥3% in minutes while price stays flat.
+              The pattern price charts can&apos;t show. <Link href="/signal/223" className="text-cyan-300 hover:underline">First fire: $HATCHER #223</Link>.
+            </li>
+            <li className="ml-4">
+              🩸 <strong>Holder Bleed</strong> — the inverse pattern. Fires when holders distribute ≥3% while price still holds — the early rug-warning that price charts confirm too late.
+              Same data feed, opposite use case. <strong className="text-red-300">Two-sided alpha from one API.</strong>
             </li>
             <li className="ml-4">
               🎓 <strong>Pump.fun → Raydium Graduation</strong> — detects when a fresh pump.fun mint we just discovered crosses the bonding-curve threshold and unlocks DEX trading.

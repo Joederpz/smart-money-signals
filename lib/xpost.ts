@@ -146,7 +146,7 @@ export function formatXSignal(s: {
   combined_volume_usd: number;
   peak_pct?: number | null;
   meta?: any;
-  kind?: "buy" | "sell" | "stealth" | "graduation";
+  kind?: "buy" | "sell" | "stealth" | "graduation" | "bleed";
 }): string {
   const sym = s.token_symbol || s.token_address.slice(0, 6);
   const tier = tierLabel(s.score);

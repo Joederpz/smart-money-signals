@@ -389,10 +389,11 @@ export default async function Home({
           </h1>
           <p className="mt-4 max-w-2xl text-base text-muted md:text-lg">
             Birdeye shipped the <strong className="text-cyan-300">Token Holder Chart API</strong> on May 7.
-            We shipped <strong className="text-cyan-300">stealth accumulation detection</strong> on top of it on May 8 — the live
-            pattern that price charts can&apos;t show. Plus the originals: <strong className="text-text">cluster alerts</strong>{" "}
-            (2+ elite wallets co-buy) and <strong className="text-text">elite single-wallet</strong> alerts.
-            Every signal ships with <span className="text-accent">Grok-4 commentary</span> and one-click buys.
+            We shipped two new signal types on top of it on May 8 —{" "}
+            <strong className="text-cyan-300">🦅 stealth accumulation</strong> (holders rising, price flat)
+            and <strong className="text-red-300">🩸 holder bleed</strong> (holders distributing, price holds — the rug-warning pattern).
+            Plus the originals: <strong className="text-text">cluster</strong> +{" "}
+            <strong className="text-text">elite single-wallet</strong>. AI-narrated, one-click buys.
           </p>
           <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
             <Hero label="Signals · 24h" value={stats.signals24h.toString()} />

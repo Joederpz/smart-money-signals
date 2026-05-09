@@ -215,6 +215,30 @@ export function SignalCard({ s }: { s: Signal }) {
             <Stat label="Liquidity" value={liq} />
             <Stat label="Mkt Cap" value={mcap} />
           </>
+        ) : s.kind === "bleed" ? (
+          <>
+            <Stat
+              label="Drop"
+              value={
+                s.meta?.stealthGrowthPct != null
+                  ? `${Number(s.meta.stealthGrowthPct).toFixed(1)}%`
+                  : "—"
+              }
+              sub="holders"
+              highlight
+            />
+            <Stat
+              label="Holders"
+              value={
+                s.meta?.stealthOldHolders != null && s.meta?.stealthCurrentHolders != null
+                  ? `${s.meta.stealthOldHolders} → ${s.meta.stealthCurrentHolders}`
+                  : "—"
+              }
+              sub="distributing"
+            />
+            <Stat label="Liquidity" value={liq} />
+            <Stat label="Mkt Cap" value={mcap} />
+          </>
         ) : s.kind === "graduation" ? (
           <>
             <Stat label="Status" value="🎓 GRAD" sub="pump → ray" highlight />

@@ -548,6 +548,100 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
 }
 
 /**
+ * Holder BLEED detector — the inverse stealth pattern.
+ *
+ * Stealth catches holders accumulating BEFORE price moves up (bullish leading).
+ * Bleed catches holders distributing BEFORE price moves down (bearish leading).
+ *
+ * Why this matters: rugs and slow distributions show up in holder counts
+ * minutes-to-hours before the price chart confirms. Insiders dumping coins
+ * lower the holder count (multiple wallets exit) while the AMM price hasn't
+ * caught up yet because liquidity is still propping it up.
+ *
+ * Same Birdeye Token Holder Chart API, opposite use case. Two-sided alpha
+ * from one data feed.
+ *
+ * Detection: holder count dropped >= BLEED_DROP_PCT (default 3%) since the
+ * pool snapshot, AND the token still has meaningful liquidity/mcap (so we
+ * aren't firing on dust), AND we haven't already fired bleed on this token
+ * in the last 6h.
+ */
+export async function detectHolderBleed(): Promise<SignalCandidate[]> {
+  const BLEED_DROP_PCT = parseFloat(process.env.BLEED_DROP_PCT || "3");
+  const MIN_AGE_MIN = 5;
+  const MIN_LIQ = parseFloat(process.env.BLEED_MIN_LIQUIDITY || "10000");
+  const MIN_MCAP = parseFloat(process.env.BLEED_MIN_MARKETCAP || "50000");
+  const MAX_PER_RUN = parseInt(process.env.BLEED_MAX_PER_RUN || "20");
+
+  const sb = adminClient();
+  const { data: snapData } = await sb
+    .from("app_state")
+    .select("value")
+    .eq("key", "holder_snapshots")
+    .maybeSingle();
+  const snaps = (snapData?.value as Record<string, any>) || {};
+
+  // Skip tokens that already had a bleed signal fire in the last 6h
+  const recentCutoff = new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString();
+  const { data: recentBleeds } = await sb
+    .from("signals")
+    .select("token_address")
+    .eq("kind", "bleed")
+    .gte("detected_at", recentCutoff);
+  const alreadyFired = new Set((recentBleeds || []).map((r: any) => r.token_address));
+
+  // Build candidate list: tokens where snapshot is old enough AND has a holder count
+  type Candidate = { addr: string; symbol: string | null; oldHolders: number; oldAt: string };
+  const candidatesPre: Candidate[] = [];
+  for (const [addr, snap] of Object.entries(snaps) as any) {
+    if (alreadyFired.has(addr)) continue;
+    if (!snap?.ts || typeof snap.holders !== "number" || snap.holders <= 0) continue;
+    const ageMin = (Date.now() - new Date(snap.ts).getTime()) / 60000;
+    if (ageMin < MIN_AGE_MIN) continue;
+    candidatesPre.push({ addr, symbol: snap.symbol || null, oldHolders: snap.holders, oldAt: snap.ts });
+  }
+  if (!candidatesPre.length) return [];
+
+  const candidates: SignalCandidate[] = [];
+  for (const c of candidatesPre.slice(0, MAX_PER_RUN)) {
+    const meta = await safeTokenOverview(c.addr).catch(() => null);
+    if (!meta || typeof meta.holder !== "number" || meta.holder <= 0) continue;
+    const currentHolders = meta.holder;
+
+    const drop = c.oldHolders - currentHolders;
+    const dropPct = (drop / c.oldHolders) * 100;
+    if (dropPct < BLEED_DROP_PCT) continue;
+
+    // Only on tokens with real liquidity — bleed on a dead token isn't news.
+    if ((meta.liquidity ?? 0) < MIN_LIQ) continue;
+    if ((meta.marketCap ?? 0) < MIN_MCAP) continue;
+
+    // The growth_pct field is reused as the (negative) drop pct — UI rendering
+    // can branch on kind="bleed" to label correctly.
+    candidates.push({
+      token_address: c.addr,
+      token_symbol: meta.symbol || c.symbol,
+      token_name: meta.name || null,
+      buyers: [],
+      buyer_count: 0,
+      combined_volume_usd: 0,
+      first_buy_time: new Date(),
+      buyer_ranks: [],
+      growth_pct: -dropPct, // negative = bleed
+      old_holder_count: c.oldHolders,
+      current_holder_count: currentHolders,
+      old_signal_at: c.oldAt
+    });
+
+    console.log(
+      `[bleed] ${meta.symbol || c.addr.slice(0, 8)} holders ${c.oldHolders} → ${currentHolders} (-${dropPct.toFixed(1)}%) | liq=$${meta.liquidity?.toFixed(0)} mcap=$${meta.marketCap?.toFixed(0)}`
+    );
+  }
+
+  return candidates;
+}
+
+/**
  * Pump.fun → Raydium GRADUATION detector.
  *
  * On Solana memecoin world, "graduation" = a pump.fun bonding-curve token
@@ -647,7 +741,7 @@ export function scoreSignal(c: SignalCandidate): number {
   return Math.max(0, Math.min(100, raw));
 }
 
-export async function persistSignals(candidates: SignalCandidate[], side: "buy" | "sell" | "stealth" | "graduation" = "buy") {
+export async function persistSignals(candidates: SignalCandidate[], side: "buy" | "sell" | "stealth" | "graduation" | "bleed" = "buy") {
   const sb = adminClient();
   const inserted: number[] = [];
   const minScore = parseFloat(process.env.SIGNAL_MIN_SCORE || "35");
@@ -673,8 +767,10 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
       ? Math.max(0, Math.min(95, 50 + (c.growth_pct || 0)))
       : side === "graduation"
         ? 80 // graduation is a binary event — always high-conviction
-        : scoreSignal(c);
-    const threshold = side === "stealth" ? stealthMinScore : side === "graduation" ? 0 : minScore;
+        : side === "bleed"
+          ? Math.max(0, Math.min(95, 50 + Math.abs(c.growth_pct || 0))) // bleed score scales with drop magnitude
+          : scoreSignal(c);
+    const threshold = side === "stealth" ? stealthMinScore : side === "graduation" ? 0 : side === "bleed" ? 51 : minScore;
     if (score < threshold) {
       console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} score=${score.toFixed(1)} < threshold=${threshold} (kind=${kind})`);
       continue;

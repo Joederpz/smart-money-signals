@@ -27,7 +27,7 @@ export type CommentaryInput = {
   holderDelta24h?: number | null;
   holderDeltaPct24h?: number | null;
   // For stealth-accumulation signals — pattern is "holders rising, price flat"
-  kind?: "buy" | "sell" | "stealth" | "graduation";
+  kind?: "buy" | "sell" | "stealth" | "graduation" | "bleed";
   stealthGrowthPct?: number | null;
   stealthOldHolders?: number | null;
   stealthCurrentHolders?: number | null;

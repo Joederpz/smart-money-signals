@@ -7,7 +7,7 @@ type Filters = {
   risk: "all" | "safe" | "caution" | "risky";
   age: "1h" | "6h" | "24h" | "7d" | "all";
   sort: "recent" | "score" | "pnl" | "buyers";
-  kind: "all" | "buy" | "sell" | "stealth" | "graduation";
+  kind: "all" | "buy" | "sell" | "stealth" | "graduation" | "bleed";
 };
 
 const DEFAULTS: Filters = { minScore: 0, risk: "all", age: "all", sort: "recent", kind: "all" };
@@ -43,6 +43,7 @@ export function SignalFilters() {
     { v: "all", label: "all" },
     { v: "buy", label: "🚨 cluster" },
     { v: "stealth", label: "🦅 stealth" },
+    { v: "bleed", label: "🩸 bleed" },
     { v: "graduation", label: "🎓 grad" },
     { v: "sell", label: "🔴 exit" }
   ];

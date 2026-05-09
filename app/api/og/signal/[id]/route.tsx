@@ -37,35 +37,42 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const peakPct = s?.peak_pct as number | null;
   const isStealth = s?.kind === "stealth";
   const isGraduation = s?.kind === "graduation";
+  const isBleed = s?.kind === "bleed";
   const stealthGrowth = s?.meta?.stealthGrowthPct as number | undefined;
   const stealthOldH = s?.meta?.stealthOldHolders as number | undefined;
   const stealthNewH = s?.meta?.stealthCurrentHolders as number | undefined;
   // Distinctive accents per kind so they stand out on social shares.
-  const scoreColor = isGraduation
-    ? "#a855f7" // purple
-    : isStealth
-      ? "#22d3ee" // cyan
-      : score >= 80
-        ? "#22c55e"
-        : score >= 60
-          ? "#f59e0b"
-          : "#22d3ee";
-  const tierLabel = isGraduation
-    ? "🎓 GRADUATED"
-    : isStealth
-      ? "🦅 STEALTH"
-      : score >= 80
-        ? "CONVICTION"
-        : score >= 60
-          ? "STRONG"
-          : score >= 40
-            ? "MONITOR"
-            : "WATCH";
-  const headerLabel = isGraduation
-    ? "· PUMP.FUN → RAYDIUM"
-    : isStealth
-      ? "· HOLDER ACCUMULATION"
-      : "· SMART MONEY SIGNAL";
+  const scoreColor = isBleed
+    ? "#ef4444" // red
+    : isGraduation
+      ? "#a855f7" // purple
+      : isStealth
+        ? "#22d3ee" // cyan
+        : score >= 80
+          ? "#22c55e"
+          : score >= 60
+            ? "#f59e0b"
+            : "#22d3ee";
+  const tierLabel = isBleed
+    ? "🩸 BLEED"
+    : isGraduation
+      ? "🎓 GRADUATED"
+      : isStealth
+        ? "🦅 STEALTH"
+        : score >= 80
+          ? "CONVICTION"
+          : score >= 60
+            ? "STRONG"
+            : score >= 40
+              ? "MONITOR"
+              : "WATCH";
+  const headerLabel = isBleed
+    ? "· DISTRIBUTION WARNING"
+    : isGraduation
+      ? "· PUMP.FUN → RAYDIUM"
+      : isStealth
+        ? "· HOLDER ACCUMULATION"
+        : "· SMART MONEY SIGNAL";
 
   return new ImageResponse(
     (
@@ -184,7 +191,25 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
         </div>
 
         <div style={{ display: "flex", gap: 20, marginTop: 60 }}>
-          {isGraduation ? (
+          {isBleed ? (
+            <>
+              <Stat
+                label="HOLDERS"
+                value={
+                  stealthOldH != null && stealthNewH != null
+                    ? `${stealthOldH.toLocaleString()} → ${stealthNewH.toLocaleString()}`
+                    : "—"
+                }
+              />
+              <Stat
+                label="DROP"
+                value={stealthGrowth != null ? `${stealthGrowth.toFixed(1)}%` : "—"}
+                color="#ef4444"
+              />
+              <Stat label="LIQUIDITY" value={liq} />
+              <Stat label="MARKET CAP" value={mcap} />
+            </>
+          ) : isGraduation ? (
             <>
               <Stat label="LIQUIDITY" value={liq} color="#a855f7" />
               <Stat label="MARKET CAP" value={mcap} />
@@ -236,11 +261,13 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
           }}
         >
           <div style={{ display: "flex" }}>
-            {isGraduation
-              ? `Bonding curve closed · 85 SOL moved to Raydium · powered by @birdeye_data`
-              : isStealth
-                ? `Holders accumulating quietly while price stays flat · @birdeye_data Holder Chart API`
-                : `${buyers} top-PnL Solana wallets accumulated · powered by @birdeye_data`}
+            {isBleed
+              ? `Holders distributing while price holds · the inverse pattern · @birdeye_data Holder Chart API`
+              : isGraduation
+                ? `Bonding curve closed · 85 SOL moved to Raydium · powered by @birdeye_data`
+                : isStealth
+                  ? `Holders accumulating quietly while price stays flat · @birdeye_data Holder Chart API`
+                  : `${buyers} top-PnL Solana wallets accumulated · powered by @birdeye_data`}
           </div>
           <div style={{ display: "flex", color: "#22d3ee" }}>smart-money-sol.vercel.app</div>
         </div>

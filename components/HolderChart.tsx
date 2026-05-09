@@ -22,6 +22,23 @@ export function HolderChart({ data, signalAt }: { data: Point[]; signalAt?: numb
       </div>
     );
   }
+  // With only 1 data point, Recharts draws a flat line that looks broken.
+  // Render the single reading as a stat card with explainer instead.
+  if (data.length === 1) {
+    const p = data[0];
+    return (
+      <div className="flex h-64 flex-col items-center justify-center gap-2 text-center">
+        <div className="text-[10px] uppercase tracking-widest text-muted">First holder reading</div>
+        <div className="text-4xl font-bold text-cyan-300">{p.holders.toLocaleString()}</div>
+        <div className="text-xs text-muted">
+          Captured {Math.round((Date.now() - p.t) / 60000)} min ago
+        </div>
+        <div className="mt-2 max-w-xs text-[11px] text-muted">
+          More chart points appear as <code>refresh-pool</code> cron snapshots roll in (every 30 min).
+        </div>
+      </div>
+    );
+  }
   const min = Math.min(...data.map((d) => d.holders));
   const max = Math.max(...data.map((d) => d.holders));
   const yPad = Math.max(1, Math.round((max - min) * 0.1));
