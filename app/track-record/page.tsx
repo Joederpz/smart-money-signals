@@ -180,18 +180,32 @@ export default async function TrackRecordPage({
     )
   ].filter((k) => k.total > 0);
 
-  // ── Peak-based stats ────────────────────────────────────────────────────────
-  const withPeak = buys.filter((s) => s.peak_pct != null || s.pnl_pct != null);
-  const peakVals = withPeak.map((s) => s.peak_pct ?? s.pnl_pct ?? 0);
+  // ── Peak-based stats — combine cluster (peak_pct) + stealth (DexScreener
+  // priceChange24h fallback) so the hero/TP-table reflects every signal
+  // type the system fires, not just the ones Birdeye tracks. Without this
+  // the hero shows "+231% \$GOBALIEN" even though stealth caught \$UFO at +1864%.
+  type WithPeakEntry = Sig & { _peak: number };
+  const withPeakBuys: WithPeakEntry[] = buys
+    .filter((s) => s.peak_pct != null || s.pnl_pct != null)
+    .map((s) => ({ ...s, _peak: s.peak_pct ?? s.pnl_pct ?? 0 }));
+  const withPeakStealth: WithPeakEntry[] = signals
+    .filter((s) => s.kind === "stealth" && !isNoiseSymbol(s.token_symbol))
+    .map((s) => {
+      const ret = s.peak_pct ?? s.pnl_pct ?? s.meta?.priceChange24h ?? null;
+      return ret != null ? ({ ...s, _peak: ret } as WithPeakEntry) : null;
+    })
+    .filter((e): e is WithPeakEntry => e != null);
+  const withPeak: WithPeakEntry[] = [...withPeakBuys, ...withPeakStealth];
+  const peakVals = withPeak.map((s) => s._peak);
   const peakHitRate = peakVals.length ? Math.round((peakVals.filter((v) => v > 0).length / peakVals.length) * 100) : null;
   const avgPeak = peakVals.length ? peakVals.reduce((a, b) => a + b, 0) / peakVals.length : null;
   const bestPeak = peakVals.length ? Math.max(...peakVals) : null;
-  const bestSig = withPeak.find((s) => (s.peak_pct ?? s.pnl_pct ?? 0) === bestPeak);
+  const bestSig = withPeak.find((s) => s._peak === bestPeak);
 
   // ── Take-profit threshold table — the strongest visual ─────────────────────
   const thresholds = [10, 20, 30, 50, 75, 100, 150, 200];
   const tpTable = thresholds.map((tp) => {
-    const reached = withPeak.filter((s) => (s.peak_pct ?? s.pnl_pct ?? 0) >= tp).length;
+    const reached = withPeak.filter((s) => s._peak >= tp).length;
     const pct = withPeak.length ? Math.round((reached / withPeak.length) * 100) : 0;
     return { tp, reached, pct };
   });
