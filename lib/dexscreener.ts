@@ -24,7 +24,7 @@ export async function dexScreenerStats(address: string): Promise<DexScreenerStat
   try {
     const res = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${address}`, {
       headers: { accept: "application/json" },
-      next: { revalidate: 60 } // 60s cache — pump.fun tokens move fast, but not minute-by-minute
+      next: { revalidate: 180 } // 3 min cache — pump.fun tokens move fast, but signal-page renders share the cache
     });
     if (!res.ok) return null;
     const j = (await res.json()) as { pairs?: any[] };

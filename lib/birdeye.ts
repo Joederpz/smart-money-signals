@@ -18,20 +18,22 @@ function key(): string {
 
 const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// Data-cache TTL by endpoint shape. Token meta/OHLCV/trending all move slowly
-// at the macro level — caching for 5 min instead of 30s cuts Birdeye CU spend
-// ~10× without making the dashboard feel stale (price/liq numbers don't shift
-// meaningfully in 5 min for the tokens we track). Trades/wallet history use
-// short TTLs because those drive signal detection.
+// Data-cache TTL by endpoint shape. Aggressive caching so Birdeye CU budget
+// lasts longer — token meta/OHLCV/security barely move on a 30-min scale,
+// and signal pages don't need second-by-second freshness. Trades/wallet
+// history are the only paths that need fresh data (they drive detection).
+//
+// Cache strategy is per-URL via Next.js fetch cache, so the same address +
+// params across different page renders share the cached response.
 function cacheTtl(path: string): number {
-  if (path.startsWith("/defi/token_overview")) return 300;          // 5 min
-  if (path.startsWith("/defi/ohlcv")) return 300;                   // 5 min
-  if (path.startsWith("/defi/token_trending")) return 180;          // 3 min
-  if (path.startsWith("/defi/token_security")) return 3600;         // 1 hr (rarely changes)
-  if (path.startsWith("/defi/v3/token/holder")) return 300;         // 5 min
-  if (path.startsWith("/defi/price")) return 30;                    // 30 s (used in hot signal paths)
-  if (path.startsWith("/trader/")) return 30;                       // 30 s (wallet trades — drive detection)
-  return 60;                                                        // default 1 min
+  if (path.startsWith("/defi/token_overview")) return 1800;         // 30 min (price/liq stable enough)
+  if (path.startsWith("/defi/ohlcv")) return 1800;                  // 30 min (chart doesn't need 5-min refresh)
+  if (path.startsWith("/defi/token_trending")) return 600;          // 10 min (trending list is slow-moving)
+  if (path.startsWith("/defi/token_security")) return 86400;        // 24 hr (security chars rarely change)
+  if (path.startsWith("/defi/v3/token/holder")) return 600;         // 10 min (top-holder concentration)
+  if (path.startsWith("/defi/price")) return 60;                    // 1 min (was 30s — hot signal paths)
+  if (path.startsWith("/trader/")) return 30;                       // 30 s (wallet trades — drive detection, kept fresh)
+  return 120;                                                       // default 2 min
 }
 
 async function get<T>(
