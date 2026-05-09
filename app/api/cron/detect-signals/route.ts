@@ -37,6 +37,60 @@ export async function GET(req: NextRequest) {
   );
   console.log(`[detect-signals] cross-val bypass set: ${stealthAddrs.size} active stealth tokens`);
 
+  // CREDIT-EXHAUSTION HEARTBEAT: if poll-wallets has been stale for >2h
+  // (Birdeye CU likely exhausted), fire a one-time admin alert so we know
+  // immediately instead of finding out from a stale dashboard hours later.
+  // Throttled to once per 6h via app_state.last_cu_alert_at.
+  try {
+    const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const { data: lastTradeRow } = await sbEarly
+      .from("trades")
+      .select("block_time")
+      .gte("block_time", since24h)
+      .order("block_time", { ascending: false })
+      .limit(1);
+    const lastTradeAt = lastTradeRow?.[0]?.block_time;
+    const lastTradeMinAgo = lastTradeAt
+      ? Math.floor((Date.now() - new Date(lastTradeAt).getTime()) / 60000)
+      : 9999;
+
+    if (lastTradeMinAgo > 120) {
+      const { data: alertFlag } = await sbEarly
+        .from("app_state")
+        .select("value")
+        .eq("key", "last_cu_alert_at")
+        .maybeSingle();
+      const lastAlertAt = (alertFlag?.value as any)?.at as string | undefined;
+      const minsSinceLastAlert = lastAlertAt
+        ? Math.floor((Date.now() - new Date(lastAlertAt).getTime()) / 60000)
+        : 9999;
+
+      if (minsSinceLastAlert > 360) {
+        // Send heartbeat / credit-exhaustion alert
+        const alertText = [
+          `⚠️ <b>Birdeye credits likely exhausted</b>`,
+          ``,
+          `No new trades ingested in <b>${lastTradeMinAgo} min</b>. Poll-wallets is hitting the trader endpoint but getting empty/error responses.`,
+          ``,
+          `<b>Action:</b> rotate <code>BIRDEYE_API_KEY</code> in Vercel env, then redeploy.`,
+          ``,
+          `Daily CU resets at midnight UTC.`,
+          ``,
+          `Health: <a href="https://smart-money-sol.vercel.app/api/health">/api/health</a>`,
+        ].join("\n");
+
+        const sent = await tgBroadcast({ text: alertText });
+        console.log(`[detect-signals] ⚠️ CU exhaustion alert → ${sent} chats (lastTrade ${lastTradeMinAgo}m ago)`);
+        await sbEarly.from("app_state").upsert({
+          key: "last_cu_alert_at",
+          value: { at: new Date().toISOString(), lastTradeMinAgo, sent_to: sent }
+        });
+      }
+    }
+  } catch (e: any) {
+    console.log(`[detect-signals] CU alert check failed: ${e.message}`);
+  }
+
   // Detect clusters, elite single-wallet, sells, trending, stealth, graduations, AND holder bleed in parallel
   const [buyCandidates, sellCandidates, trendingCandidates, eliteCandidates, stealthCandidates, graduationCandidates, bleedCandidates] = await Promise.all([
     detectSignals("buy", stealthAddrs),
