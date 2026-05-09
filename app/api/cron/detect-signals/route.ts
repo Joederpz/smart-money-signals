@@ -5,7 +5,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { detectSignals, detectTrendingSignals, detectEliteSignals, detectStealthAccumulation, detectGraduations, detectHolderBleed, persistSignals, scoreSignal } from "@/lib/signals";
 import { adminClient } from "@/lib/db";
-import { tgBroadcast, buildSignalPayloadWithAi, buildFirstStealthCelebration } from "@/lib/telegram";
+import { tgBroadcast, buildSignalPayloadWithAi, buildFirstStealthCelebration, buildStealthExitAlert } from "@/lib/telegram";
 import { xPost, xPostThread, formatXSignal, formatXFirstStealthThread } from "@/lib/xpost";
 import { discordBroadcast, formatDiscordEmbed } from "@/lib/discord";
 
@@ -102,6 +102,18 @@ export async function GET(req: NextRequest) {
   const { data: watches } = await sb.from("watchlist").select("chat_id, token_address");
 
   for (const s of newSigs || []) {
+    // STEALTH EXIT composite alert: when a bleed fires on a token that already
+    // has an active stealth signal, prepend a special "stealth exit" message
+    // before the regular bleed alert. Symmetric to the cross-validation entry
+    // pattern (stealth → cluster) — "stealth caught entry, bleed signals exit".
+    if ((s as any).kind === "bleed" && stealthAddrs.has((s as any).token_address)) {
+      const exitPayload = buildStealthExitAlert(s as any);
+      const exitSent = await tgBroadcast(exitPayload);
+      console.log(`[detect-signals] 🚨🦅 STEALTH EXIT alert ${(s as any).token_symbol} → ${exitSent} chats`);
+      // Brief pause so the exit alert renders before the bleed signal card
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+
     // FIRST STEALTH SIGNAL EVER — broadcast a one-time celebration to Telegram
     // BEFORE the regular alert. Gated by app_state.first_stealth_telegram_at
     // so it only fires once across the whole product lifetime.

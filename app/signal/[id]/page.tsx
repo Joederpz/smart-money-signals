@@ -7,6 +7,7 @@ import { Commentary } from "@/components/Commentary";
 import { TradeLinks, PrimaryBuyButton } from "@/components/TradeLinks";
 import { ShareSignalButton } from "@/components/ShareSignalButton";
 import { HolderChart } from "@/components/HolderChart";
+import { LivePriceTracker } from "@/components/LivePriceTracker";
 import { assessRisk, tierColor, tierLabel } from "@/lib/risk";
 import { formatDistanceToNow } from "date-fns";
 
@@ -340,6 +341,19 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
             </div>
           </div>
         </div>
+
+        {/* Live price tracker — shows current DexScreener price + return vs entry,
+            polled every 30s. Especially valuable for stealth signals on pump.fun
+            tokens where Birdeye doesn't index price (so peak_pct never lands). */}
+        {(signal.kind === "stealth" || signal.kind === "buy" || signal.kind === "sell" || signal.kind === "bleed") && signal.token_address && (
+          <div className="mt-4 border-t border-border pt-4">
+            <LivePriceTracker
+              address={signal.token_address}
+              priceAtSignal={signal.price_at_signal}
+              symbol={signal.token_symbol}
+            />
+          </div>
+        )}
 
         {/* Token stats row */}
         {meta && (

@@ -384,6 +384,41 @@ export function formatSignalMessage(s: SignalForMessage): string {
  * detect-signals gates this on app_state.first_stealth_telegram_at so it
  * only ever broadcasts once.
  */
+/**
+ * Stealth-exit composite alert: fired when a bleed signal hits a token that
+ * already had a stealth signal fire. Symmetric to the cross-validation entry
+ * pattern — instead of "stealth predicted, cluster confirmed (BUY)", it's
+ * "stealth caught the entry, bleed is signaling the exit (SELL/take profit)."
+ */
+export function buildStealthExitAlert(s: SignalForMessage): TgPayload {
+  const sym = s.token_symbol || s.token_address.slice(0, 6);
+  const dropPct = (s.meta as any)?.stealthGrowthPct; // bleed stores drop magnitude in stealthGrowthPct
+  const oldH = (s.meta as any)?.stealthOldHolders;
+  const newH = (s.meta as any)?.stealthCurrentHolders;
+  const signalUrl = s.id
+    ? `https://smart-money-sol.vercel.app/signal/${s.id}`
+    : `https://smart-money-sol.vercel.app`;
+
+  const dropLine =
+    typeof oldH === "number" && typeof newH === "number"
+      ? `Holders just dropped <b>${oldH} → ${newH}</b>${typeof dropPct === "number" ? ` (<b>${dropPct.toFixed(1)}%</b>)` : ""} — community is fleeing.`
+      : `Holders are bleeding out fast.`;
+
+  const text = [
+    `🚨🦅 <b>STEALTH EXIT — $${sym}</b>`,
+    ``,
+    `Earlier we caught $${sym} on stealth accumulation (holders rising, price flat). Now bleed is firing — the symmetric exit signal.`,
+    ``,
+    dropLine,
+    ``,
+    `<b>If you took the entry, this is your cue to consider exiting.</b>`,
+    ``,
+    `🔗 <a href="${signalUrl}">View bleed signal</a>  ·  <a href="https://smart-money-sol.vercel.app/?kind=stealth">All stealth</a>`,
+  ].join("\n");
+
+  return { text };
+}
+
 export function buildFirstStealthCelebration(s: SignalForMessage): TgPayload {
   const sym = s.token_symbol || s.token_address.slice(0, 6);
   const oldH = (s.meta as any)?.stealthOldHolders;
