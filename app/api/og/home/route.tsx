@@ -166,7 +166,7 @@ export async function GET() {
           <Stat value={signals7d.toString()} label="Signals · 7d" />
           <Stat
             value={bestPeak != null ? `+${Math.round(bestPeak)}%` : "—"}
-            label="Best call (peak)"
+            label={bestSymbol ? `Best peak · $${bestSymbol}` : "Best peak caught"}
             color="#22c55e"
           />
         </div>

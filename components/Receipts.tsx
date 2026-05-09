@@ -40,14 +40,14 @@ export function Receipts({ stats }: { stats: ReceiptStats }) {
           hint="signals that went positive"
         />
         <Tile
-          label="Best call (peak)"
+          label="Best peak caught"
           value={
             stats.best_pct != null
               ? `+${stats.best_pct.toFixed(0)}%`
               : "—"
           }
           accent="text-green"
-          hint={stats.best_symbol ? `$${stats.best_symbol}` : ""}
+          hint={stats.best_symbol ? `$${stats.best_symbol} · peak after signal` : "highest peak after signal"}
         />
       </div>
     </div>
