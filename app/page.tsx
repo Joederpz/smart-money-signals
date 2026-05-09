@@ -125,6 +125,76 @@ async function getStealthSpotlight() {
  * production) — the historical Sprint 3 reference point, separate from
  * whatever's currently spotlighted.
  */
+/**
+ * Cross-validation patterns: tokens where multiple signal kinds fired in
+ * sequence, proving the system works as designed.
+ *
+ *   stealth → cluster: stealth detector caught accumulation BEFORE smart
+ *                      money's cluster confirmed it. Killer Sprint 3 proof
+ *                      ("we predicted what smart money would later do").
+ *
+ *   cluster → stealth: smart money bought, organic holders kept accumulating
+ *                      after. Validates that the cluster signal was correct
+ *                      ("smart money's call was right; the network agreed").
+ *
+ *   cluster → sell:    full entry-and-exit cycle by tracked wallets. Proven
+ *                      track-record story.
+ */
+async function getCrossValidations() {
+  const sb = publicClient();
+  if (!sb) return { stealthToCluster: [], clusterToStealth: [] };
+  // Pull a wide window — patterns happen across hours/days
+  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const { data } = await sb
+    .from("signals")
+    .select("id, kind, token_address, token_symbol, detected_at, score, meta")
+    .gte("detected_at", since)
+    .order("detected_at", { ascending: true });
+  if (!data) return { stealthToCluster: [], clusterToStealth: [] };
+
+  const byToken: Record<string, any[]> = {};
+  for (const s of data as any[]) {
+    if (!s.token_address) continue;
+    (byToken[s.token_address] = byToken[s.token_address] || []).push(s);
+  }
+
+  type Pair = { stealth: any; cluster: any; leadMinutes: number };
+  const stealthToCluster: Pair[] = [];
+  const clusterToStealth: Pair[] = [];
+
+  for (const sigs of Object.values(byToken)) {
+    if (sigs.length < 2) continue;
+    const stealthSigs = sigs.filter((s: any) => s.kind === "stealth");
+    const clusterSigs = sigs.filter((s: any) => s.kind === "buy" && (s.buyer_count || 0) >= 2);
+    if (!stealthSigs.length || !clusterSigs.length) continue;
+
+    // stealth → cluster: earliest stealth precedes any later cluster
+    const earliestStealth = stealthSigs[0];
+    for (const c of clusterSigs) {
+      if (c.detected_at > earliestStealth.detected_at) {
+        const lead = (new Date(c.detected_at).getTime() - new Date(earliestStealth.detected_at).getTime()) / 60000;
+        stealthToCluster.push({ stealth: earliestStealth, cluster: c, leadMinutes: lead });
+        break;
+      }
+    }
+    // cluster → stealth: earliest cluster precedes any later stealth
+    const earliestCluster = clusterSigs[0];
+    for (const s of stealthSigs) {
+      if (s.detected_at > earliestCluster.detected_at) {
+        const lead = (new Date(s.detected_at).getTime() - new Date(earliestCluster.detected_at).getTime()) / 60000;
+        clusterToStealth.push({ stealth: s, cluster: earliestCluster, leadMinutes: lead });
+        break;
+      }
+    }
+  }
+
+  // Most recent + best first
+  stealthToCluster.sort((a, b) => b.cluster.detected_at.localeCompare(a.cluster.detected_at));
+  clusterToStealth.sort((a, b) => b.stealth.detected_at.localeCompare(a.stealth.detected_at));
+
+  return { stealthToCluster: stealthToCluster.slice(0, 3), clusterToStealth: clusterToStealth.slice(0, 3) };
+}
+
 async function getFirstStealth() {
   const sb = publicClient();
   if (!sb) return null;
@@ -376,13 +446,14 @@ export default async function Home({
   searchParams: Promise<Record<string, string>>;
 }) {
   const sp = await searchParams;
-  const [allSignals, stats, receipts, ticker, stealthSpotlight, firstStealth] = await Promise.all([
+  const [allSignals, stats, receipts, ticker, stealthSpotlight, firstStealth, crossValidation] = await Promise.all([
     getRecentSignals(),
     getStats(),
     getReceiptStats(),
     getTickerItems(),
     getStealthSpotlight(),
-    getFirstStealth()
+    getFirstStealth(),
+    getCrossValidations()
   ]);
   const signals = applyFilters(allSignals as any, new URLSearchParams(sp as any));
   const live = signals.filter((s: any) => Date.now() - new Date(s.detected_at).getTime() < 6 * 60 * 60 * 1000);
@@ -618,6 +689,81 @@ export default async function Home({
           )}
         </div>
       </section>
+
+      {/* Cross-validation: shows when our different signal kinds confirm
+          each other on the same token. The killer Sprint 3 narrative is
+          stealth → cluster (we predicted what smart money would later do).
+          Until that fires organically, we surface cluster → stealth (smart
+          money's call validated by ongoing organic accumulation) as the
+          companion proof. Section auto-hides when no patterns exist. */}
+      {(crossValidation.stealthToCluster.length > 0 || crossValidation.clusterToStealth.length > 0) && (
+        <section className="glass relative overflow-hidden rounded-2xl border border-cyan-400/20 p-6">
+          <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-cyan-300">
+            <span>🔗</span>
+            <span>Cross-confirmed signals</span>
+            <span className="ml-2 rounded-full border border-cyan-400/30 bg-cyan-400/10 px-2 py-0.5 text-[9px] font-medium normal-case tracking-wider text-muted">
+              two signal kinds agree
+            </span>
+          </div>
+          <p className="mt-2 max-w-3xl text-sm text-muted">
+            Same token, different signal kinds in sequence — the system validating itself.
+            Stealth signals followed by smart-money clusters mean our holder-data detector predicted
+            what wallet-tracking later confirmed.
+          </p>
+
+          {/* Stealth → Cluster (the killer pattern) */}
+          {crossValidation.stealthToCluster.length > 0 && (
+            <div className="mt-4">
+              <div className="mb-2 text-xs font-semibold text-cyan-300">
+                🦅 → 🚨 Stealth predicted, cluster confirmed
+              </div>
+              <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">
+                {crossValidation.stealthToCluster.map((p, i) => (
+                  <Link
+                    key={i}
+                    href={`/signal/${p.cluster.id}`}
+                    className="rounded-xl border border-cyan-400/30 bg-panel/40 p-3 text-sm transition-colors hover:border-cyan-400/60"
+                  >
+                    <div className="font-semibold">${p.cluster.token_symbol || "TOKEN"}</div>
+                    <div className="mt-1 text-xs text-muted">
+                      🦅 stealth #{p.stealth.id} → 🚨 cluster #{p.cluster.id}
+                    </div>
+                    <div className="text-xs text-cyan-300">
+                      Lead time: {p.leadMinutes < 60 ? `${Math.round(p.leadMinutes)}m` : `${(p.leadMinutes / 60).toFixed(1)}h`}
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Cluster → Stealth (companion pattern) */}
+          {crossValidation.clusterToStealth.length > 0 && (
+            <div className="mt-4">
+              <div className="mb-2 text-xs font-semibold text-accent">
+                🚨 → 🦅 Cluster fired, holders kept accumulating
+              </div>
+              <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">
+                {crossValidation.clusterToStealth.map((p, i) => (
+                  <Link
+                    key={i}
+                    href={`/signal/${p.stealth.id}`}
+                    className="rounded-xl border border-accent/30 bg-panel/40 p-3 text-sm transition-colors hover:border-accent/60"
+                  >
+                    <div className="font-semibold">${p.stealth.token_symbol || p.cluster.token_symbol || "TOKEN"}</div>
+                    <div className="mt-1 text-xs text-muted">
+                      🚨 cluster #{p.cluster.id} → 🦅 stealth #{p.stealth.id}
+                    </div>
+                    <div className="text-xs text-accent">
+                      Confirmed after {p.leadMinutes < 60 ? `${Math.round(p.leadMinutes)}m` : `${(p.leadMinutes / 60).toFixed(1)}h`}
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Compact live-counter strip — proves the product is real and running */}
       <section className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-xl border border-border bg-panel/30 px-5 py-3 text-sm">
