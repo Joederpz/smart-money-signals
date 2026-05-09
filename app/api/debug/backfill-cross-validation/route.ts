@@ -172,22 +172,31 @@ export async function POST(req: NextRequest) {
         }
       } catch {}
 
-      const { data: ins } = await sb
+      const buyersArr = [...distinctBuyers];
+      const { data: ins, error: insErr } = await sb
         .from("signals")
         .insert({
           token_address: addr,
           token_symbol: result.symbol,
+          token_name: null,
           kind: "buy",
           score,
+          buyers: buyersArr,
           buyer_count: distinctBuyers.size,
           combined_volume_usd: combined_vol,
           detected_at: cluster_at,
+          price_at_signal: meta?.price ?? null,
+          price_now: meta?.price ?? null,
           meta
         })
         .select("id")
         .single();
 
-      if (ins?.id) result.inserted_id = ins.id;
+      if (insErr) {
+        (result as any).insert_error = insErr.message;
+      } else if (ins?.id) {
+        result.inserted_id = ins.id;
+      }
     }
 
     results.push(result);
