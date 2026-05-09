@@ -96,7 +96,7 @@ export async function POST(req: NextRequest) {
   const cmd = cmdRaw.replace(/@\w+$/, "").toLowerCase();
 
   try {
-    if (cmd === "/start" || cmd === "/help") {
+    if (cmd === "/start") {
       // Capture chat_id as a global subscriber so we can broadcast new signals
       try {
         const sb = adminClient();
@@ -111,28 +111,84 @@ export async function POST(req: NextRequest) {
         chatId,
         [
           "🧠 <b>Smart Money Signals</b>",
-          "Real-time Solana alpha. Two signal types: <b>cluster alerts</b> (2+ alpha wallets agree) and <b>elite single-wallet alerts</b> (1 top-tier trader makes a conviction buy). Every alert is clearly labeled.",
+          "Real-time Solana alpha — alerts when smart money buys, sells, or holders quietly accumulate.",
           "",
-          "✅ <b>You're subscribed</b> — I'll DM you every new signal with one-click buy links.",
+          "✅ <b>You're subscribed</b> — every signal will DM you with one-click buy links.",
           "",
-          "<b>Commands:</b>",
-          "/alpha — top signal right now (with buy links)",
-          "/top5 — top 5 signals last 24h",
-          "/stats — 7-day peak hit rate &amp; receipts",
-          "/price &lt;token&gt; — live price lookup",
-          "/risk &lt;token&gt; — rug check",
-          "/track &lt;wallet&gt; — alert when a specific wallet buys",
-          "/watch &lt;token&gt; — get notified on signals for a token",
-          "/discord &lt;url&gt; — mirror signals to your server",
-          "/mute / /unmute — pause or resume broadcasts",
+          "<b>5 signal types:</b>",
+          "🚨 CLUSTER · 👑 ELITE · 🦅 STEALTH · 🩸 BLEED · 🎓 GRADUATION",
+          "",
+          "<b>Quick commands:</b>",
+          "/alpha — top signal right now",
+          "/top5 — top 5 last 24h",
+          "/stats — 7-day track record",
+          "/help — full guide (how to read signals, score tiers, when to buy)",
+          "",
+          "<b>More:</b> /price /risk /track /watch /discord /mute",
         ].join("\n"),
         [
           [
-            { text: "📡 Join Channel", url: "https://t.me/Smart_MoneySol" },
+            { text: "📚 Full Guide", url: "https://smart-money-sol.vercel.app/guide" },
             { text: "🌐 Dashboard", url: "https://smart-money-sol.vercel.app" },
           ],
           [
             { text: "📊 Track Record", url: "https://smart-money-sol.vercel.app/track-record" },
+            { text: "📡 Channel", url: "https://t.me/Smart_MoneySol" },
+          ],
+        ]
+      );
+    } else if (cmd === "/help" || cmd === "/guide") {
+      await replyWithButtons(
+        chatId,
+        [
+          "📚 <b>Smart Money Signals — Full Guide</b>",
+          "",
+          "<b>⚡ FIVE SIGNAL TYPES</b>",
+          "",
+          "🚨 <b>CLUSTER</b> — 2+ smart wallets buy same token. Highest conviction. Bread-and-butter buy signal.",
+          "",
+          "👑 <b>ELITE</b> — A top-15 PnL wallet buys solo. High-quality wallet, smaller cluster.",
+          "",
+          "🦅 <b>STEALTH</b> — Holders growing fast (+10–200%) while price stays flat. Catches accumulation BEFORE smart money confirms. Most predictive.",
+          "",
+          "🩸 <b>BLEED</b> — Holders dumping rapidly. Exit signal / avoid.",
+          "",
+          "🎓 <b>GRADUATION</b> — pump.fun token bonded to Raydium (~$69K mcap). Lifecycle event.",
+          "",
+          "<b>📊 SCORE TIERS</b> (the X/100 number)",
+          "80–100 = 🟢 CONVICTION (strongest)",
+          "60–79 = 🟢 STRONG (worth a position)",
+          "35–59 = 🟡 MONITOR (wait for confirmation)",
+          "&lt;35 = ⚪ WATCH (too thin)",
+          "",
+          "<b>⚠️ RISK TIERS</b>",
+          "🟢 SAFE = $50k+ liquidity, no concentration",
+          "🟡 CAUTION = small bag size only",
+          "🔴 RISKY = low liq or one wallet &gt;90% (rug risk)",
+          "",
+          "<b>✅ RULE OF THUMB</b>",
+          "YES if: Cluster (2+) + Score ≥60 + SAFE/CAUTION",
+          "MAYBE if: Elite single + Score ≥60 + SAFE",
+          "NO if: MONITOR/WATCH, RISKY, or single low-rank",
+          "",
+          "<b>🔗 CROSS-VALIDATION</b> (rarest, strongest)",
+          "When stealth + cluster fire on the SAME token:",
+          "🦅 → 🚨 = stealth predicted, smart money confirmed",
+          "🚨 → 🦅 = smart money entered, holders followed",
+          "Today's hits: $UFO +1864%, $ALPHA +489%, $Aliun 15min lead",
+          "",
+          "<b>Commands:</b>",
+          "/alpha /top5 /stats /price &lt;tok&gt; /risk &lt;tok&gt;",
+          "/track &lt;wallet&gt; /watch &lt;tok&gt; /discord &lt;url&gt;",
+          "/mute /unmute",
+        ].join("\n"),
+        [
+          [
+            { text: "🌐 Dashboard", url: "https://smart-money-sol.vercel.app" },
+            { text: "📈 Track Record", url: "https://smart-money-sol.vercel.app/track-record" },
+          ],
+          [
+            { text: "🦅 Cross-validation", url: "https://smart-money-sol.vercel.app#cross-val" },
             { text: "🏆 Leaderboard", url: "https://smart-money-sol.vercel.app/leaderboard" },
           ],
         ]
