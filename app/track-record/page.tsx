@@ -203,8 +203,9 @@ export default async function TrackRecordPage({
   const bestSig = withPeak.find((s) => s._peak === bestPeak);
 
   // ── Take-profit threshold table — the strongest visual ─────────────────────
-  // Added 500%/1000% tiers so stealth moonshots like $UFO +1864% surface here.
-  const thresholds = [10, 20, 30, 50, 75, 100, 150, 200, 500, 1000];
+  // Filled to 10000% so stealth moonshots like $UFO +1864% land in the chart
+  // and the grid renders as 2 even rows of 8 (4 cols mobile × 4 rows).
+  const thresholds = [10, 20, 30, 50, 75, 100, 150, 200, 300, 500, 750, 1000, 1500, 2000, 5000, 10000];
   const tpTable = thresholds.map((tp) => {
     const reached = withPeak.filter((s) => s._peak >= tp).length;
     const pct = withPeak.length ? Math.round((reached / withPeak.length) * 100) : 0;
@@ -262,7 +263,11 @@ export default async function TrackRecordPage({
         symbol: s.token_symbol,
         t: s.detected_at,
         kind: "stealth",
-        buyers: s.buyer_count
+        // Stealth signals fire on holder accumulation, not wallet trades, so
+        // buyer_count is 0 in the DB. Use 1 here so they pass the simulator's
+        // "min buyers >= 1" slider. Conceptually: the holder pool acts as the
+        // collective "buyer" for stealth.
+        buyers: s.buyer_count > 0 ? s.buyer_count : 1
       };
     })
     .filter((x): x is NonNullable<typeof x> => x != null);
