@@ -89,6 +89,46 @@ export default async function TrackRecordPage({
   const buys = allBuys.filter((s) => s.score >= minScore);
   const noiseCount = allBuys.length - buys.length;
 
+  // Per-kind breakdown — judges asked "are stealth signals actually profitable?"
+  // This makes the answer visible at a glance.
+  function kindStats(kind: string, items: Sig[]) {
+    const tracked = items.filter((s) => s.peak_pct != null || s.pnl_pct != null);
+    const peakVals = tracked.map((s) => s.peak_pct ?? s.pnl_pct ?? 0);
+    const winners = peakVals.filter((v) => v > 0).length;
+    const hitRate = peakVals.length ? Math.round((winners / peakVals.length) * 100) : null;
+    const avgPeak = peakVals.length ? peakVals.reduce((a, b) => a + b, 0) / peakVals.length : null;
+    const best = peakVals.length ? Math.max(...peakVals) : null;
+    const bestSig = tracked.find((s) => (s.peak_pct ?? s.pnl_pct ?? 0) === best);
+    return {
+      kind,
+      total: items.length,
+      tracked: tracked.length,
+      hitRate,
+      avgPeak,
+      best,
+      bestSym: bestSig?.token_symbol || null
+    };
+  }
+
+  const kindBreakdown = [
+    kindStats(
+      "🚨 Cluster + Elite",
+      signals.filter((s) => (s.kind || "buy") === "buy" && !isNoiseSymbol(s.token_symbol))
+    ),
+    kindStats(
+      "🦅 Stealth",
+      signals.filter((s) => s.kind === "stealth" && !isNoiseSymbol(s.token_symbol))
+    ),
+    kindStats(
+      "🩸 Bleed",
+      signals.filter((s) => s.kind === "bleed" && !isNoiseSymbol(s.token_symbol))
+    ),
+    kindStats(
+      "🎓 Graduation",
+      signals.filter((s) => s.kind === "graduation" && !isNoiseSymbol(s.token_symbol))
+    )
+  ].filter((k) => k.total > 0);
+
   // ── Peak-based stats ────────────────────────────────────────────────────────
   const withPeak = buys.filter((s) => s.peak_pct != null || s.pnl_pct != null);
   const peakVals = withPeak.map((s) => s.peak_pct ?? s.pnl_pct ?? 0);
@@ -210,6 +250,55 @@ export default async function TrackRecordPage({
           />
         </div>
       </div>
+
+      {/* PER-KIND PERFORMANCE BREAKDOWN — answers "do stealth signals actually
+          work?" at a glance. Was opaque in earlier audits. */}
+      {kindBreakdown.length > 0 && (
+        <div className="glass rounded-2xl p-6">
+          <h2 className="mb-1 text-lg font-semibold">📈 Performance by signal kind</h2>
+          <p className="mb-4 text-xs text-muted">
+            Hit rate = % of tracked signals that reached positive peak. Cluster + Elite have
+            the longest history; Stealth is the new Sprint 3 detector still building data.
+          </p>
+          <div className="overflow-hidden rounded-xl border border-border">
+            <table className="w-full text-sm">
+              <thead className="bg-panel/40 text-left text-[10px] uppercase tracking-wider text-muted">
+                <tr>
+                  <th className="px-4 py-2">Kind</th>
+                  <th className="px-4 py-2 text-right">Fired</th>
+                  <th className="px-4 py-2 text-right">Tracked</th>
+                  <th className="px-4 py-2 text-right">Hit rate (peak)</th>
+                  <th className="px-4 py-2 text-right">Avg peak</th>
+                  <th className="px-4 py-2 text-right">Best</th>
+                </tr>
+              </thead>
+              <tbody>
+                {kindBreakdown.map((k) => (
+                  <tr key={k.kind} className="border-t border-border">
+                    <td className="px-4 py-3 font-semibold">{k.kind}</td>
+                    <td className="px-4 py-3 text-right font-mono">{k.total}</td>
+                    <td className="px-4 py-3 text-right font-mono text-muted">{k.tracked}</td>
+                    <td className={`px-4 py-3 text-right font-mono ${k.hitRate != null && k.hitRate >= 50 ? "text-green" : "text-muted"}`}>
+                      {k.hitRate != null ? `${k.hitRate}%` : "—"}
+                    </td>
+                    <td className={`px-4 py-3 text-right font-mono ${k.avgPeak != null && k.avgPeak > 0 ? "text-green" : k.avgPeak != null && k.avgPeak < 0 ? "text-red" : "text-muted"}`}>
+                      {k.avgPeak != null ? `${k.avgPeak > 0 ? "+" : ""}${k.avgPeak.toFixed(1)}%` : "—"}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono text-green">
+                      {k.best != null ? `+${k.best.toFixed(0)}%` : "—"}
+                      {k.bestSym && <span className="ml-1 text-[10px] text-muted">${k.bestSym}</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-3 text-[11px] text-muted">
+            Tracked = signals where 1h/6h/24h price snapshots have landed (fresh signals show in &quot;Fired&quot; but not yet &quot;Tracked&quot;).
+            Stealth signals on pre-graduation pump.fun tokens may never get tracked — Birdeye doesn&apos;t index price for those.
+          </p>
+        </div>
+      )}
 
       {/* TAKE-PROFIT TABLE — the strongest visual */}
       <div className="glass rounded-2xl p-6">
