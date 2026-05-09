@@ -14,7 +14,7 @@ async function loadStats() {
       sb.from("signals").select("*", { count: "exact", head: true }),
       // Try with snapshot columns, fall back gracefully
       sb.from("signals")
-        .select("id, token_symbol, score, pnl_pct, pnl_1h_pct, pnl_6h_pct, pnl_24h_pct, peak_pct, detected_at, buyer_count, kind")
+        .select("id, token_symbol, score, pnl_pct, pnl_1h_pct, pnl_6h_pct, pnl_24h_pct, peak_pct, detected_at, buyer_count, kind, meta")
         .order("detected_at", { ascending: false })
         .limit(500),
       sb.from("wallets").select("address, label, rank, pnl_30d_usd, win_rate, trades_30d").order("rank").limit(10)
@@ -102,6 +102,14 @@ async function loadStats() {
   const bestCalls = [...tracked].sort((a: any, b: any) => (peakOf(b) || 0) - (peakOf(a) || 0)).slice(0, 6);
   const worstCalls: any[] = []; // dropped — see below
 
+  // Best STEALTH calls — uses DexScreener priceChange24h fallback since pump.fun
+  // pre-graduation tokens don't have Birdeye peak_pct populated.
+  const stealthPeak = (s: any) => s.peak_pct ?? s.pnl_pct ?? s.meta?.priceChange24h ?? null;
+  const stealthSigs = allSigs.filter((s: any) => s.kind === "stealth" && stealthPeak(s) != null);
+  const bestStealthCalls = [...stealthSigs]
+    .sort((a: any, b: any) => (stealthPeak(b) || 0) - (stealthPeak(a) || 0))
+    .slice(0, 6);
+
   // Buy vs sell breakdown
   const buySigs = allSigs.filter((s: any) => s.kind === "buy" || !s.kind);
   const sellSigs = allSigs.filter((s: any) => s.kind === "sell");
@@ -120,6 +128,7 @@ async function loadStats() {
     hitRate24h,
     buckets,
     bestCalls,
+    bestStealthCalls,
     worstCalls,
     topWallets: topWallets || [],
     tracked: tracked.length,
@@ -210,10 +219,10 @@ export default async function StatsPage() {
           we have 50+ buy signals it becomes useful again. */}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* Best calls — peak-based */}
+        {/* Best calls — peak-based (CLUSTER + ELITE) */}
         <div className="glass rounded-2xl p-6">
-          <h2 className="mb-1 text-lg font-semibold">🏆 Best calls (peak)</h2>
-          <p className="mb-4 text-xs text-muted">Sorted by highest peak return after signal fired.</p>
+          <h2 className="mb-1 text-lg font-semibold">🏆 Best cluster calls (peak)</h2>
+          <p className="mb-4 text-xs text-muted">2+ smart-wallet buys, sorted by highest peak return.</p>
           {s.bestCalls.length === 0 ? (
             <div className="text-sm text-muted">Not enough tracked signals yet.</div>
           ) : (
@@ -237,7 +246,41 @@ export default async function StatsPage() {
           )}
         </div>
 
-        {/* Top wallets */}
+        {/* Best STEALTH calls — uses DexScreener priceChange24h fallback */}
+        <div className="glass rounded-2xl border-cyan-400/30 bg-cyan-400/5 p-6">
+          <h2 className="mb-1 text-lg font-semibold">🦅 Best stealth calls</h2>
+          <p className="mb-4 text-xs text-muted">
+            Holder accumulation caught BEFORE smart money. 24h price after signal (DexScreener).
+          </p>
+          {s.bestStealthCalls.length === 0 ? (
+            <div className="text-sm text-muted">No stealth signals tracked yet.</div>
+          ) : (
+            <ul className="space-y-2 text-sm">
+              {s.bestStealthCalls.map((c: any) => {
+                const peak = c.peak_pct ?? c.pnl_pct ?? c.meta?.priceChange24h;
+                const grow = c.meta?.stealthGrowthPct ?? null;
+                return (
+                  <li key={c.id} className="flex items-center justify-between border-b border-cyan-400/20 pb-2">
+                    <Link href={`/signal/${c.id}`} className="hover:text-cyan-300">
+                      <span className="rounded bg-panel2 px-1.5 py-0.5 font-mono text-xs text-cyan-300">{Math.round(c.score)}</span>
+                      <span className="ml-2 font-medium">${c.token_symbol || "?"}</span>
+                      {grow != null && (
+                        <span className="ml-2 text-xs text-muted">+{Math.round(grow)}% holders</span>
+                      )}
+                    </Link>
+                    <span className={`font-mono font-bold ${pnlColor(peak)}`}>
+                      🏔 {fmtPnl(peak)}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </div>
+
+      {/* Top wallets — full width row */}
+      <div className="grid grid-cols-1 gap-6">
         <div className="glass rounded-2xl p-6">
           <h2 className="mb-4 text-lg font-semibold">🧠 Top wallets</h2>
           <ul className="space-y-2 text-sm">
