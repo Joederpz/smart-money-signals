@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 
-export function OnboardingBanner() {
+export function OnboardingBanner({ walletCount }: { walletCount?: number }) {
   const [dismissed, setDismissed] = useState(true);
 
   useEffect(() => {
@@ -33,10 +33,10 @@ export function OnboardingBanner() {
         </div>
         <ol className="space-y-1.5 text-sm text-muted">
           <li>
-            <span className="font-mono text-accent2">1.</span> We track 90+ top-PnL Solana wallets every 3 minutes via Birdeye.
+            <span className="font-mono text-accent2">1.</span> We track <strong className="text-text">{walletCount && walletCount > 0 ? `${walletCount.toLocaleString()}` : "490+"}</strong> top-PnL Solana wallets via Birdeye, plus holder-data on every fresh pump.fun mint.
           </li>
           <li>
-            <span className="font-mono text-accent2">2.</span> When 2+ buy the same token in a short window, we fire a signal — scored 0–100.
+            <span className="font-mono text-accent2">2.</span> When 2+ wallets cluster-buy, or holders quietly accumulate while price stays flat, we fire a signal — scored 0–100.
           </li>
           <li>
             <span className="font-mono text-accent2">3.</span> DM <a className="text-accent2 hover:underline" href="https://t.me/PhantomEdgeSmartMoneyBot" target="_blank">@PhantomEdgeSmartMoneyBot</a> with /start for instant signal alerts, or join <a className="text-accent2 hover:underline" href="https://t.me/Smart_MoneySol" target="_blank">@Smart_MoneySol</a> for live signals.

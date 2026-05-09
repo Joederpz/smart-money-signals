@@ -203,7 +203,8 @@ export default async function TrackRecordPage({
   const bestSig = withPeak.find((s) => s._peak === bestPeak);
 
   // ── Take-profit threshold table — the strongest visual ─────────────────────
-  const thresholds = [10, 20, 30, 50, 75, 100, 150, 200];
+  // Added 500%/1000% tiers so stealth moonshots like $UFO +1864% surface here.
+  const thresholds = [10, 20, 30, 50, 75, 100, 150, 200, 500, 1000];
   const tpTable = thresholds.map((tp) => {
     const reached = withPeak.filter((s) => s._peak >= tp).length;
     const pct = withPeak.length ? Math.round((reached / withPeak.length) * 100) : 0;
@@ -236,9 +237,36 @@ export default async function TrackRecordPage({
   const lossCount = tracked.length - winCount;
 
   // ── Simulator ───────────────────────────────────────────────────────────────
-  const simSignals = buys
+  // Combine cluster (peak_pct) + stealth (DexScreener priceChange24h fallback)
+  // so the strategy backtest reflects every kind of signal the system fires.
+  const simBuys = buys
     .filter((s) => s.pnl_pct != null || s.peak_pct != null)
-    .map((s) => ({ id: s.id, score: s.score, pnl: s.peak_pct ?? s.pnl_pct!, symbol: s.token_symbol, t: s.detected_at, kind: s.kind || "buy", buyers: s.buyer_count }));
+    .map((s) => ({
+      id: s.id,
+      score: s.score,
+      pnl: s.peak_pct ?? s.pnl_pct!,
+      symbol: s.token_symbol,
+      t: s.detected_at,
+      kind: s.kind || "buy",
+      buyers: s.buyer_count
+    }));
+  const simStealth = signals
+    .filter((s) => s.kind === "stealth" && !isNoiseSymbol(s.token_symbol))
+    .map((s) => {
+      const ret = s.peak_pct ?? s.pnl_pct ?? s.meta?.priceChange24h ?? null;
+      if (ret == null) return null;
+      return {
+        id: s.id,
+        score: s.score,
+        pnl: ret,
+        symbol: s.token_symbol,
+        t: s.detected_at,
+        kind: "stealth",
+        buyers: s.buyer_count
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x != null);
+  const simSignals = [...simBuys, ...simStealth];
 
   const periodLabel = days === 7 ? "last 7 days" : days === 14 ? "last 14 days" : `last ${days} days`;
 

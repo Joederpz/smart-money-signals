@@ -1049,7 +1049,7 @@ export default async function Home({
         </div>
       </section>
 
-      <OnboardingBanner />
+      <OnboardingBanner walletCount={stats.walletCount} />
 
       <LiveSignalsBanner />
 
