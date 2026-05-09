@@ -497,13 +497,12 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
   for (const t of sortedTokens.slice(0, limit)) {
     if (recentClusterAddrs.has(t.addr)) continue;
 
+    // Try Birdeye first for full meta (price/liq/mcap + holder count).
+    // For brand-new pump.fun mints Birdeye returns null entirely — we still
+    // want to fire stealth on those if Helius confirms holder growth.
     const meta = await safeTokenOverview(t.addr).catch(() => null);
-    if (!meta) continue;
-    // Holder count: Birdeye preferred, but ~50% of fresh pump.fun mints aren't
-    // indexed yet — fall back to Helius RPC. This unlocks the population
-    // stealth detection is actually designed for.
     let currentHolders: number | null = null;
-    if (typeof meta.holder === "number" && meta.holder > 0) {
+    if (meta && typeof meta.holder === "number" && meta.holder > 0) {
       currentHolders = meta.holder;
     } else {
       currentHolders = await liveHolderCount(t.addr);
@@ -521,7 +520,9 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
 
     // Price gate: must be relatively flat. Skip tokens that already pumped — those
     // aren't stealth, they're confirmed momentum.
-    const priceChange = meta.priceChange24hPercent;
+    // Skipped entirely when meta is null (Birdeye doesn't index this fresh pump.fun
+    // token yet — we trust the holder-growth signal in absence of price data).
+    const priceChange = meta?.priceChange24hPercent;
     if (typeof priceChange === "number") {
       if (priceChange < STEALTH_PRICE_FLOOR_PCT || priceChange > STEALTH_PRICE_CEILING_PCT) continue;
     }
@@ -533,18 +534,22 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
     // CONTEST COLD-START — pump.fun bonding-curve tokens have $0 DEX liq
     // by design until graduation, so floor at 0 and use mcap as the
     // "real token" proxy. Tighten back post-contest.
-    const minLiq = parseFloat(process.env.STEALTH_MIN_LIQUIDITY || "0");
-    const minMcap = parseFloat(process.env.STEALTH_MIN_MARKETCAP || "10000");
-    if ((meta.liquidity ?? 0) < minLiq) continue;
-    if ((meta.marketCap ?? 0) < minMcap) continue;
+    // When meta is null (Birdeye doesn't have this fresh mint yet), we skip
+    // these gates — the holder-growth signal alone is the stealth pattern.
+    if (meta) {
+      const minLiq = parseFloat(process.env.STEALTH_MIN_LIQUIDITY || "0");
+      const minMcap = parseFloat(process.env.STEALTH_MIN_MARKETCAP || "10000");
+      if ((meta.liquidity ?? 0) < minLiq) continue;
+      if ((meta.marketCap ?? 0) < minMcap) continue;
+    }
 
     // Persist as a stealth candidate. We use buyer_count=0 and an empty buyers
     // array because no smart-money cluster fired — the holders themselves are
     // the signal.
     candidates.push({
       token_address: t.addr,
-      token_symbol: meta.symbol || t.symbol,
-      token_name: meta.name || t.name,
+      token_symbol: meta?.symbol || t.symbol,
+      token_name: meta?.name || t.name,
       buyers: [],
       buyer_count: 0,
       combined_volume_usd: 0,
@@ -556,7 +561,7 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
       old_signal_at: t.oldAt
     });
 
-    console.log(`[stealth] ${meta.symbol || t.addr.slice(0,8)} holders ${t.oldHolders} → ${currentHolders} (+${growthPct.toFixed(1)}%) over ${STEALTH_LOOKBACK_HOURS}h, price 24h: ${priceChange?.toFixed(1)}%`);
+    console.log(`[stealth] ${meta?.symbol || t.symbol || t.addr.slice(0,8)} holders ${t.oldHolders} → ${currentHolders} (+${growthPct.toFixed(1)}%) over ${STEALTH_LOOKBACK_HOURS}h, price 24h: ${priceChange?.toFixed(1) ?? "?"}%`);
   }
 
   return candidates;
@@ -620,10 +625,9 @@ export async function detectHolderBleed(): Promise<SignalCandidate[]> {
   const candidates: SignalCandidate[] = [];
   for (const c of candidatesPre.slice(0, MAX_PER_RUN)) {
     const meta = await safeTokenOverview(c.addr).catch(() => null);
-    if (!meta) continue;
     // Same Helius fallback as stealth — bleed needs to fire on fresh mints too.
     let currentHolders: number | null = null;
-    if (typeof meta.holder === "number" && meta.holder > 0) {
+    if (meta && typeof meta.holder === "number" && meta.holder > 0) {
       currentHolders = meta.holder;
     } else {
       currentHolders = await liveHolderCount(c.addr);
@@ -634,7 +638,10 @@ export async function detectHolderBleed(): Promise<SignalCandidate[]> {
     const dropPct = (drop / c.oldHolders) * 100;
     if (dropPct < BLEED_DROP_PCT) continue;
 
-    // Only on tokens with real liquidity — bleed on a dead token isn't news.
+    // Liq/mcap gates only when Birdeye has the token — bleed on a "dead"
+    // unindexed token is suspicious. So we DO require Birdeye meta for bleed
+    // (unlike stealth where missing meta is OK).
+    if (!meta) continue;
     if ((meta.liquidity ?? 0) < MIN_LIQ) continue;
     if ((meta.marketCap ?? 0) < MIN_MCAP) continue;
 
