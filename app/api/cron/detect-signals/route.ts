@@ -10,7 +10,7 @@ import { xPost, xPostThread, formatXSignal, formatXFirstStealthThread } from "@/
 import { discordBroadcast, formatDiscordEmbed } from "@/lib/discord";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 90;
 
 export async function GET(req: NextRequest) {
   const auth = req.headers.get("authorization");

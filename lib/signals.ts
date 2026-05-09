@@ -483,9 +483,10 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
   const recentClusterAddrs = new Set((recentClusters || []).map((r: any) => r.token_address));
 
   const candidates: SignalCandidate[] = [];
-  // Cap controls Birdeye CU spend (1 tokenOverview each). Bumped to 60 for
-  // contest cold-start so the full 54-token pool gets checked every run.
-  const limit = parseInt(process.env.STEALTH_MAX_PER_RUN || "60");
+  // Cap controls Birdeye CU spend (1 tokenOverview each). Pool is now 360+
+  // tokens. With 5-min cache most calls hit cache. 200 lets the full pool
+  // get checked without leaving fire candidates on the cutting-room floor.
+  const limit = parseInt(process.env.STEALTH_MAX_PER_RUN || "200");
   // Prioritize trending tokens, then others
   const sortedTokens = [...oldestPerToken.values()].sort((a, b) => {
     const aTrend = trendingAddresses.has(a.addr) ? 0 : 1;
@@ -512,6 +513,11 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
     const growth = currentHolders - t.oldHolders;
     const growthPct = (growth / t.oldHolders) * 100;
     if (growthPct < STEALTH_GROWTH_PCT) continue;
+    // Sanity: growth > 300% in our snapshot window is almost always a
+    // baseline-method-mismatch artifact (early baselines used a capped
+    // 20-account top-list; current count via DAS sees the full ~500 holders).
+    // Real stealth growth tops out around 50-100% in any sane window.
+    if (growthPct > 300) continue;
 
     // Price gate: must be relatively flat. Skip tokens that already pumped — those
     // aren't stealth, they're confirmed momentum.
