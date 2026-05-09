@@ -103,10 +103,12 @@ export async function GET(req: NextRequest) {
   lines.push("Cross-validation just fired 🦅");
   lines.push("");
   lines.push("Stealth predicted, wallets confirmed:");
-  for (const p of topPairs) {
+  // X allows only one cashtag per tweet — keep $ on the strongest, drop on the rest
+  topPairs.forEach((p, i) => {
     const growthStr = p.growth != null ? `+${Math.round(p.growth)}%` : "growth";
-    lines.push(`→ $${p.symbol} ${growthStr} → ${p.buyers} wallets ${Math.round(p.leadMin)}min later`);
-  }
+    const tag = i === 0 ? `$${p.symbol}` : p.symbol;
+    lines.push(`→ ${tag} ${growthStr} → ${p.buyers} wallets ${Math.round(p.leadMin)}min later`);
+  });
   lines.push("");
   lines.push(`${stealthToCluster.length} predictive + ${clusterToStealth.length} confirming pairs (7d)`);
   lines.push("");
