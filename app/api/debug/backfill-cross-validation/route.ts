@@ -114,7 +114,14 @@ export async function POST(req: NextRequest) {
       return r <= 100 || pnl >= 20000;
     });
     const distinctBuyers = new Set(alphaTrades.map((t) => t.wallet));
-    if (distinctBuyers.size < minBuyers) continue;
+    // Elite single-wallet exception: a rank-1-to-15 wallet buying alone is
+    // still strong cross-validation — the wallet IS the signal. Accept even
+    // when distinctBuyers.size < minBuyers if any buyer is top-15.
+    const minRank = alphaTrades.length
+      ? Math.min(...alphaTrades.map((t) => t.wallets?.rank ?? 9999))
+      : 9999;
+    const hasEliteSingle = distinctBuyers.size >= 1 && minRank <= 15;
+    if (distinctBuyers.size < minBuyers && !hasEliteSingle) continue;
 
     // Anchor cluster_at at first alpha-wallet buy (chronological order preserved by query)
     const firstAlphaTrade = alphaTrades[0];
