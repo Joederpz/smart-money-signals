@@ -5,6 +5,7 @@ import Link from "next/link";
 import { SignalReplay } from "@/components/SignalReplay";
 import { Commentary } from "@/components/Commentary";
 import { TradeLinks, PrimaryBuyButton } from "@/components/TradeLinks";
+import { ShareSignalButton } from "@/components/ShareSignalButton";
 import { HolderChart } from "@/components/HolderChart";
 import { assessRisk, tierColor, tierLabel } from "@/lib/risk";
 import { formatDistanceToNow } from "date-fns";
@@ -322,9 +323,21 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
               <div className="font-mono text-4xl font-bold text-accent">{Math.round(signal.score)}</div>
               <div className="text-[10px] uppercase tracking-wider text-muted">score</div>
             </div>
-            {signal.kind !== "sell" && (
-              <PrimaryBuyButton tokenAddress={signal.token_address} symbol={signal.token_symbol} />
-            )}
+            <div className="flex items-center gap-2">
+              <ShareSignalButton
+                id={signal.id}
+                symbol={signal.token_symbol || signal.token_address.slice(0, 6)}
+                score={signal.score}
+                kind={signal.kind}
+                growthPct={signal.meta?.stealthGrowthPct}
+                oldHolders={signal.meta?.stealthOldHolders}
+                newHolders={signal.meta?.stealthCurrentHolders}
+                buyerCount={signal.buyer_count}
+              />
+              {signal.kind !== "sell" && signal.kind !== "bleed" && (
+                <PrimaryBuyButton tokenAddress={signal.token_address} symbol={signal.token_symbol} />
+              )}
+            </div>
           </div>
         </div>
 
