@@ -17,7 +17,9 @@ async function getRecentSignals() {
     .from("signals")
     .select("*, peak_pct")
     .order("detected_at", { ascending: false })
-    .limit(60); // post-filter (LSDs, stablecoins, address-slice, dedup) reduces ~30%, then slice to 30
+    .limit(200); // larger window so older cluster signals (with PnL receipts)
+                  // aren't squeezed out by the volume of fresh stealth fires.
+                  // After noise-filter + dedup-per-token, we slice to 30 below.
 
   // Hide legacy noise signals: pre-filter signals (LSDs, stablecoins) that
   // got persisted before our token-symbol filter was tightened. Going forward
@@ -57,6 +59,9 @@ async function getRecentSignals() {
       }
     }
   }
+  // Dedupe by (token, kind) instead of token alone. Allows the same token
+  // to show both its stealth signal AND its cluster signal — different kinds
+  // tell different stories and shouldn't compete for one grid slot.
   const seen = new Set<string>();
   return (data || [])
     .filter((s: any) => !isNoiseSymbol(s.token_symbol))
@@ -71,8 +76,9 @@ async function getRecentSignals() {
     // default 'alpha' grid where they'd dilute the positive-signal narrative.
     .filter((s: any) => s.kind !== "graduation" && s.kind !== "bleed")
     .filter((s: any) => {
-      if (seen.has(s.token_address)) return false;
-      seen.add(s.token_address);
+      const dedupeKey = `${s.token_address}::${s.kind || "buy"}`;
+      if (seen.has(dedupeKey)) return false;
+      seen.add(dedupeKey);
       const bp = bestPeak.get(s.token_address);
       if (bp != null && (s.peak_pct == null || bp > s.peak_pct)) {
         s.peak_pct = bp;
