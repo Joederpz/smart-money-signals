@@ -267,7 +267,7 @@ async function getStats() {
     sb.from("signals").select("*", { count: "exact", head: true }).eq("kind", "stealth"),
     sb.from("signals").select("detected_at").order("detected_at", { ascending: true }).limit(1),
     sb.from("signals").select("detected_at").order("detected_at", { ascending: false }).limit(1),
-    sb.from("signals").select("pnl_pct, peak_pct, score, kind").gte("detected_at", since7d),
+    sb.from("signals").select("pnl_pct, peak_pct, score, kind, meta").gte("detected_at", since7d),
     // Tokens currently monitored = holder_snapshots pool size. This is the
     // visible Helius + Birdeye discovery layer: pump.fun fresh mints +
     // trending + new_listing + signal-history tokens, all under stealth watch.
