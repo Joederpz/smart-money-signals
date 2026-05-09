@@ -314,7 +314,9 @@ function buildSignalPayloadInternal(s: SignalForMessage, aiText: string | null):
     holdersLine,
     peakLine,
     `\n${pred.emoji} <b>${pred.label}</b> · ${pred.horizon}`,
-    aiText ? `🤖 <b>${process.env.XAI_API_KEY ? "Grok read" : "AI read"}:</b> <i>${aiText}</i>\n` : ``,
+    // Always say "AI read" — the actual provider rotates (Grok → Claude →
+    // Groq → rule-based) and exposing which one fell-back-to is noise.
+    aiText ? `🤖 <b>AI read:</b> <i>${aiText}</i>\n` : ``,
     `🌐 <a href="${signalUrl}">Full analysis →</a>  ·  @Smart_MoneySol`,
   ].filter((l) => l !== "").join("\n");
 
