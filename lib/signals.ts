@@ -587,16 +587,20 @@ export async function detectGraduations(): Promise<SignalCandidate[]> {
     .eq("kind", "graduation");
   const alreadyFired = new Set((priorGrads || []).map((r: any) => r.token_address));
 
-  // Only consider tokens whose snapshot is FRESH (added in last 48h). This
-  // avoids firing graduation on old established tokens that just happen to be
-  // pump-suffix and recently added to our seed pool — those graduated weeks ago.
-  // Combined with alreadyFired dedup, ensures we only catch genuine fresh
-  // graduation events.
-  const FRESH_MS = 48 * 60 * 60 * 1000;
+  // Genuine fresh graduation = (a) we discovered this token very recently
+  // (within last 60 min, via pump-scan picking up its mint) AND (b) the
+  // baseline snapshot recorded a SMALL holder count (<1000), meaning the
+  // token was still on the bonding curve when we first saw it. Combined,
+  // this filter rejects established post-graduation tokens that we just
+  // happened to add to the pool.
+  const FRESH_MS = 60 * 60 * 1000;
+  const SMALL_BASELINE_HOLDERS = 1000;
   const fresh = pumpAddrs.filter((a) => {
     const snap = snaps[a];
     if (!snap?.ts) return false;
-    return Date.now() - new Date(snap.ts).getTime() < FRESH_MS;
+    if (Date.now() - new Date(snap.ts).getTime() >= FRESH_MS) return false;
+    if (typeof snap.holders === "number" && snap.holders >= SMALL_BASELINE_HOLDERS) return false;
+    return true;
   });
   const eligible = fresh.filter((a) => !alreadyFired.has(a)).slice(0, maxPerRun);
   if (!eligible.length) return [];
