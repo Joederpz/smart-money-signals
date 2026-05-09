@@ -37,6 +37,48 @@ export async function GET(req: NextRequest) {
   );
   console.log(`[detect-signals] cross-val bypass set: ${stealthAddrs.size} active stealth tokens`);
 
+  // CROSS-VALIDATION AUTO-BACKFILL: every ~30 min, scan stealth-active tokens
+  // for new alpha-wallet cluster activity and persist any new pairs. Lets
+  // cross-validation pairs grow organically without manual triggers.
+  // Throttled via app_state.last_crossval_backfill_at.
+  try {
+    const { data: cvFlag } = await sbEarly
+      .from("app_state")
+      .select("value")
+      .eq("key", "last_crossval_backfill_at")
+      .maybeSingle();
+    const lastBackfillAt = (cvFlag?.value as any)?.at as string | undefined;
+    const minsSinceBackfill = lastBackfillAt
+      ? Math.floor((Date.now() - new Date(lastBackfillAt).getTime()) / 60000)
+      : 9999;
+
+    if (minsSinceBackfill > 30) {
+      const debugKey = process.env.DEBUG_KEY;
+      const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "https://smart-money-sol.vercel.app";
+      // 2+ tracked wallets (anyTracked=1 to match the original 14 pairs that
+      // used the broader tracked-wallet definition, not strict alpha-tier).
+      // Quality bar = same as existing pairs, no dilution.
+      const r = await fetch(`${baseUrl}/api/debug/backfill-cross-validation?minBuyers=2&anyTracked=1`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${debugKey}` }
+      }).catch((e) => {
+        console.log(`[detect-signals] cross-val backfill fetch failed: ${e.message}`);
+        return null;
+      });
+      if (r && r.ok) {
+        const j = await r.json().catch(() => ({}));
+        const inserted = j.inserted ?? 0;
+        console.log(`[detect-signals] 🔗 cross-val backfill inserted ${inserted} new pair(s)`);
+      }
+      await sbEarly.from("app_state").upsert({
+        key: "last_crossval_backfill_at",
+        value: { at: new Date().toISOString() }
+      });
+    }
+  } catch (e: any) {
+    console.log(`[detect-signals] cross-val backfill check failed: ${e.message}`);
+  }
+
   // CREDIT-EXHAUSTION HEARTBEAT: if poll-wallets has been stale for >2h
   // (Birdeye CU likely exhausted), fire a one-time admin alert so we know
   // immediately instead of finding out from a stale dashboard hours later.
