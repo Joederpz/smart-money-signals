@@ -1,9 +1,21 @@
 "use client";
 import Link from "next/link";
-import { formatDistanceToNow } from "date-fns";
 import { assessRisk, tierColor, tierLabel } from "@/lib/risk";
 import { QuickActions } from "./QuickActions";
 import { InfoTip } from "./Tooltip";
+
+// Tiny replacement for date-fns formatDistanceToNow (saves ~28KB gzip in
+// the home page client bundle since SignalCard renders 30x).
+function timeAgo(date: string | Date): string {
+  const ms = Date.now() - new Date(date).getTime();
+  const mins = Math.floor(ms / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs} hour${hrs === 1 ? "" : "s"}`;
+  const days = Math.floor(hrs / 24);
+  return `${days} day${days === 1 ? "" : "s"}`;
+}
 
 function MiniBuyButton({ tokenAddress, sym }: { tokenAddress: string; sym: string }) {
   // Smart routing: pump tokens go to Pump.fun (works pre-graduation),
@@ -262,7 +274,7 @@ export function SignalCard({ s }: { s: Signal }) {
         )}
         <div className="flex flex-wrap items-center justify-between gap-y-2 text-xs">
           <div className="flex items-center gap-2">
-            <span className="text-muted">{formatDistanceToNow(new Date(s.detected_at))} ago</span>
+            <span className="text-muted">{timeAgo(s.detected_at)} ago</span>
             {s.kind === "sell" && (
               <span className="rounded-full bg-red/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-red">exit</span>
             )}

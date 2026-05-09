@@ -151,6 +151,9 @@ async function anthropicCommentary(x: CommentaryInput): Promise<string> {
     system: SYSTEM_PROMPT,
     messages: [{ role: "user", content: buildUserPrompt(x) }]
   });
+  // Defensive: empty content array would crash on msg.content[0].type.
+  // Hasn't happened in practice but cheap insurance for production reliability.
+  if (!msg.content || msg.content.length === 0) return ruleCommentary(x);
   const block = msg.content[0];
   if (block.type !== "text") return ruleCommentary(x);
   return block.text.trim();

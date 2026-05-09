@@ -7,6 +7,17 @@ import Link from "next/link";
 
 export const revalidate = 600;
 
+export const metadata = {
+  title: "Case Study · Smart Money Signals",
+  description: "Walk-through of real signals: when they fired, what the smart money did, what the chart did next. Built on Birdeye Data API.",
+  openGraph: {
+    title: "Case Study · Smart Money Signals",
+    description: "Walk-through of real signals — when they fired, what happened next.",
+    images: ["/api/og/home"]
+  },
+  twitter: { card: "summary_large_image" as const }
+};
+
 async function loadSignals(symbols: string[]) {
   const sb = publicClient();
   if (!sb) return [];

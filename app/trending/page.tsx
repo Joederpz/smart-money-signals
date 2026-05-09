@@ -8,6 +8,17 @@ import { trendingTokens } from "@/lib/birdeye";
 import { publicClient } from "@/lib/db";
 import Link from "next/link";
 
+export const metadata = {
+  title: "Trending × Smart Money · Smart Money Signals",
+  description: "Birdeye trending tokens cross-referenced with smart-money wallet activity. Find tokens trending AND being accumulated by top traders.",
+  openGraph: {
+    title: "Trending × Smart Money · Smart Money Signals",
+    description: "Trending tokens that smart money also bought.",
+    images: ["/api/og/home"]
+  },
+  twitter: { card: "summary_large_image" as const }
+};
+
 export const revalidate = 60;
 
 async function getTrendingTokens(sb: ReturnType<typeof publicClient>): Promise<{ tokens: any[]; fromCache: boolean }> {

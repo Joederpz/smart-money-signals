@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /api/debug/
+Disallow: /api/cron/
+Disallow: /embed/
+
+Sitemap: https://smart-money-sol.vercel.app/sitemap.xml

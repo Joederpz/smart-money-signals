@@ -9,6 +9,17 @@ import { BacktestSimulator } from "@/components/BacktestSimulator";
 
 export const revalidate = 300;
 
+export const metadata = {
+  title: "Track Record · Smart Money Signals",
+  description: "Live performance proof. 1h / 6h / 24h PnL on every signal we've fired. Hit rate, average peak %, biggest wins. Built on Birdeye Data API.",
+  openGraph: {
+    title: "Track Record · Smart Money Signals",
+    description: "Live performance proof — 1h / 6h / 24h PnL receipts on every signal we've fired.",
+    images: ["/api/og/home"]
+  },
+  twitter: { card: "summary_large_image" as const }
+};
+
 type Sig = {
   id: number;
   token_symbol: string | null;
@@ -115,9 +126,9 @@ export default async function TrackRecordPage({
       <div className="space-y-6">
         <div className="glass glow rounded-2xl p-8 text-center">
           <div className="mb-3 text-5xl">📭</div>
-          <h1 className="text-2xl font-bold tracking-tight md:text-3xl">No tracked signals yet for this window</h1>
+          <h1 className="text-2xl font-bold tracking-tight md:text-3xl">No quality signals fired in this window</h1>
           <p className="mx-auto mt-3 max-w-xl text-muted">
-            We&apos;re still indexing performance data for {periodLabel}. Try a wider window or check back soon — fresh signals are tracked automatically.
+            Fresh signals fire every few minutes — try widening the window below. Performance metrics update automatically as 1h / 6h / 24h checkpoints land.
           </p>
           <div className="mt-6 inline-flex gap-2">
             <Link href="/track-record?days=7" className="rounded-md border border-border bg-panel/80 px-4 py-2 text-sm hover:border-accent">7 days</Link>

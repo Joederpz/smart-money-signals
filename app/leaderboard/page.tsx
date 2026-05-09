@@ -4,6 +4,17 @@ import Link from "next/link";
 
 export const revalidate = 60;
 
+export const metadata = {
+  title: "Wallet Leaderboard · Smart Money Signals",
+  description: "Top 100 Solana wallets by PnL we track. Discovered daily via Birdeye gainers-losers across 4 windows.",
+  openGraph: {
+    title: "Wallet Leaderboard · Smart Money Signals",
+    description: "Top 100 Solana wallets by PnL. Discovered daily via Birdeye Data.",
+    images: ["/api/og/home"]
+  },
+  twitter: { card: "summary_large_image" as const }
+};
+
 async function getWallets() {
   const sb = publicClient();
   if (!sb) return { wallets: [] as any[], totalCount: 0, totalPnl: 0, top10Pnl: 0 };

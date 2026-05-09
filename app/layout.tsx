@@ -48,6 +48,42 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en">
       <body className="min-h-screen bg-bg text-text">
+        {/* JSON-LD: Organization + WebSite for SEO/share crawlers. Helps the
+            site appear with logo + sitelinks search box in Google results. */}
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify({
+              "@context": "https://schema.org",
+              "@graph": [
+                {
+                  "@type": "Organization",
+                  name: "Smart Money Signals",
+                  url: "https://smart-money-sol.vercel.app",
+                  logo: "https://smart-money-sol.vercel.app/api/og/home",
+                  sameAs: [
+                    "https://t.me/Smart_MoneySol",
+                    "https://t.me/PhantomEdgeSmartMoneyBot",
+                    "https://x.com/Smart_MoneySol",
+                    "https://github.com/Joederpz/smart-money-signals"
+                  ]
+                },
+                {
+                  "@type": "WebSite",
+                  name: "Smart Money Signals",
+                  url: "https://smart-money-sol.vercel.app",
+                  description:
+                    "Real-time alerts when 2+ elite Solana wallets cluster-buy the same token. Built on Birdeye Data API.",
+                  potentialAction: {
+                    "@type": "SearchAction",
+                    target: "https://smart-money-sol.vercel.app/search?q={search_term_string}",
+                    "query-input": "required name=search_term_string"
+                  }
+                }
+              ]
+            })
+          }}
+        />
         <header className="sticky top-0 z-40 border-b border-border bg-bg/80 backdrop-blur">
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 md:px-6 md:py-4">
             <Link href="/" className="flex shrink-0 items-center gap-2">

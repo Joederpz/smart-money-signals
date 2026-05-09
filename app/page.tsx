@@ -17,7 +17,7 @@ async function getRecentSignals() {
     .from("signals")
     .select("*, peak_pct")
     .order("detected_at", { ascending: false })
-    .limit(150); // wider net since we filter aggressively below
+    .limit(60); // post-filter (LSDs, stablecoins, address-slice, dedup) reduces ~30%, then slice to 30
 
   // Hide legacy noise signals: pre-filter signals (LSDs, stablecoins) that
   // got persisted before our token-symbol filter was tightened. Going forward
@@ -409,7 +409,7 @@ export default async function Home({
             </a>
             .
           </p>
-          <div className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-5">
+          <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
             <Hero label="Signals · 24h" value={stats.signals24h.toString()} />
             <Hero label="Tokens monitored" value={stats.tokensMonitored.toString()} accent />
             <Hero label="Wallets tracked" value={stats.walletCount.toString()} />
