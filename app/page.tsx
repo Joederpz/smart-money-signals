@@ -720,71 +720,137 @@ export default async function Home({
           money's call validated by ongoing organic accumulation) as the
           companion proof. Section auto-hides when no patterns exist. */}
       {(crossValidation.stealthToCluster.length > 0 || crossValidation.clusterToStealth.length > 0) && (
-        <section className="glass relative overflow-hidden rounded-2xl border border-cyan-400/20 p-6">
-          <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-cyan-300">
-            <span>🔗</span>
-            <span>Cross-confirmed signals</span>
-            <span className="ml-2 rounded-full border border-cyan-400/30 bg-cyan-400/10 px-2 py-0.5 text-[9px] font-medium normal-case tracking-wider text-muted">
-              two signal kinds agree
-            </span>
+        <section className="glass glow relative overflow-hidden rounded-2xl border-2 border-cyan-400/40 p-8">
+          <div
+            className="pointer-events-none absolute inset-0 opacity-40"
+            style={{
+              background:
+                "radial-gradient(700px 350px at 50% 0%, rgba(34,211,238,0.35), transparent), radial-gradient(500px 250px at 80% 100%, rgba(124,92,255,0.25), transparent)"
+            }}
+          />
+          <div className="relative">
+            {/* Loud banner header — the proof moment */}
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/60 bg-cyan-400/20 px-3 py-1 text-xs font-bold uppercase tracking-widest text-cyan-200">
+                <span className="relative flex h-2 w-2">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-300 opacity-75"></span>
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-cyan-300"></span>
+                </span>
+                <span>Cross-validation FIRED</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-accent2/30 bg-accent2/10 px-3 py-1 text-xs font-medium text-accent2">
+                Sprint 3 proof
+              </span>
+            </div>
+            <h2 className="text-3xl font-bold tracking-tight md:text-4xl">
+              <span className="bg-gradient-to-r from-cyan-300 via-accent2 to-purple-400 bg-clip-text text-transparent">
+                Holder-data led trader-data
+              </span>
+            </h2>
+            <p className="mt-2 max-w-3xl text-base text-muted">
+              When our stealth detector flags accumulation BEFORE smart-wallet clusters confirm,
+              that's the entire Sprint 3 thesis proven on-chain. Both detectors converged on the same
+              tokens — this is the cross-validation pattern, live.
+            </p>
+
+            {/* Big-number counter */}
+            <div className="mt-6 grid grid-cols-2 gap-4 md:grid-cols-3">
+              <div className="rounded-xl border-2 border-cyan-400/50 bg-cyan-400/10 p-4 text-center">
+                <div className="text-4xl font-extrabold text-cyan-300 md:text-5xl">
+                  {crossValidation.stealthToCluster.length}
+                </div>
+                <div className="mt-1 text-xs font-semibold uppercase tracking-widest text-cyan-200/80">
+                  🦅 → 🚨 Predictive
+                </div>
+                <div className="mt-1 text-[10px] text-muted">stealth predicted, cluster confirmed</div>
+              </div>
+              <div className="rounded-xl border border-accent/40 bg-accent/5 p-4 text-center">
+                <div className="text-4xl font-extrabold text-accent md:text-5xl">
+                  {crossValidation.clusterToStealth.length}
+                </div>
+                <div className="mt-1 text-xs font-semibold uppercase tracking-widest text-accent/80">
+                  🚨 → 🦅 Confirming
+                </div>
+                <div className="mt-1 text-[10px] text-muted">cluster first, stealth followed</div>
+              </div>
+              <div className="col-span-2 rounded-xl border border-border bg-panel/40 p-4 text-center md:col-span-1">
+                <div className="text-4xl font-extrabold text-text md:text-5xl">
+                  {crossValidation.stealthToCluster.length + crossValidation.clusterToStealth.length}
+                </div>
+                <div className="mt-1 text-xs font-semibold uppercase tracking-widest text-muted">
+                  Total pairs · 7d
+                </div>
+                <div className="mt-1 text-[10px] text-muted">two detectors agreed on same token</div>
+              </div>
+            </div>
+
+            {/* Stealth → Cluster (the killer pattern) */}
+            {crossValidation.stealthToCluster.length > 0 && (
+              <div className="mt-6">
+                <div className="mb-3 flex items-center gap-2 text-sm font-bold text-cyan-300">
+                  <span>🦅 → 🚨</span>
+                  <span>Stealth predicted, wallets confirmed</span>
+                  <span className="rounded-full bg-cyan-400/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-cyan-200">
+                    KILLER PATTERN
+                  </span>
+                </div>
+                <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                  {crossValidation.stealthToCluster.map((p, i) => (
+                    <Link
+                      key={i}
+                      href={`/signal/${p.cluster.id}`}
+                      className="rounded-xl border-2 border-cyan-400/50 bg-cyan-400/5 p-4 text-sm shadow-[0_0_30px_rgba(34,211,238,0.15)] transition-all hover:border-cyan-400 hover:bg-cyan-400/10 hover:shadow-[0_0_40px_rgba(34,211,238,0.3)]"
+                    >
+                      <div className="text-lg font-bold">${p.cluster.token_symbol || "TOKEN"}</div>
+                      <div className="mt-1 flex items-baseline gap-2">
+                        <span className="text-2xl font-extrabold text-cyan-300">
+                          {p.leadMinutes < 60 ? `${Math.round(p.leadMinutes)}m` : `${(p.leadMinutes / 60).toFixed(1)}h`}
+                        </span>
+                        <span className="text-xs text-muted">lead time</span>
+                      </div>
+                      {p.stealth.meta?.stealthGrowthPct != null && (
+                        <div className="mt-2 text-xs text-muted">
+                          Stealth flagged{" "}
+                          <span className="font-semibold text-cyan-200">
+                            +{Math.round(p.stealth.meta.stealthGrowthPct)}% holders
+                          </span>
+                        </div>
+                      )}
+                      <div className="mt-1 text-[10px] text-muted">
+                        🦅 #{p.stealth.id} → 🚨 #{p.cluster.id} · {p.cluster.buyer_count} wallets
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Cluster → Stealth (companion pattern) */}
+            {crossValidation.clusterToStealth.length > 0 && (
+              <div className="mt-6">
+                <div className="mb-3 text-sm font-bold text-accent">
+                  🚨 → 🦅 Cluster fired, holders kept accumulating
+                </div>
+                <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">
+                  {crossValidation.clusterToStealth.map((p, i) => (
+                    <Link
+                      key={i}
+                      href={`/signal/${p.stealth.id}`}
+                      className="rounded-xl border border-accent/30 bg-panel/40 p-3 text-sm transition-colors hover:border-accent/60"
+                    >
+                      <div className="font-semibold">${p.stealth.token_symbol || p.cluster.token_symbol || "TOKEN"}</div>
+                      <div className="mt-1 text-xs text-muted">
+                        🚨 cluster #{p.cluster.id} → 🦅 stealth #{p.stealth.id}
+                      </div>
+                      <div className="text-xs text-accent">
+                        Confirmed after {p.leadMinutes < 60 ? `${Math.round(p.leadMinutes)}m` : `${(p.leadMinutes / 60).toFixed(1)}h`}
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
-          <p className="mt-2 max-w-3xl text-sm text-muted">
-            Same token, different signal kinds in sequence — the system validating itself.
-            Stealth signals followed by smart-money clusters mean our holder-data detector predicted
-            what wallet-tracking later confirmed.
-          </p>
-
-          {/* Stealth → Cluster (the killer pattern) */}
-          {crossValidation.stealthToCluster.length > 0 && (
-            <div className="mt-4">
-              <div className="mb-2 text-xs font-semibold text-cyan-300">
-                🦅 → 🚨 Stealth predicted, cluster confirmed
-              </div>
-              <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">
-                {crossValidation.stealthToCluster.map((p, i) => (
-                  <Link
-                    key={i}
-                    href={`/signal/${p.cluster.id}`}
-                    className="rounded-xl border border-cyan-400/30 bg-panel/40 p-3 text-sm transition-colors hover:border-cyan-400/60"
-                  >
-                    <div className="font-semibold">${p.cluster.token_symbol || "TOKEN"}</div>
-                    <div className="mt-1 text-xs text-muted">
-                      🦅 stealth #{p.stealth.id} → 🚨 cluster #{p.cluster.id}
-                    </div>
-                    <div className="text-xs text-cyan-300">
-                      Lead time: {p.leadMinutes < 60 ? `${Math.round(p.leadMinutes)}m` : `${(p.leadMinutes / 60).toFixed(1)}h`}
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Cluster → Stealth (companion pattern) */}
-          {crossValidation.clusterToStealth.length > 0 && (
-            <div className="mt-4">
-              <div className="mb-2 text-xs font-semibold text-accent">
-                🚨 → 🦅 Cluster fired, holders kept accumulating
-              </div>
-              <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">
-                {crossValidation.clusterToStealth.map((p, i) => (
-                  <Link
-                    key={i}
-                    href={`/signal/${p.stealth.id}`}
-                    className="rounded-xl border border-accent/30 bg-panel/40 p-3 text-sm transition-colors hover:border-accent/60"
-                  >
-                    <div className="font-semibold">${p.stealth.token_symbol || p.cluster.token_symbol || "TOKEN"}</div>
-                    <div className="mt-1 text-xs text-muted">
-                      🚨 cluster #{p.cluster.id} → 🦅 stealth #{p.stealth.id}
-                    </div>
-                    <div className="text-xs text-accent">
-                      Confirmed after {p.leadMinutes < 60 ? `${Math.round(p.leadMinutes)}m` : `${(p.leadMinutes / 60).toFixed(1)}h`}
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            </div>
-          )}
         </section>
       )}
 
