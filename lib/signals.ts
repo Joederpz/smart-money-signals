@@ -9,7 +9,7 @@
  *   score          = clamp( 25 * buyer_weight + 25 * volume_weight + 50 * recency_weight, 0, 100 )
  */
 import { adminClient } from "./db";
-import { safeTokenOverview, tokenHolders, tokenPrice, trendingTokens } from "./birdeye";
+import { safeTokenOverview, tokenHolders, tokenPrice, trendingTokens, liveHolderCount } from "./birdeye";
 
 export type SignalCandidate = {
   token_address: string;
@@ -497,8 +497,17 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
     if (recentClusterAddrs.has(t.addr)) continue;
 
     const meta = await safeTokenOverview(t.addr).catch(() => null);
-    if (!meta || typeof meta.holder !== "number") continue;
-    const currentHolders = meta.holder;
+    if (!meta) continue;
+    // Holder count: Birdeye preferred, but ~50% of fresh pump.fun mints aren't
+    // indexed yet — fall back to Helius RPC. This unlocks the population
+    // stealth detection is actually designed for.
+    let currentHolders: number | null = null;
+    if (typeof meta.holder === "number" && meta.holder > 0) {
+      currentHolders = meta.holder;
+    } else {
+      currentHolders = await liveHolderCount(t.addr);
+    }
+    if (currentHolders == null) continue;
 
     const growth = currentHolders - t.oldHolders;
     const growthPct = (growth / t.oldHolders) * 100;
@@ -605,8 +614,15 @@ export async function detectHolderBleed(): Promise<SignalCandidate[]> {
   const candidates: SignalCandidate[] = [];
   for (const c of candidatesPre.slice(0, MAX_PER_RUN)) {
     const meta = await safeTokenOverview(c.addr).catch(() => null);
-    if (!meta || typeof meta.holder !== "number" || meta.holder <= 0) continue;
-    const currentHolders = meta.holder;
+    if (!meta) continue;
+    // Same Helius fallback as stealth — bleed needs to fire on fresh mints too.
+    let currentHolders: number | null = null;
+    if (typeof meta.holder === "number" && meta.holder > 0) {
+      currentHolders = meta.holder;
+    } else {
+      currentHolders = await liveHolderCount(c.addr);
+    }
+    if (currentHolders == null || currentHolders <= 0) continue;
 
     const drop = c.oldHolders - currentHolders;
     const dropPct = (drop / c.oldHolders) * 100;

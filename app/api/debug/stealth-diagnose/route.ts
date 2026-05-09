@@ -7,7 +7,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { adminClient } from "@/lib/db";
-import { safeTokenOverview } from "@/lib/birdeye";
+import { safeTokenOverview, liveHolderCount } from "@/lib/birdeye";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 90;
@@ -63,12 +63,17 @@ export async function GET(req: NextRequest) {
 
         let meta: any = null;
         let fetchErr: string | null = null;
+        let heliusHolders: number | null = null;
         try {
           meta = await safeTokenOverview(addr);
         } catch (e: any) {
           fetchErr = e.message;
         }
-        return { addr, snap, ageMin, blockedByCluster, meta, fetchErr };
+        // If Birdeye doesn't have holder data, try Helius (matches detector)
+        if (!meta?.holder) {
+          heliusHolders = await liveHolderCount(addr);
+        }
+        return { addr, snap, ageMin, blockedByCluster, meta, fetchErr, heliusHolders };
       })
     );
     out.push(...batchResults);
@@ -76,9 +81,12 @@ export async function GET(req: NextRequest) {
   }
 
   for (const item of out) {
-    const { addr, snap, ageMin, blockedByCluster, meta, fetchErr } = item;
+    const { addr, snap, ageMin, blockedByCluster, meta, fetchErr, heliusHolders } = item;
 
-    const currentHolders = meta?.holder ?? null;
+    // Same fallback as the detector — Birdeye holder, then Helius.
+    const currentHolders = (typeof meta?.holder === "number" && meta.holder > 0)
+      ? meta.holder
+      : heliusHolders;
     const growth =
       currentHolders && snap.holders ? ((currentHolders - snap.holders) / snap.holders) * 100 : null;
     const liq = meta?.liquidity ?? null;

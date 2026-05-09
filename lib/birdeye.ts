@@ -358,6 +358,48 @@ export async function walletTradeHistoryBest(
   return { ...result, source: "birdeye" };
 }
 
+/**
+ * Live holder count with multi-source fallback.
+ *
+ * Birdeye's `holder` field on /defi/token_overview is the primary source,
+ * but for brand-new pump.fun mints Birdeye doesn't index for hours-to-days.
+ * Helius RPC `getTokenLargestAccounts` returns top-20 accounts immediately
+ * — counting non-zero ones is a usable holder proxy in the stealth window.
+ *
+ * Returns null only if BOTH sources fail.
+ */
+export async function liveHolderCount(address: string): Promise<number | null> {
+  // Try Birdeye first (more accurate when available — full holder count)
+  try {
+    const meta = await tokenOverview(address);
+    if (typeof meta?.holder === "number" && meta.holder > 0) return meta.holder;
+  } catch {}
+
+  // Helius fallback — works on freshly-minted pump.fun tokens Birdeye misses
+  const heliusKey = process.env.HELIUS_API_KEY;
+  if (!heliusKey) return null;
+  try {
+    const res = await fetch(`https://mainnet.helius-rpc.com/?api-key=${heliusKey}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      next: { revalidate: 60 },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "getTokenLargestAccounts",
+        params: [address, { commitment: "confirmed" }]
+      })
+    });
+    if (!res.ok) return null;
+    const j = await res.json();
+    const accounts: any[] = j?.result?.value || [];
+    const nonZero = accounts.filter((a) => parseFloat(a.uiAmountString || "0") > 0).length;
+    return nonZero || null;
+  } catch {
+    return null;
+  }
+}
+
 // Convenience: best-effort fallbacks across API versions
 export async function safeTokenOverview(address: string): Promise<TokenMeta | null> {
   try {
