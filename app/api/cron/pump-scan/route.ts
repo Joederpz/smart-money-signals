@@ -19,7 +19,7 @@ export const maxDuration = 60;
 const PUMP_FUN_PROGRAM = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function rpc(key: string, method: string, params: any[]): Promise<any> {
+async function rpc(key: string, method: string, params: any): Promise<any> {
   const res = await fetch(`https://mainnet.helius-rpc.com/?api-key=${key}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -103,9 +103,15 @@ export async function GET(req: NextRequest) {
     }
     await sleep(150);
     try {
-      const result = await rpc(heliusKey, "getTokenLargestAccounts", [mint, { commitment: "confirmed" }]);
-      const accounts: any[] = result?.value || [];
-      const holders = accounts.filter((a) => parseFloat(a.uiAmountString || "0") > 0).length;
+      // DAS getTokenAccounts (up to 1000) instead of getTokenLargestAccounts
+      // (capped at 20). Capped baseline breaks growth arithmetic later.
+      const result = await rpc(heliusKey, "getTokenAccounts", {
+        mint,
+        limit: 1000,
+        page: 1
+      });
+      const items: any[] = result?.token_accounts || [];
+      const holders = items.filter((a) => parseFloat(a.amount || "0") > 0).length;
       if (holders < minHolders) {
         skipped++;
         continue;

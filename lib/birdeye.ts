@@ -375,7 +375,10 @@ export async function liveHolderCount(address: string): Promise<number | null> {
     if (typeof meta?.holder === "number" && meta.holder > 0) return meta.holder;
   } catch {}
 
-  // Helius fallback — works on freshly-minted pump.fun tokens Birdeye misses
+  // Helius fallback — works on freshly-minted pump.fun tokens Birdeye misses.
+  // Use Helius DAS getTokenAccounts (up to 1000 holders/page) NOT
+  // getTokenLargestAccounts (capped at 20 — would always read "20" once a token
+  // crosses 20 holders, breaking growth-detection arithmetic).
   const heliusKey = process.env.HELIUS_API_KEY;
   if (!heliusKey) return null;
   try {
@@ -386,14 +389,14 @@ export async function liveHolderCount(address: string): Promise<number | null> {
       body: JSON.stringify({
         jsonrpc: "2.0",
         id: 1,
-        method: "getTokenLargestAccounts",
-        params: [address, { commitment: "confirmed" }]
+        method: "getTokenAccounts",
+        params: { mint: address, limit: 1000, page: 1 }
       })
     });
     if (!res.ok) return null;
     const j = await res.json();
-    const accounts: any[] = j?.result?.value || [];
-    const nonZero = accounts.filter((a) => parseFloat(a.uiAmountString || "0") > 0).length;
+    const items: any[] = j?.result?.token_accounts || [];
+    const nonZero = items.filter((a) => parseFloat(a.amount || "0") > 0).length;
     return nonZero || null;
   } catch {
     return null;
