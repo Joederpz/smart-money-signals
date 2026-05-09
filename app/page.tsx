@@ -60,7 +60,10 @@ async function getRecentSignals() {
   const seen = new Set<string>();
   return (data || [])
     .filter((s: any) => !isNoiseSymbol(s.token_symbol))
-    .filter((s: any) => !isUnindexedToken(s)) // hide pump.fun tokens not yet indexed by Birdeye
+    // Stealth bypasses isUnindexedToken — its whole premise is catching tokens
+    // BEFORE Birdeye indexes them. Liquidity-based "is this real?" gate
+    // doesn't apply to fresh pump.fun bonding-curve tokens with $0 DEX liq.
+    .filter((s: any) => s.kind === "stealth" || !isUnindexedToken(s))
     // Graduations are token lifecycle EVENTS, not smart-money trade signals.
     // Keep them out of the main signal grid; they still surface on /signals
     // (via kind filter), individual /signal/[id] pages, Telegram broadcasts,
