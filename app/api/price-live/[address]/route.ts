@@ -8,7 +8,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 export const runtime = "edge";
-export const revalidate = 30;
+export const dynamic = "force-dynamic";
 
 export async function GET(
   _req: NextRequest,
@@ -22,7 +22,7 @@ export async function GET(
   try {
     const res = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${address}`, {
       headers: { accept: "application/json" },
-      next: { revalidate: 30 }
+      cache: "no-store"
     });
     if (!res.ok) return NextResponse.json({ error: "dexscreener fetch failed" }, { status: 502 });
     const json = await res.json();
