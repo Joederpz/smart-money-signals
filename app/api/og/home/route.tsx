@@ -26,23 +26,33 @@ export async function GET() {
         sb.from("wallets").select("*", { count: "exact", head: true }),
         sb
           .from("signals")
-          .select("token_symbol, score, peak_pct, pnl_pct, kind")
+          .select("token_symbol, score, peak_pct, pnl_pct, kind, meta")
           .gte("detected_at", since)
       ]);
       walletCount = count || 494;
+      // Combine cluster (peak_pct) + stealth (DexScreener priceChange24h fallback)
       const buys = (sigs || []).filter((s: any) => (s.kind || "buy") === "buy" && (s.score || 0) >= 30);
-      const peakVals = buys.map((s: any) => s.peak_pct ?? s.pnl_pct).filter((v: any) => v != null) as number[];
-      signals7d = peakVals.length;
-      const wins = peakVals.filter((v) => v > 0).length;
-      hitRate = peakVals.length ? Math.round((wins / peakVals.length) * 100) : null;
-      const best = buys.reduce((b: any, s: any) => {
-        const p = s.peak_pct ?? s.pnl_pct ?? -Infinity;
-        const bp = b ? (b.peak_pct ?? b.pnl_pct ?? -Infinity) : -Infinity;
-        return p > bp ? s : b;
-      }, null);
+      const stealth = (sigs || []).filter((s: any) => s.kind === "stealth");
+      type Tracked = { sym: string | null; ret: number };
+      const tracked: Tracked[] = [];
+      for (const s of buys as any[]) {
+        const ret = s.peak_pct ?? s.pnl_pct ?? null;
+        if (ret != null) tracked.push({ sym: s.token_symbol, ret });
+      }
+      for (const s of stealth as any[]) {
+        const ret = s.peak_pct ?? s.pnl_pct ?? s.meta?.priceChange24h ?? null;
+        if (ret != null) tracked.push({ sym: s.token_symbol, ret });
+      }
+      signals7d = tracked.length;
+      const wins = tracked.filter((t) => t.ret > 0).length;
+      hitRate = tracked.length ? Math.round((wins / tracked.length) * 100) : null;
+      const best = tracked.reduce<Tracked | null>(
+        (b, t) => (b == null || t.ret > b.ret ? t : b),
+        null
+      );
       if (best) {
-        bestPeak = best.peak_pct ?? best.pnl_pct;
-        bestSymbol = best.token_symbol;
+        bestPeak = best.ret;
+        bestSymbol = best.sym;
       }
     }
   } catch {}

@@ -300,34 +300,46 @@ async function getReceiptStats() {
   const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const { data } = await sb
     .from("signals")
-    .select("token_symbol, pnl_pct, peak_pct, buyer_count, score, kind")
+    .select("token_symbol, pnl_pct, peak_pct, buyer_count, score, kind, meta")
     .gte("detected_at", since);
 
-  // Filter to quality buy signals only (score >= 30, kind=buy) — sub-30 are
-  // legacy noise from low-rank wallets that drag down hit rates and averages
-  const all = (data || []).filter((s: any) => (s.kind || "buy") === "buy" && (s.score || 0) >= 30);
-  // Use peak_pct as the primary perf metric — reflects best exit opportunity
-  const tracked = all.filter((s: any) => s.peak_pct != null || s.pnl_pct != null);
-  const peakValues = tracked.map((s: any) => s.peak_pct ?? s.pnl_pct ?? 0);
-  const avg = peakValues.length ? peakValues.reduce((sum: number, v: number) => sum + v, 0) / peakValues.length : null;
-  const winners = peakValues.filter((v: number) => v > 0).length;
+  // Quality buy signals (score >= 30, kind=buy) — sub-30 are legacy noise
+  const allBuys = (data || []).filter((s: any) => (s.kind || "buy") === "buy" && (s.score || 0) >= 30);
+  // All stealth signals — score gate doesn't apply (stealth uses its own threshold).
+  // Stealth uses peak_pct/pnl_pct with DexScreener priceChange24h fallback so pump.fun
+  // pre-graduation tokens (no Birdeye price tracking) still surface their real ROI.
+  const allStealth = (data || []).filter((s: any) => s.kind === "stealth");
+
+  type Tracked = { token_symbol: string | null; ret: number };
+  const tracked: Tracked[] = [];
+  for (const s of allBuys as any[]) {
+    const ret = s.peak_pct ?? s.pnl_pct ?? null;
+    if (ret != null) tracked.push({ token_symbol: s.token_symbol, ret });
+  }
+  for (const s of allStealth as any[]) {
+    const ret = s.peak_pct ?? s.pnl_pct ?? s.meta?.priceChange24h ?? null;
+    if (ret != null) tracked.push({ token_symbol: s.token_symbol, ret });
+  }
+
+  const peakValues = tracked.map((t) => t.ret);
+  const avg = peakValues.length ? peakValues.reduce((sum, v) => sum + v, 0) / peakValues.length : null;
+  const winners = peakValues.filter((v) => v > 0).length;
   const hitRate = peakValues.length ? Math.round((winners / peakValues.length) * 100) : null;
 
   let best_pct: number | null = null;
   let best_symbol: string | null = null;
-  for (const s of tracked) {
-    const peak = s.peak_pct ?? s.pnl_pct ?? 0;
-    if (best_pct == null || peak > best_pct) {
-      best_pct = peak;
-      best_symbol = s.token_symbol;
+  for (const t of tracked) {
+    if (best_pct == null || t.ret > best_pct) {
+      best_pct = t.ret;
+      best_symbol = t.token_symbol;
     }
   }
 
-  const buyers = all.map((s: any) => s.buyer_count).sort((a: number, b: number) => a - b);
+  const buyers = allBuys.map((s: any) => s.buyer_count).sort((a: number, b: number) => a - b);
   const median = buyers.length ? buyers[Math.floor(buyers.length / 2)] : 0;
 
   return {
-    signals_7d: all.length,
+    signals_7d: allBuys.length + allStealth.length,
     avg_pnl_pct: avg,
     best_pct,
     best_symbol,
