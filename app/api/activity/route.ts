@@ -89,6 +89,11 @@ export async function GET() {
     }
   }
 
+  // Dedupe by (wallet, token, side) so the ticker shows variety.
+  // Was producing strips like "Wallet #589 sold $PENGU $500" repeated 5x in
+  // a row whenever a single wallet sold a position in chunks. Keep the most
+  // recent (largest-volume) entry per wallet+token+side combination.
+  const seen = new Set<string>();
   const items = data
     .map((t: any) => {
       let sym = t.token_symbol;
@@ -101,6 +106,9 @@ export async function GET() {
       if (!t._sym) return false;
       if (isQuoteSymbol(t._sym)) return false;
       if (isAddressSlice(t.token_address, t._sym)) return false;
+      const key = `${t.wallet}::${t.token_address}::${t.side}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
       return true;
     })
     .slice(0, 40)

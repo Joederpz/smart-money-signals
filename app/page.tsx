@@ -228,6 +228,9 @@ async function getTickerItems() {
     }
   }
 
+  // Dedupe by (wallet, token, side) — single wallet selling in chunks would
+  // otherwise spam the same line 5+ times in a row.
+  const seen = new Set<string>();
   return data
     .map((t: any) => {
       let sym = t.token_symbol;
@@ -240,6 +243,9 @@ async function getTickerItems() {
       if (!t._sym) return false;
       if (QUOTE_RE.test(t._sym)) return false;
       if (isAddressSlice(t.token_address, t._sym)) return false;
+      const key = `${t.wallet}::${t.token_address}::${t.side}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
       return true;
     })
     .slice(0, 40)

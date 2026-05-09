@@ -653,6 +653,14 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
   const kind = side;
 
   for (const c of candidates) {
+    // Defensive: cluster (buy/sell) signals MUST have at least one buyer.
+    // Stealth and graduation legitimately fire with 0 buyers (holder-data
+    // driven), but buy/sell with 0 means upstream bug — drop it.
+    if ((side === "buy" || side === "sell") && (c.buyer_count || 0) < 1) {
+      console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} — kind=${side} but buyer_count=0`);
+      continue;
+    }
+
     // Stealth signals score by holder growth %, not buyer cluster strength.
     // Baseline 50 + growth%, capped at 95. So 10% growth = 60 (STRONG), 25% = 75
     // (CONVICTION), 50% = 95 (max). This puts genuine accumulation patterns

@@ -179,10 +179,45 @@ export function SignalCard({ s }: { s: Signal }) {
       </div>
 
       <div className="relative z-10 mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-        <Stat label="Buyers" value={`${s.buyer_count}`} sub="top wallets" highlight />
-        <Stat label="Volume" value={formatLiq(s.combined_volume_usd)} sub="combined" />
-        <Stat label="Liquidity" value={liq} />
-        <Stat label="Mkt Cap" value={mcap} />
+        {s.kind === "stealth" ? (
+          <>
+            <Stat
+              label="Growth"
+              value={
+                s.meta?.stealthGrowthPct != null
+                  ? `+${Number(s.meta.stealthGrowthPct).toFixed(1)}%`
+                  : "—"
+              }
+              sub="holders"
+              highlight
+            />
+            <Stat
+              label="Holders"
+              value={
+                s.meta?.stealthOldHolders != null && s.meta?.stealthCurrentHolders != null
+                  ? `${s.meta.stealthOldHolders} → ${s.meta.stealthCurrentHolders}`
+                  : "—"
+              }
+              sub="accumulating"
+            />
+            <Stat label="Liquidity" value={liq} />
+            <Stat label="Mkt Cap" value={mcap} />
+          </>
+        ) : s.kind === "graduation" ? (
+          <>
+            <Stat label="Status" value="🎓 GRAD" sub="pump → ray" highlight />
+            <Stat label="Liquidity" value={liq} sub="raydium" />
+            <Stat label="Mkt Cap" value={mcap} />
+            <Stat label="Vol 24h" value={formatLiq(s.combined_volume_usd)} sub="combined" />
+          </>
+        ) : (
+          <>
+            <Stat label="Buyers" value={`${s.buyer_count}`} sub="top wallets" highlight />
+            <Stat label="Volume" value={formatLiq(s.combined_volume_usd)} sub="combined" />
+            <Stat label="Liquidity" value={liq} />
+            <Stat label="Mkt Cap" value={mcap} />
+          </>
+        )}
       </div>
 
       {/* Buyer rank badges */}
