@@ -24,7 +24,7 @@ export function BacktestSimulator({ signals }: { signals: SimSig[] }) {
 
   const result = useMemo(() => {
     const filtered = signals.filter(
-      (s) => s.score >= minScore && s.buyers >= minBuyers && (s.kind === "buy" || !s.kind)
+      (s) => s.score >= minScore && s.buyers >= minBuyers && (s.kind === "buy" || s.kind === "stealth" || !s.kind)
     );
 
     // Apply trader discipline: cap each trade at +takeProfit / -stopLoss
@@ -101,8 +101,8 @@ export function BacktestSimulator({ signals }: { signals: SimSig[] }) {
           <input
             type="range"
             min="10"
-            max="200"
-            step="5"
+            max="2000"
+            step="10"
             value={takeProfit}
             onChange={(e) => setTakeProfit(Number(e.target.value))}
             className="mt-1 w-full accent-green"
