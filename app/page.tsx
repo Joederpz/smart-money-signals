@@ -195,13 +195,16 @@ function isAddressSlice(addr: string | null | undefined, sym: string | null | un
 async function getTickerItems() {
   const sb = publicClient();
   if (!sb) return [];
+  // Pull wide (500), dedup tight, slice to 40. Aligns with /api/activity.
+  // Lower volume floor to \$1 + left join so pump.fun bonding-curve trades
+  // and wallets-without-enrichment-row still surface.
   const { data } = await sb
     .from("trades")
-    .select("wallet, side, token_address, token_symbol, volume_usd, block_time, wallets!inner(label, rank)")
-    .gte("volume_usd", 50)
+    .select("wallet, side, token_address, token_symbol, volume_usd, block_time, wallets(label, rank)")
+    .gte("volume_usd", 1)
     .not("token_address", "in", `(${EXCLUDED_TOKEN_ADDRS.map((a) => `"${a}"`).join(",")})`)
     .order("block_time", { ascending: false })
-    .limit(150);
+    .limit(500);
   if (!data) return [];
 
   // Enrich missing/address-slice symbols from the signals table (which has
@@ -216,6 +219,7 @@ async function getTickerItems() {
 
   const symbolMap: Record<string, string> = {};
   if (needsLookup.length) {
+    // Source 1: signals table (canonical for fired-on tokens)
     const { data: sigs } = await sb
       .from("signals")
       .select("token_address, token_symbol")
@@ -225,6 +229,22 @@ async function getTickerItems() {
       const sym = (s as any).token_symbol;
       const addr = (s as any).token_address;
       if (sym && !isAddressSlice(addr, sym)) symbolMap[addr] = sym;
+    }
+    // Source 2: holder_snapshots pool — covers 200+ pump.fun fresh mints
+    if (Object.keys(symbolMap).length < needsLookup.length) {
+      const { data: snapData } = await sb
+        .from("app_state")
+        .select("value")
+        .eq("key", "holder_snapshots")
+        .maybeSingle();
+      const snaps = (snapData?.value as Record<string, any>) || {};
+      for (const addr of needsLookup) {
+        if (symbolMap[addr]) continue;
+        const sym = snaps[addr]?.symbol;
+        if (sym && !isAddressSlice(addr, sym) && !sym.includes("...")) {
+          symbolMap[addr] = sym;
+        }
+      }
     }
   }
 

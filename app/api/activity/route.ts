@@ -38,13 +38,15 @@ export async function GET(req: Request) {
   // volume_usd >= 1 to drop $0/null entries; was 50 but pump.fun bonding-curve
   // trades often compute at $5-30 and we want them visible in the ticker.
   // Use left join so trades from wallets without a wallets-table record still show.
+  // Pull 500 rather than 200 so dedup has more raw material — many tracked
+  // wallets execute large positions in 5-10 chunks, those collapse to 1 item.
   const { data } = await sb
     .from("trades")
     .select("wallet, side, token_address, token_symbol, volume_usd, block_time, wallets(label, rank)")
     .gte("volume_usd", 1)
     .not("token_address", "in", `(${EXCLUDED_TOKENS.map((a) => `"${a}"`).join(",")})`)
     .order("block_time", { ascending: false })
-    .limit(200);
+    .limit(500);
 
   if (!data) return NextResponse.json({ items: [] });
 
@@ -125,22 +127,5 @@ export async function GET(req: Request) {
       block_time: t.block_time
     }));
 
-  if (debug) {
-    return NextResponse.json({
-      items,
-      _debug: {
-        raw_trade_count: data.length,
-        needsLookup_count: needsLookup.length,
-        symbolMap_resolved: Object.keys(symbolMap).length,
-        sample_raw: data.slice(0, 3).map((t: any) => ({
-          wallet: t.wallet?.slice(0, 8),
-          sym: t.token_symbol,
-          addr: t.token_address?.slice(0, 12),
-          vol: t.volume_usd,
-          symbolMap_hit: !!symbolMap[t.token_address]
-        }))
-      }
-    });
-  }
-  return NextResponse.json({ items });
+  return NextResponse.json({ items, _meta: debug ? { raw: data.length, after_dedup: items.length } : undefined });
 }
