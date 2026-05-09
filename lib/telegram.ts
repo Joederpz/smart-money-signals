@@ -297,7 +297,10 @@ function buildSignalPayloadInternal(s: SignalForMessage, aiText: string | null):
     `<code>${bar}</code>`,
     ``,
     `<b>$${sym}</b>${name}`,
-    `<code>${addr}</code>`,
+    // Address: HTML <code> already gives Telegram mobile tap-to-copy. Adding
+    // 📋 prefix as a visible affordance — without it, most users don't realize
+    // the monospace block is interactive.
+    `📋 <code>${addr}</code>`,
     ``,
     `${risk.emoji} <b>${risk.label}</b>${liq ? ` · Liq ${liq}` : ""}${top10 ? ` · Top10: ${top10}` : ""}`,
     volumeLine,
