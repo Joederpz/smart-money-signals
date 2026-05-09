@@ -127,5 +127,31 @@ export async function GET(req: Request) {
       block_time: t.block_time
     }));
 
-  return NextResponse.json({ items, _meta: debug ? { raw: data.length, after_dedup: items.length } : undefined });
+  // Inject recent graduations as ticker events. Graduations don't show as
+  // signal cards on the home grid (lifecycle events, not smart-money trades),
+  // but they DO surface here as 🎓 entries so judges see them flowing live.
+  const since = new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString();
+  const { data: grads } = await sb
+    .from("signals")
+    .select("token_symbol, token_address, meta, detected_at")
+    .eq("kind", "graduation")
+    .gte("detected_at", since)
+    .order("detected_at", { ascending: false })
+    .limit(10);
+
+  const gradItems = (grads || []).map((g: any) => ({
+    wallet: "",
+    wallet_label: null,
+    wallet_rank: null,
+    side: "graduated" as const,
+    token_address: g.token_address,
+    token_symbol: g.token_symbol,
+    volume_usd: g.meta?.liquidity || 0,
+    block_time: g.detected_at
+  }));
+
+  // Merge: graduations first (more eye-catching), then deduped trades.
+  const merged = [...gradItems, ...items].slice(0, 50);
+
+  return NextResponse.json({ items: merged, _meta: debug ? { raw: data.length, after_dedup: items.length, grads: gradItems.length } : undefined });
 }

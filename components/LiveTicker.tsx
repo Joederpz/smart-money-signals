@@ -6,7 +6,7 @@ type TickerItem = {
   wallet: string;
   wallet_label: string | null;
   wallet_rank: number | null;
-  side: "buy" | "sell";
+  side: "buy" | "sell" | "graduated";
   token_address: string;
   token_symbol: string | null;
   volume_usd: number;
@@ -53,22 +53,38 @@ export function LiveTicker({ items: initial }: { items: TickerItem[] }) {
         </span>
       </div>
       <div className="ml-24 flex animate-scroll gap-6 py-3 pr-6 text-sm whitespace-nowrap">
-        {loop.map((it, i) => (
-          <Link
-            key={i}
-            href={`/token/${it.token_address}`}
-            className="flex shrink-0 items-center gap-2 hover:text-accent"
-          >
-            <span className={it.side === "buy" ? "text-green" : "text-red"}>
-              {it.side === "buy" ? "▲" : "▼"}
-            </span>
-            <span className="font-medium">{it.wallet_label || `Wallet #${it.wallet_rank || "?"}`}</span>
-            <span className="text-muted">{it.side === "buy" ? "bought" : "sold"}</span>
-            <span className="font-semibold">${it.token_symbol || it.token_address.slice(0, 6)}</span>
-            <span className="text-muted">·</span>
-            <span className="font-mono text-muted">${Math.round(it.volume_usd || 0).toLocaleString()}</span>
-          </Link>
-        ))}
+        {loop.map((it, i) =>
+          it.side === "graduated" ? (
+            <Link
+              key={i}
+              href={`/token/${it.token_address}`}
+              className="flex shrink-0 items-center gap-2 rounded-full border border-purple-400/30 bg-purple-400/10 px-2.5 py-0.5 text-purple-300 hover:border-purple-400/60"
+            >
+              <span>🎓</span>
+              <span className="font-semibold">${it.token_symbol || it.token_address.slice(0, 6)}</span>
+              <span className="text-purple-400/70">graduated</span>
+              <span className="text-purple-400/70">·</span>
+              <span className="font-mono text-purple-400/70">
+                ${Math.round(it.volume_usd || 0).toLocaleString()} liq
+              </span>
+            </Link>
+          ) : (
+            <Link
+              key={i}
+              href={`/token/${it.token_address}`}
+              className="flex shrink-0 items-center gap-2 hover:text-accent"
+            >
+              <span className={it.side === "buy" ? "text-green" : "text-red"}>
+                {it.side === "buy" ? "▲" : "▼"}
+              </span>
+              <span className="font-medium">{it.wallet_label || `Wallet #${it.wallet_rank || "?"}`}</span>
+              <span className="text-muted">{it.side === "buy" ? "bought" : "sold"}</span>
+              <span className="font-semibold">${it.token_symbol || it.token_address.slice(0, 6)}</span>
+              <span className="text-muted">·</span>
+              <span className="font-mono text-muted">${Math.round(it.volume_usd || 0).toLocaleString()}</span>
+            </Link>
+          )
+        )}
       </div>
     </div>
   );

@@ -61,6 +61,11 @@ async function getRecentSignals() {
   return (data || [])
     .filter((s: any) => !isNoiseSymbol(s.token_symbol))
     .filter((s: any) => !isUnindexedToken(s)) // hide pump.fun tokens not yet indexed by Birdeye
+    // Graduations are token lifecycle EVENTS, not smart-money trade signals.
+    // Keep them out of the main signal grid; they still surface on /signals
+    // (via kind filter), individual /signal/[id] pages, Telegram broadcasts,
+    // and the kind=graduation API filter.
+    .filter((s: any) => s.kind !== "graduation")
     .filter((s: any) => {
       if (seen.has(s.token_address)) return false;
       seen.add(s.token_address);
@@ -251,7 +256,7 @@ async function getTickerItems() {
   // Dedupe by (wallet, token, side) — single wallet selling in chunks would
   // otherwise spam the same line 5+ times in a row.
   const seen = new Set<string>();
-  return data
+  const trades = data
     .map((t: any) => {
       let sym = t.token_symbol;
       if (!sym || isAddressSlice(t.token_address, sym)) {
@@ -279,6 +284,30 @@ async function getTickerItems() {
       volume_usd: t.volume_usd,
       block_time: t.block_time
     }));
+
+  // Inject recent graduations as ticker events. Graduations don't show as
+  // signal cards on the home grid — they surface here as 🎓 entries instead.
+  const since = new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString();
+  const { data: grads } = await sb
+    .from("signals")
+    .select("token_symbol, token_address, meta, detected_at")
+    .eq("kind", "graduation")
+    .gte("detected_at", since)
+    .order("detected_at", { ascending: false })
+    .limit(10);
+
+  const gradItems = (grads || []).map((g: any) => ({
+    wallet: "",
+    wallet_label: null,
+    wallet_rank: null,
+    side: "graduated" as any,
+    token_address: g.token_address,
+    token_symbol: g.token_symbol,
+    volume_usd: g.meta?.liquidity || 0,
+    block_time: g.detected_at
+  }));
+
+  return [...gradItems, ...trades].slice(0, 50);
 }
 
 export default async function Home({
