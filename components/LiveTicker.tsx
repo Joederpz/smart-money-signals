@@ -11,6 +11,7 @@ type TickerItem = {
   token_symbol: string | null;
   volume_usd: number;
   block_time: string;
+  signal_id?: number; // present on graduation events so we can link to /signal/[id]
 };
 
 export function LiveTicker({ items: initial }: { items: TickerItem[] }) {
@@ -57,7 +58,7 @@ export function LiveTicker({ items: initial }: { items: TickerItem[] }) {
           it.side === "graduated" ? (
             <Link
               key={i}
-              href={`/token/${it.token_address}`}
+              href={it.signal_id ? `/signal/${it.signal_id}` : `/token/${it.token_address}`}
               className="flex shrink-0 items-center gap-2 rounded-full border border-purple-400/30 bg-purple-400/10 px-2.5 py-0.5 text-purple-300 hover:border-purple-400/60"
             >
               <span>🎓</span>

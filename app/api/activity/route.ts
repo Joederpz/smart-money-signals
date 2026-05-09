@@ -133,7 +133,7 @@ export async function GET(req: Request) {
   const since = new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString();
   const { data: grads } = await sb
     .from("signals")
-    .select("token_symbol, token_address, meta, detected_at")
+    .select("id, token_symbol, token_address, meta, detected_at")
     .eq("kind", "graduation")
     .gte("detected_at", since)
     .order("detected_at", { ascending: false })
@@ -147,7 +147,8 @@ export async function GET(req: Request) {
     token_address: g.token_address,
     token_symbol: g.token_symbol,
     volume_usd: g.meta?.liquidity || 0,
-    block_time: g.detected_at
+    block_time: g.detected_at,
+    signal_id: g.id
   }));
 
   // Merge: graduations first (more eye-catching), then deduped trades.
