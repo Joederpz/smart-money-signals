@@ -165,7 +165,9 @@ async function getCrossValidations() {
   for (const sigs of Object.values(byToken)) {
     if (sigs.length < 2) continue;
     const stealthSigs = sigs.filter((s: any) => s.kind === "stealth");
-    const clusterSigs = sigs.filter((s: any) => s.kind === "buy" && (s.buyer_count || 0) >= 2);
+    // Include elite single-wallet buys too (buyer_count=1) — they're persisted
+    // as kind="buy" and represent meaningful smart-money activity.
+    const clusterSigs = sigs.filter((s: any) => s.kind === "buy");
     if (!stealthSigs.length || !clusterSigs.length) continue;
 
     // stealth → cluster: earliest stealth precedes any later cluster
