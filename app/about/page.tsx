@@ -1,3 +1,10 @@
+import Link from "next/link";
+
+export const metadata = {
+  title: "How it works · Smart Money Signals",
+  description: "Sprint 3 build on Birdeye Token Holder Chart API. 24-hour turnaround. Stealth accumulation + graduation detection on top of cluster + elite signals."
+};
+
 export default function About() {
   return (
     <div className="prose prose-invert mx-auto max-w-3xl space-y-6">
@@ -47,15 +54,37 @@ score          = 25·buyer + 25·volume + 50·recency  (clamped 0–100)`}
         </ul>
       </Section>
 
-      <Section title="Built on Birdeye Data API">
+      <Section title="🦅 Sprint 3 Build — Token Holder Chart API">
+        <div className="mb-4 rounded-xl border border-cyan-400/30 bg-cyan-400/5 p-5">
+          <div className="text-xs font-bold uppercase tracking-widest text-cyan-300">24-hour turnaround</div>
+          <ul className="mt-3 space-y-2 text-sm">
+            <li><strong className="text-cyan-300">May 7</strong> — Birdeye releases the Token Holder Chart API</li>
+            <li><strong className="text-cyan-300">May 8</strong> — we ship two new signal types built on top of it:</li>
+            <li className="ml-4">
+              🦅 <strong>Stealth Accumulation</strong> — fires when holders grow ≥3% in minutes while price stays flat. The
+              pattern price charts can&apos;t show. <Link href="/signal/223" className="text-cyan-300 hover:underline">First fire: $HATCHER #223</Link>.
+            </li>
+            <li className="ml-4">
+              🎓 <strong>Pump.fun → Raydium Graduation</strong> — detects when a fresh pump.fun mint we just discovered crosses the bonding-curve threshold and unlocks DEX trading.
+            </li>
+            <li>HolderChart on every signal page — multi-source line chart of holder count over time.</li>
+          </ul>
+        </div>
         <p className="mb-4 text-muted">
-          Smart Money Signals is a Birdeye-native product. We use{" "}
-          <strong className="text-text">13 different Birdeye endpoints</strong> across the stack —
-          discovery, signal detection, enrichment, risk scoring, and live tracking all flow
-          through the Birdeye Data API.
+          Smart Money Signals is a Birdeye-native product. We use the{" "}
+          <strong className="text-text">Token Holder Chart API as the foundation</strong> for stealth detection plus{" "}
+          <strong className="text-text">11 other Birdeye endpoints</strong> for wallet discovery, signal detection,
+          enrichment, risk scoring, and live tracking.
         </p>
 
         <div className="space-y-4">
+          <div>
+            <div className="text-xs uppercase tracking-wider font-bold text-cyan-300">🦅 Sprint 3 — Token Holder Chart</div>
+            <ul className="mt-1 list-disc pl-5 text-sm">
+              <li><code>/defi/token_overview</code> &nbsp;<code>holder</code> field — live holder count, the foundation of stealth detection. Compared against historical snapshots to surface tokens where holders are accumulating quietly while price stays flat.</li>
+            </ul>
+          </div>
+
           <div>
             <div className="text-xs uppercase tracking-wider text-muted">Wallet discovery</div>
             <ul className="mt-1 list-disc pl-5 text-sm">

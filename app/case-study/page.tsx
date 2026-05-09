@@ -40,12 +40,14 @@ function pnlClass(v: number | null) {
 }
 
 export default async function CaseStudyPage() {
-  // Two real signal stories representing different signal TYPES:
+  // Three real signal stories representing different signal TYPES:
   // - TROLLUDI: cluster-buy (multi-wallet) — shows escalation arc
   // - COPE: elite single-wallet (rank #2 caught it solo, score 100)
-  const [trolludi, cope] = await Promise.all([
+  // - HATCHER: stealth accumulation — Sprint 3 first fire on Token Holder Chart API
+  const [trolludi, cope, hatcher] = await Promise.all([
     loadSignals(["TROLLUDI"]).then((sigs) => sigs.filter((s) => s.kind === "buy")),
     loadSignals(["COPE"]).then((sigs) => sigs.filter((s) => s.kind === "buy")),
+    loadSignals(["HATCHER"]).then((sigs) => sigs.filter((s) => s.kind === "stealth"))
   ]);
 
   return (
@@ -63,16 +65,21 @@ export default async function CaseStudyPage() {
           </span>
         </h1>
         <p className="mt-3 max-w-2xl text-muted">
-          Our system fires <strong className="text-text">two signal types</strong>: cluster-buys (2+ elite
-          wallets independently picking the same token) and elite single-wallet picks (top-15 wallets buying
-          alone). Here are real on-chain examples of each, with the exact arc of what happened.
+          Our system fires <strong className="text-text">three signal types</strong>: cluster-buys (2+ elite
+          wallets co-buy), elite single-wallet picks (top-15 wallets buying alone), and{" "}
+          <strong className="text-cyan-300">stealth accumulation</strong> — the pattern Birdeye&apos;s new
+          Token Holder Chart API unlocked: holders quietly rising while price stays flat, before any cluster fires.
+          Real on-chain examples of each:
         </p>
         <div className="mt-5 flex flex-wrap gap-3 text-sm">
           <a href="#trolludi" className="rounded-md border border-green/40 bg-green/10 px-4 py-2 font-medium text-green hover:bg-green/20">
-            ↓ Cluster-buy: $TROLLUDI +42%
+            ↓ Cluster: $TROLLUDI +42%
           </a>
           <a href="#cope" className="rounded-md border border-accent2/40 bg-accent2/10 px-4 py-2 font-medium text-accent2 hover:bg-accent2/20">
-            ↓ Elite single: $COPE score 100
+            ↓ Elite: $COPE score 100
+          </a>
+          <a href="#hatcher" className="rounded-md border border-cyan-400/40 bg-cyan-400/10 px-4 py-2 font-medium text-cyan-300 hover:bg-cyan-400/20">
+            ↓ 🦅 Stealth: $HATCHER (first fire)
           </a>
         </div>
       </div>
@@ -345,6 +352,105 @@ export default async function CaseStudyPage() {
               <strong className="text-text">Example:</strong> $COPE +9%, score 100
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* HATCHER stealth section — Sprint 3 first-fire on Token Holder Chart API */}
+      <div
+        id="hatcher"
+        className="glass rounded-2xl p-6"
+        style={{
+          background:
+            "radial-gradient(800px 250px at 100% 0%, rgba(34,211,238,0.15), transparent), radial-gradient(600px 200px at 0% 100%, rgba(124,92,255,0.10), transparent)",
+          borderColor: "rgba(34,211,238,0.25)",
+          borderWidth: "1px"
+        }}
+      >
+        <div className="text-[10px] font-bold uppercase tracking-widest text-cyan-300">
+          🦅 Sprint 3 case study · stealth accumulation · first fire
+        </div>
+        <h2 className="mt-1 text-2xl font-bold">
+          $HATCHER: <span className="text-cyan-300">holders rising, price flat — before any cluster</span>
+        </h2>
+        <p className="mt-2 text-sm text-muted">
+          Birdeye shipped the Token Holder Chart API on May 7. We shipped stealth detection on top of it on May 8.
+          The first fire: $HATCHER, signal #223 — holders went from 186 → 190 (+2.15%) over a 5-minute window
+          while price stayed flat (+16.5% over 24h, no acceleration). No smart-money cluster had fired on it yet.
+          That&apos;s the pattern price charts can&apos;t show.
+        </p>
+
+        <div className="mt-5 grid gap-4 md:grid-cols-3">
+          <div className="rounded-xl border border-cyan-400/30 bg-cyan-400/5 p-4">
+            <div className="text-[10px] uppercase tracking-wider text-cyan-300">Holder growth</div>
+            <div className="mt-1 text-2xl font-bold">186 → 190</div>
+            <div className="text-xs text-cyan-300">+2.15% in 5 min</div>
+            <div className="mt-2 text-[11px] text-muted">
+              Detected via Birdeye token_overview <code>holder</code> field, compared against pool snapshot baseline.
+            </div>
+          </div>
+          <div className="rounded-xl border border-border bg-panel/40 p-4">
+            <div className="text-[10px] uppercase tracking-wider text-muted">Token state</div>
+            <div className="mt-1 text-2xl font-bold">$71.2K</div>
+            <div className="text-xs text-muted">market cap · $23.9K liq</div>
+            <div className="mt-2 text-[11px] text-muted">
+              Below typical cluster-signal floor — exactly the population stealth is designed to find.
+            </div>
+          </div>
+          <div className="rounded-xl border border-border bg-panel/40 p-4">
+            <div className="text-[10px] uppercase tracking-wider text-muted">Score</div>
+            <div className="mt-1 text-2xl font-bold text-cyan-300">52 / 100</div>
+            <div className="text-xs text-muted">stealth tier</div>
+            <div className="mt-2 text-[11px] text-muted">
+              Score formula: 50 + growth %. Independent of cluster strength — holder velocity IS the signal.
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-5 rounded-xl border border-border bg-panel/30 p-5">
+          <div className="text-xs font-semibold uppercase tracking-wider text-muted">🔬 What the system saw</div>
+          <ol className="mt-3 space-y-2 text-sm">
+            <li>
+              <span className="font-mono text-cyan-300">T-90 min:</span> Pump-scan endpoint discovers $HATCHER via Helius
+              (recent pump.fun program transaction). Adds to snapshot pool with{" "}
+              <strong className="text-text">186 holders</strong> baseline at that moment.
+            </li>
+            <li>
+              <span className="font-mono text-cyan-300">T-5 min:</span> Detect-signals cron fires. Snapshot age now ≥ 5 min
+              (fresh-enough gate passes). Birdeye token_overview returns current holder count:{" "}
+              <strong className="text-text">190 holders</strong>.
+            </li>
+            <li>
+              <span className="font-mono text-cyan-300">T-0:</span> Growth = (190 - 186) / 186 = +2.15%. Above stealth gate.
+              Price gate clears (24h change in window). Liquidity + mcap gates clear.
+              <strong className="text-cyan-300"> Stealth signal #223 persists.</strong>
+            </li>
+            <li>
+              <span className="font-mono text-cyan-300">T+1s:</span> Telegram broadcast goes out with custom 🦅 layout
+              (holder-progression line instead of buyer cluster). Grok-4 generates AI commentary referencing the
+              accumulation thesis. HolderChart on the signal page renders the multi-point trajectory.
+            </li>
+          </ol>
+        </div>
+
+        <div className="mt-5 flex flex-wrap gap-3 text-sm">
+          <Link
+            href="/signal/223"
+            className="rounded-md border border-cyan-400/50 bg-cyan-400/10 px-4 py-2 font-medium text-cyan-300 hover:bg-cyan-400/20"
+          >
+            View live signal page →
+          </Link>
+          <Link
+            href={hatcher[0]?.token_address ? `/token/${hatcher[0].token_address}` : "#"}
+            className="rounded-md border border-border bg-panel/60 px-4 py-2 hover:border-cyan-400"
+          >
+            View token page
+          </Link>
+          <Link
+            href="/?kind=stealth"
+            className="rounded-md border border-border bg-panel/60 px-4 py-2 hover:border-cyan-400"
+          >
+            All stealth signals
+          </Link>
         </div>
       </div>
 

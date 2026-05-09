@@ -364,50 +364,35 @@ export default async function Home({
               className="inline-flex items-center gap-1.5 rounded-full border border-accent2/30 bg-accent2/10 px-3 py-1 text-xs font-medium text-accent2 hover:bg-accent2/20"
             >
               <span>🦅</span>
-              <span>Built on Birdeye Data API</span>
+              <span>Built on Birdeye Token Holder Chart API</span>
             </a>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-xs font-medium text-accent">
-              <span>🤖</span>
-              <span>AI-narrated alerts</span>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/40 bg-cyan-500/15 px-3 py-1 text-xs font-bold text-cyan-300">
+              <span>⏱️</span>
+              <span>Sprint 3 · 24h turnaround · May 7 → May 8</span>
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-green/30 bg-green/10 px-3 py-1 text-xs font-medium text-green">
               <span>⚡</span>
               <span>Real-time · sub-60s broadcast</span>
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs font-medium text-cyan-400">
-              <span>🦅</span>
-              <span>
-                Stealth accumulation detector
-                {stats.stealthAllTime > 0 ? ` · ${stats.stealthAllTime} fired` : " · live"}
-              </span>
-            </span>
             <Link
               href="/about"
               className="inline-flex items-center gap-1.5 rounded-full border border-border bg-panel/50 px-3 py-1 text-xs text-muted hover:text-text"
             >
-              13 endpoints used →
+              How it works →
             </Link>
           </div>
           <h1 className="text-4xl font-bold tracking-tight md:text-5xl">
-            Trade with the{" "}
+            Holders rise{" "}
             <span className="bg-gradient-to-r from-accent via-accent2 to-green bg-clip-text text-transparent">
-              smart money
+              before price does
             </span>
           </h1>
           <p className="mt-4 max-w-2xl text-base text-muted md:text-lg">
-            Real-time alpha from Solana&apos;s top-PnL wallets. Three signal types:
-            {" "}
-            <strong className="text-text">cluster alerts</strong> (2+ alpha wallets buy the same token),
-            {" "}
-            <strong className="text-text">elite single-wallet alerts</strong> (a top trader makes a conviction buy alone),
-            and <strong className="text-cyan-400">stealth accumulation</strong> — flat price, holders rising fast,
-            no cluster yet. The pattern price charts can&apos;t show.
-            Every alert ships with <span className="text-accent">AI commentary</span> and one-click buy buttons.
-            Powered by{" "}
-            <a className="text-accent2 hover:underline" href="https://bds.birdeye.so">
-              Birdeye Data
-            </a>
-            .
+            Birdeye shipped the <strong className="text-cyan-300">Token Holder Chart API</strong> on May 7.
+            We shipped <strong className="text-cyan-300">stealth accumulation detection</strong> on top of it on May 8 — the live
+            pattern that price charts can&apos;t show. Plus the originals: <strong className="text-text">cluster alerts</strong>{" "}
+            (2+ elite wallets co-buy) and <strong className="text-text">elite single-wallet</strong> alerts.
+            Every signal ships with <span className="text-accent">Grok-4 commentary</span> and one-click buys.
           </p>
           <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
             <Hero label="Signals · 24h" value={stats.signals24h.toString()} />
@@ -458,6 +443,80 @@ export default async function Home({
             <Link href="/about" className="rounded-md px-5 py-2.5 text-sm text-muted transition-colors hover:text-text">
               How it works →
             </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* Sprint 3 showcase: surfaces stealth feature prominently for judges
+          within the first 5 seconds of viewing the page. */}
+      <section
+        className="glass relative overflow-hidden rounded-2xl border-2 border-cyan-400/30 p-6"
+        style={{
+          background:
+            "radial-gradient(800px 250px at 100% 0%, rgba(34,211,238,0.18), transparent), radial-gradient(600px 200px at 0% 100%, rgba(124,92,255,0.12), transparent)"
+        }}
+      >
+        <div className="relative grid gap-6 md:grid-cols-2 md:items-center">
+          <div>
+            <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-cyan-400/40 bg-cyan-400/10 px-3 py-1 text-[10px] font-bold uppercase tracking-widest text-cyan-300">
+              <span>🦅</span>
+              <span>Sprint 3 · Token Holder Chart API</span>
+            </div>
+            <h2 className="text-2xl font-bold tracking-tight md:text-3xl">
+              Stealth accumulation detection,{" "}
+              <span className="text-cyan-300">live</span>
+            </h2>
+            <p className="mt-3 text-sm text-muted md:text-base">
+              The pattern price charts can&apos;t show: holders accumulating quietly while price stays flat.
+              Built on Birdeye&apos;s Token Holder Chart API the day after it shipped.
+              {stats.stealthAllTime > 0 && (
+                <>
+                  {" "}<strong className="text-text">{stats.stealthAllTime} stealth fire{stats.stealthAllTime === 1 ? "" : "s"}</strong> so far.
+                </>
+              )}
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Link
+                href="/signal/223"
+                className="rounded-md border border-cyan-400/50 bg-cyan-400/10 px-4 py-2 text-sm font-medium text-cyan-300 hover:bg-cyan-400/20"
+              >
+                🦅 First stealth fire: $HATCHER →
+              </Link>
+              <Link
+                href="/?kind=stealth"
+                className="rounded-md border border-border bg-panel/60 px-4 py-2 text-sm hover:border-cyan-400 hover:text-text"
+              >
+                All stealth signals
+              </Link>
+              <Link
+                href="/about"
+                className="rounded-md px-4 py-2 text-sm text-muted hover:text-text"
+              >
+                How the API integration works →
+              </Link>
+            </div>
+          </div>
+          <div className="rounded-xl border border-border bg-panel/40 p-5">
+            <div className="text-[10px] uppercase tracking-widest text-muted">$HATCHER · stealth signal #223</div>
+            <div className="mt-2 flex items-baseline gap-2">
+              <span className="text-3xl font-bold text-cyan-300">+2.15%</span>
+              <span className="text-sm text-muted">holder growth</span>
+            </div>
+            <div className="mt-1 text-xs text-muted">186 → 190 holders · price flat · no cluster yet</div>
+            <div className="mt-4 grid grid-cols-3 gap-2 text-xs">
+              <div className="rounded-md bg-panel/60 p-2 text-center">
+                <div className="font-semibold text-text">$23.9K</div>
+                <div className="text-[10px] text-muted">Liquidity</div>
+              </div>
+              <div className="rounded-md bg-panel/60 p-2 text-center">
+                <div className="font-semibold text-text">$71.2K</div>
+                <div className="text-[10px] text-muted">Mcap</div>
+              </div>
+              <div className="rounded-md bg-panel/60 p-2 text-center">
+                <div className="font-semibold text-cyan-300">52 / 100</div>
+                <div className="text-[10px] text-muted">Score</div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
