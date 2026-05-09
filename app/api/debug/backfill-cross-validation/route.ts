@@ -30,6 +30,11 @@ export async function POST(req: NextRequest) {
   const url = new URL(req.url);
   const dryRun = url.searchParams.get("dryRun") === "1";
   const minBuyers = parseInt(url.searchParams.get("minBuyers") || "2");
+  // ?anyTracked=1 drops the alpha-tier gate (rank ≤ 100 OR pnl ≥ $20k).
+  // Use when the strict gate finds 0 pairs — falls back to "any 2+ of our
+  // 494 tracked wallets converged." Less prestigious framing but still a
+  // valid cross-validation story when the data demands it.
+  const anyTracked = url.searchParams.get("anyTracked") === "1";
 
   const sb = adminClient();
   const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -101,8 +106,9 @@ export async function POST(req: NextRequest) {
   let skippedDup = 0;
 
   for (const [addr, ts] of tradesByToken) {
-    // Filter to alpha-tier wallets only
+    // Filter to alpha-tier wallets only (unless ?anyTracked=1)
     const alphaTrades = ts.filter((t) => {
+      if (anyTracked) return true;
       const r = t.wallets?.rank ?? 9999;
       const pnl = t.wallets?.pnl_30d_usd ?? 0;
       return r <= 100 || pnl >= 20000;
