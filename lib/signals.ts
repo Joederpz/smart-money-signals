@@ -866,13 +866,20 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
       meta = await safeTokenOverview(c.token_address).catch(() => null);
     }
 
-    // Require meta to persist — this gives us symbol, name, liquidity, mcap, vol.
-    // Without it, the signal would ship with null fields and we can't verify
-    // the token isn't garbage. If Birdeye rate-limits or token isn't indexed,
-    // skip — it'll retry on next detect run.
+    // Require meta to persist — for cluster/elite/bleed signals, we need
+    // symbol+liq+mcap to verify the token isn't garbage. STEALTH is the
+    // exception: it fires on fresh pump.fun mints Birdeye doesn't index yet,
+    // and uses the symbol from our snapshot pool (Helius getAsset). The
+    // holder-growth pattern itself IS the signal.
     if (!meta || !meta.symbol) {
-      console.log(`[persistSignals] skip ${c.token_address.slice(0,8)} — no Birdeye meta (rate limit or unindexed token)`);
-      continue;
+      if (side === "stealth" && c.token_symbol) {
+        // Fresh pump.fun mint without Birdeye meta — accept it. Symbol from
+        // pump-scan via Helius. We skip liq/mcap gates further down.
+        meta = { symbol: c.token_symbol, name: c.token_name, liquidity: null, marketCap: null };
+      } else {
+        console.log(`[persistSignals] skip ${c.token_address.slice(0,8)} — no Birdeye meta (rate limit or unindexed token)`);
+        continue;
+      }
     }
 
     // GUARD: reject the safeTokenOverview address-slice fallback. When Birdeye
@@ -896,21 +903,26 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
     // Quality filters: skip dust tokens. ALSO skip when the field is missing
     // (Birdeye returns null for unindexed/rugged tokens — those bypassed the
     // gate before because `null < N` is false).
-    const minLiq = parseFloat(process.env.SIGNAL_MIN_LIQUIDITY || "25000");
-    const minVol = parseFloat(process.env.SIGNAL_MIN_24H_VOL || "5000");
-    const minMcap = parseFloat(process.env.SIGNAL_MIN_MARKETCAP || "50000");
+    // STEALTH bypasses these — its detector already applied stealth-specific
+    // floors ($0 liq / $10k mcap), and pump.fun bonding-curve tokens have
+    // $0 DEX liq by design.
+    if (side !== "stealth") {
+      const minLiq = parseFloat(process.env.SIGNAL_MIN_LIQUIDITY || "25000");
+      const minVol = parseFloat(process.env.SIGNAL_MIN_24H_VOL || "5000");
+      const minMcap = parseFloat(process.env.SIGNAL_MIN_MARKETCAP || "50000");
 
-    if (meta?.liquidity == null || meta.liquidity < minLiq) {
-      console.log(`[persistSignals] skip ${canonicalSymbol || c.token_address.slice(0,8)} liquidity=${meta?.liquidity} < minLiq=${minLiq} (or null)`);
-      continue;
-    }
-    if (meta?.marketCap == null || meta.marketCap < minMcap) {
-      console.log(`[persistSignals] skip ${canonicalSymbol || c.token_address.slice(0,8)} mcap=${meta?.marketCap} < minMcap=${minMcap} (or null)`);
-      continue;
-    }
-    if (meta?.v24hUSD != null && meta.v24hUSD < minVol) {
-      console.log(`[persistSignals] skip ${canonicalSymbol || c.token_address.slice(0,8)} 24hVol=${meta.v24hUSD} < minVol=${minVol}`);
-      continue;
+      if (meta?.liquidity == null || meta.liquidity < minLiq) {
+        console.log(`[persistSignals] skip ${canonicalSymbol || c.token_address.slice(0,8)} liquidity=${meta?.liquidity} < minLiq=${minLiq} (or null)`);
+        continue;
+      }
+      if (meta?.marketCap == null || meta.marketCap < minMcap) {
+        console.log(`[persistSignals] skip ${canonicalSymbol || c.token_address.slice(0,8)} mcap=${meta?.marketCap} < minMcap=${minMcap} (or null)`);
+        continue;
+      }
+      if (meta?.v24hUSD != null && meta.v24hUSD < minVol) {
+        console.log(`[persistSignals] skip ${canonicalSymbol || c.token_address.slice(0,8)} 24hVol=${meta.v24hUSD} < minVol=${minVol}`);
+        continue;
+      }
     }
 
     // Reuse cached topHolderPct if available (saves another Birdeye call)
