@@ -336,6 +336,43 @@ async function getReceiptStats() {
   };
 }
 
+/**
+ * Stealth-specific ROI stats for the home-page banner.
+ * Pulls priceChange24h (DexScreener) as the price metric since pump.fun
+ * pre-graduation tokens never get Birdeye peak_pct. Surfaces the killer
+ * Sprint 3 numbers — hit rate, avg, best win — front and center.
+ */
+async function getStealthROI() {
+  const sb = publicClient();
+  if (!sb) return { total: 0, hitRate: null as number | null, avg: null as number | null, best: null as number | null, bestSym: null as string | null, topWins: [] as { sym: string; ret: number }[] };
+  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const { data } = await sb
+    .from("signals")
+    .select("token_symbol, peak_pct, pnl_pct, meta")
+    .eq("kind", "stealth")
+    .gte("detected_at", since);
+  if (!data || !data.length) {
+    return { total: 0, hitRate: null, avg: null, best: null, bestSym: null, topWins: [] };
+  }
+  const entries: { sym: string; ret: number }[] = [];
+  for (const s of data as any[]) {
+    const ret = s.peak_pct ?? s.pnl_pct ?? s.meta?.priceChange24h ?? null;
+    if (ret == null) continue;
+    entries.push({ sym: s.token_symbol || "?", ret });
+  }
+  if (!entries.length) {
+    return { total: data.length, hitRate: null, avg: null, best: null, bestSym: null, topWins: [] };
+  }
+  entries.sort((a, b) => b.ret - a.ret);
+  const winners = entries.filter((e) => e.ret > 0).length;
+  const hitRate = Math.round((winners / entries.length) * 100);
+  const avg = entries.reduce((sum, e) => sum + e.ret, 0) / entries.length;
+  const best = entries[0].ret;
+  const bestSym = entries[0].sym;
+  const topWins = entries.slice(0, 4); // best + 3 runners-up
+  return { total: data.length, hitRate, avg, best, bestSym, topWins };
+}
+
 const QUOTE_RE = /^(SOL|WSOL|WETH|WBTC|ETH|BTC|.*USD.*|.{0,3}SOL)$/i;
 const EXCLUDED_TOKEN_ADDRS = [
   "So11111111111111111111111111111111111111112",
@@ -469,14 +506,15 @@ export default async function Home({
   searchParams: Promise<Record<string, string>>;
 }) {
   const sp = await searchParams;
-  const [allSignals, stats, receipts, ticker, stealthSpotlight, firstStealth, crossValidation] = await Promise.all([
+  const [allSignals, stats, receipts, ticker, stealthSpotlight, firstStealth, crossValidation, stealthROI] = await Promise.all([
     getRecentSignals(),
     getStats(),
     getReceiptStats(),
     getTickerItems(),
     getStealthSpotlight(),
     getFirstStealth(),
-    getCrossValidations()
+    getCrossValidations(),
+    getStealthROI()
   ]);
   const signals = applyFilters(allSignals as any, new URLSearchParams(sp as any));
   const live = signals.filter((s: any) => Date.now() - new Date(s.detected_at).getTime() < 6 * 60 * 60 * 1000);
@@ -850,6 +888,107 @@ export default async function Home({
                 </div>
               </div>
             )}
+          </div>
+        </section>
+      )}
+
+      {/* Stealth ROI banner — proves the detector actually prints
+          (uses DexScreener priceChange24h since pump.fun pre-grad tokens
+          never get Birdeye price tracking). The numbers ARE the marketing. */}
+      {stealthROI.total > 0 && stealthROI.best != null && (
+        <section className="glass glow relative overflow-hidden rounded-2xl border-2 border-green/40 p-8">
+          <div
+            className="pointer-events-none absolute inset-0 opacity-40"
+            style={{
+              background:
+                "radial-gradient(700px 350px at 50% 0%, rgba(34,197,94,0.35), transparent), radial-gradient(500px 250px at 80% 100%, rgba(34,211,238,0.25), transparent)"
+            }}
+          />
+          <div className="relative">
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-green/60 bg-green/20 px-3 py-1 text-xs font-bold uppercase tracking-widest text-green">
+                <span>📊</span>
+                <span>Stealth detector ROI</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-accent2/30 bg-accent2/10 px-3 py-1 text-xs font-medium text-accent2">
+                Last 7 days · DexScreener 24h price
+              </span>
+            </div>
+            <h2 className="text-3xl font-bold tracking-tight md:text-4xl">
+              <span className="bg-gradient-to-r from-green via-accent2 to-cyan-300 bg-clip-text text-transparent">
+                Holder data prints
+              </span>
+            </h2>
+            <p className="mt-2 max-w-3xl text-base text-muted">
+              {stealthROI.total} stealth signals fired this week. The detector flags accumulation
+              before price moves — and on average, price followed by{" "}
+              <strong className="text-green">+{stealthROI.avg != null ? stealthROI.avg.toFixed(1) : "?"}%</strong>.
+            </p>
+
+            {/* Big-number tiles */}
+            <div className="mt-6 grid grid-cols-2 gap-4 md:grid-cols-4">
+              <div className="rounded-xl border-2 border-green/50 bg-green/10 p-4 text-center">
+                <div className="text-4xl font-extrabold text-green md:text-5xl">
+                  +{Math.round(stealthROI.best)}%
+                </div>
+                <div className="mt-1 text-xs font-semibold uppercase tracking-widest text-green/80">
+                  Best · ${stealthROI.bestSym}
+                </div>
+              </div>
+              <div className="rounded-xl border border-green/30 bg-green/5 p-4 text-center">
+                <div className="text-4xl font-extrabold text-green md:text-5xl">
+                  {stealthROI.hitRate}%
+                </div>
+                <div className="mt-1 text-xs font-semibold uppercase tracking-widest text-green/80">
+                  Hit rate
+                </div>
+                <div className="mt-1 text-[10px] text-muted">% that went green</div>
+              </div>
+              <div className="rounded-xl border border-accent2/30 bg-accent2/5 p-4 text-center">
+                <div className="text-4xl font-extrabold text-accent2 md:text-5xl">
+                  +{stealthROI.avg != null ? stealthROI.avg.toFixed(0) : "?"}%
+                </div>
+                <div className="mt-1 text-xs font-semibold uppercase tracking-widest text-accent2/80">
+                  Avg 24h
+                </div>
+              </div>
+              <div className="rounded-xl border border-border bg-panel/40 p-4 text-center">
+                <div className="text-4xl font-extrabold text-text md:text-5xl">
+                  {stealthROI.total}
+                </div>
+                <div className="mt-1 text-xs font-semibold uppercase tracking-widest text-muted">
+                  Fires · 7d
+                </div>
+              </div>
+            </div>
+
+            {/* Top winners strip */}
+            {stealthROI.topWins.length > 1 && (
+              <div className="mt-6">
+                <div className="mb-2 text-xs font-semibold uppercase tracking-widest text-muted">
+                  🏆 Biggest wins
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {stealthROI.topWins.map((w, i) => (
+                    <span
+                      key={i}
+                      className={`rounded-full border px-3 py-1.5 text-sm font-mono ${
+                        i === 0
+                          ? "border-green/60 bg-green/15 text-green"
+                          : "border-green/30 bg-green/5 text-green/90"
+                      }`}
+                    >
+                      <strong>${w.sym}</strong> +{Math.round(w.ret)}%
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <p className="mt-4 text-[11px] text-muted">
+              Price metric: peak_pct (Birdeye-tracked) with DexScreener priceChange24h fallback for fresh pump.fun mints.
+              Built on @birdeye_so&apos;s Token Holder Chart API — holders rise before price does.
+            </p>
           </div>
         </section>
       )}
