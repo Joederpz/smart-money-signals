@@ -30,7 +30,9 @@ function isAddressSlice(addr: string | null | undefined, sym: string | null | un
   return addr.toLowerCase().startsWith(sym.toLowerCase()) && sym.length <= 8;
 }
 
-export async function GET() {
+export async function GET(req: Request) {
+  const debug = new URL(req.url).searchParams.get("debug") === "1";
+
   const sb = publicClient();
   if (!sb) return NextResponse.json({ items: [] });
   // volume_usd >= 1 to drop $0/null entries; was 50 but pump.fun bonding-curve
@@ -123,5 +125,22 @@ export async function GET() {
       block_time: t.block_time
     }));
 
+  if (debug) {
+    return NextResponse.json({
+      items,
+      _debug: {
+        raw_trade_count: data.length,
+        needsLookup_count: needsLookup.length,
+        symbolMap_resolved: Object.keys(symbolMap).length,
+        sample_raw: data.slice(0, 3).map((t: any) => ({
+          wallet: t.wallet?.slice(0, 8),
+          sym: t.token_symbol,
+          addr: t.token_address?.slice(0, 12),
+          vol: t.volume_usd,
+          symbolMap_hit: !!symbolMap[t.token_address]
+        }))
+      }
+    });
+  }
   return NextResponse.json({ items });
 }
