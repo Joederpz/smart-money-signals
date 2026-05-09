@@ -157,7 +157,10 @@ export async function GET(req: NextRequest) {
   //        Set ?refreshHistory=0 to skip.
   const url = new URL(req.url);
   const doRefreshHistory = url.searchParams.get("refreshHistory") !== "0";
-  const historyTokensPerRun = parseInt(url.searchParams.get("historyN") || "20");
+  // Default raised 20 -> 120 so every pool token gets a fresh history point
+  // each run (pool is 100-300 tokens, default of 20 left most tokens stale
+  // for hours). User can still override with ?historyN=N to throttle.
+  const historyTokensPerRun = parseInt(url.searchParams.get("historyN") || "120");
   log.history_refresh = { appended: 0 };
 
   if (doRefreshHistory) {

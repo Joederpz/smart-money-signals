@@ -94,13 +94,25 @@ function buildUserPrompt(x: CommentaryInput): string {
       typeof oldH === "number" && typeof newH === "number" && typeof growth === "number"
         ? `Holders went from ${oldH.toLocaleString()} to ${newH.toLocaleString()} (+${growth.toFixed(1)}%)`
         : `Holder count rising fast`;
+
+    // ONLY include data fields we actually have. Showing "?" or "$?" makes the
+    // model hallucinate placeholder variables ($X, $Y, $Z) instead of writing
+    // a real sentence. Better to omit unknown fields entirely.
+    const factLines: string[] = [];
+    if (typeof x.liquidity === "number" && x.liquidity > 0) factLines.push(`Liquidity: $${x.liquidity.toLocaleString()}`);
+    if (typeof x.marketCap === "number" && x.marketCap > 0) factLines.push(`Market cap: $${x.marketCap.toLocaleString()}`);
+    if (typeof x.v24hUSD === "number" && x.v24hUSD > 0) factLines.push(`24h volume: $${x.v24hUSD.toLocaleString()}`);
+    if (typeof x.topHolderPct === "number") factLines.push(`Top-10 holders: ${x.topHolderPct.toFixed(0)}%`);
+    factLines.push(`Risk tier: ${risk.tier}`);
+    const factsBlock = factLines.length ? factLines.join(". ") + "." : "Token is too fresh for Birdeye to have indexed price/liquidity data yet — holder growth is the only available signal.";
+
     return `Solana stealth-accumulation signal: $${x.symbol}.
 
 ${growthLine} while price stayed flat — no smart-money cluster has fired yet. This is exactly the pattern Birdeye's Token Holder Chart API surfaces: holder retention leading price.
 
-Liquidity: $${x.liquidity?.toLocaleString() || "?"}. Market cap: $${x.marketCap?.toLocaleString() || "?"}. 24h volume: $${x.v24hUSD?.toLocaleString() || "?"}. Top-10 holders: ${x.topHolderPct?.toFixed(0) ?? "?"}%. Risk tier: ${risk.tier}.
+${factsBlock}
 
-Write 2 sentences for a trader. Frame this as an early-entry opportunity (or call out the trap if structure is bad). Mention holder count and growth rate explicitly.`;
+Write exactly 2 sentences for a trader. Frame this as an early-entry opportunity. Reference ONLY the holder count and growth rate plus any fact line above — DO NOT invent or use placeholder variables like $X or $Y for unknown fields. If a field is not given, simply do not mention it.`;
   }
 
   // Buy/sell cluster signal — include holder data when it adds context.

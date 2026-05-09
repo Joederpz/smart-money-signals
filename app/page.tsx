@@ -108,6 +108,7 @@ async function getStealthSpotlight() {
     .eq("kind", "stealth")
     .gte("detected_at", since)
     .order("score", { ascending: false })
+    .order("detected_at", { ascending: false }) // tiebreaker — newest score-95 wins
     .limit(1);
   if (data && data.length) {
     const sig = data[0] as any;
