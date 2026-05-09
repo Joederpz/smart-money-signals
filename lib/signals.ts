@@ -88,7 +88,18 @@ function isLikelyQuoteToken(symbol: string | null | undefined): boolean {
   return false;
 }
 
-export async function detectSignals(side: "buy" | "sell" = "buy"): Promise<SignalCandidate[]> {
+export async function detectSignals(
+  side: "buy" | "sell" = "buy",
+  /**
+   * Cross-validation bypass: if a token already has an active stealth signal,
+   * we waive the cluster volume floor for it. The story is "our stealth caught
+   * it first, smart wallets confirmed" — that's true regardless of dollar size,
+   * so even small confirming buys should fire the cluster signal that proves
+   * the cross-validation pattern. Standalone clusters still need the $300/$100
+   * floor to keep the alert credible. Pass an empty set or omit to disable.
+   */
+  bypassVolumeForAddrs: Set<string> = new Set()
+): Promise<SignalCandidate[]> {
   const sb = adminClient();
   const since = new Date(Date.now() - WINDOW_MINUTES * 60 * 1000).toISOString();
 
@@ -152,9 +163,16 @@ export async function detectSignals(side: "buy" | "sell" = "buy"): Promise<Signa
     // Volume gate: cluster must show real conviction
     // - Combined volume ≥ $300 (filters dust like the $126 Apple exit)
     // - Avg per wallet ≥ $100 (no token dust)
-    if (combined_volume_usd < 300) continue;
-    const avgVolPerWallet = combined_volume_usd / buyers.length;
-    if (avgVolPerWallet < 100) continue;
+    // Cross-validation bypass: if this token already has an active stealth
+    // signal, we waive the volume floor — confirming alpha-wallet buys count
+    // regardless of size, since the value is "stealth predicted, cluster
+    // confirmed" not "smart money moved big size."
+    const bypassVolume = bypassVolumeForAddrs.has(token);
+    if (!bypassVolume) {
+      if (combined_volume_usd < 300) continue;
+      const avgVolPerWallet = combined_volume_usd / buyers.length;
+      if (avgVolPerWallet < 100) continue;
+    }
 
     const first_buy_time = new Date(rows[0].block_time);
     const buyer_ranks = buyers.map((w) => {

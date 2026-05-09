@@ -20,9 +20,26 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
+  // Cross-validation bypass: query tokens with active stealth signals (last 7d)
+  // so the cluster detector can waive its volume floor on confirming buys.
+  // Story: "stealth caught it, smart wallets confirmed" — true regardless of
+  // dollar size. Without this, $300/$100 cluster gates suppress small alpha
+  // confirmations that ARE the cross-validation moment.
+  const sbEarly = adminClient();
+  const stealthSince = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const { data: stealthTokens } = await sbEarly
+    .from("signals")
+    .select("token_address")
+    .eq("kind", "stealth")
+    .gte("detected_at", stealthSince);
+  const stealthAddrs = new Set<string>(
+    (stealthTokens || []).map((r: any) => r.token_address).filter(Boolean)
+  );
+  console.log(`[detect-signals] cross-val bypass set: ${stealthAddrs.size} active stealth tokens`);
+
   // Detect clusters, elite single-wallet, sells, trending, stealth, graduations, AND holder bleed in parallel
   const [buyCandidates, sellCandidates, trendingCandidates, eliteCandidates, stealthCandidates, graduationCandidates, bleedCandidates] = await Promise.all([
-    detectSignals("buy"),
+    detectSignals("buy", stealthAddrs),
     detectSignals("sell"),
     detectTrendingSignals(),
     detectEliteSignals(),
