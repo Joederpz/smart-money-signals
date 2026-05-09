@@ -587,7 +587,18 @@ export async function detectGraduations(): Promise<SignalCandidate[]> {
     .eq("kind", "graduation");
   const alreadyFired = new Set((priorGrads || []).map((r: any) => r.token_address));
 
-  const eligible = pumpAddrs.filter((a) => !alreadyFired.has(a)).slice(0, maxPerRun);
+  // Only consider tokens whose snapshot is FRESH (added in last 48h). This
+  // avoids firing graduation on old established tokens that just happen to be
+  // pump-suffix and recently added to our seed pool — those graduated weeks ago.
+  // Combined with alreadyFired dedup, ensures we only catch genuine fresh
+  // graduation events.
+  const FRESH_MS = 48 * 60 * 60 * 1000;
+  const fresh = pumpAddrs.filter((a) => {
+    const snap = snaps[a];
+    if (!snap?.ts) return false;
+    return Date.now() - new Date(snap.ts).getTime() < FRESH_MS;
+  });
+  const eligible = fresh.filter((a) => !alreadyFired.has(a)).slice(0, maxPerRun);
   if (!eligible.length) return [];
 
   const candidates: SignalCandidate[] = [];
@@ -599,12 +610,6 @@ export async function detectGraduations(): Promise<SignalCandidate[]> {
     const mcap = meta.marketCap ?? 0;
     if (liq < minLiq) continue;
     if (mcap < minMcap) continue;
-
-    // Avoid stale already-graduated long-ago tokens: only count this as a
-    // FRESH graduation if we don't have a stable history of high liquidity
-    // (i.e., the snapshot baseline was low or absent).
-    // For now we let any first-time-detection fire — the alreadyFired gate
-    // handles dedup. Tighten if we see false positives.
 
     candidates.push({
       token_address: addr,
