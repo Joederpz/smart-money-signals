@@ -78,6 +78,55 @@ async function getRecentSignals() {
     .slice(0, 30);
 }
 
+/**
+ * The "spotlight" stealth signal for the home-page showcase.
+ *
+ * Strategy: pick the highest-scoring stealth signal from the last 24h.
+ * If none qualify, fall back to the canonical first-ever fire (HATCHER #223)
+ * so the section never goes empty.
+ *
+ * Result: judges always see a fresh, impressive stealth example up top, while
+ * HATCHER stays referenced separately as the historical "first fire."
+ */
+async function getStealthSpotlight() {
+  const sb = publicClient();
+  if (!sb) return null;
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const { data } = await sb
+    .from("signals")
+    .select("id, token_symbol, token_address, score, meta, detected_at")
+    .eq("kind", "stealth")
+    .gte("detected_at", since)
+    .order("score", { ascending: false })
+    .limit(1);
+  if (data && data.length) return data[0] as any;
+  // Fallback: first-ever stealth (canonical Sprint 3 reference)
+  const { data: first } = await sb
+    .from("signals")
+    .select("id, token_symbol, token_address, score, meta, detected_at")
+    .eq("kind", "stealth")
+    .order("detected_at", { ascending: true })
+    .limit(1);
+  return (first?.[0] || null) as any;
+}
+
+/**
+ * Always returns the canonical first-ever stealth signal (HATCHER #223 in
+ * production) — the historical Sprint 3 reference point, separate from
+ * whatever's currently spotlighted.
+ */
+async function getFirstStealth() {
+  const sb = publicClient();
+  if (!sb) return null;
+  const { data } = await sb
+    .from("signals")
+    .select("id, token_symbol, detected_at")
+    .eq("kind", "stealth")
+    .order("detected_at", { ascending: true })
+    .limit(1);
+  return (data?.[0] || null) as any;
+}
+
 async function getStats() {
   const sb = publicClient();
   if (!sb) return { signals24h: 0, walletCount: 0, hitRate: null, tradesToday: 0, signalsAllTime: 0, daysRunning: 0, lastSignalMinAgo: null as number | null, stealthAllTime: 0, tokensMonitored: 0 };
@@ -317,11 +366,13 @@ export default async function Home({
   searchParams: Promise<Record<string, string>>;
 }) {
   const sp = await searchParams;
-  const [allSignals, stats, receipts, ticker] = await Promise.all([
+  const [allSignals, stats, receipts, ticker, stealthSpotlight, firstStealth] = await Promise.all([
     getRecentSignals(),
     getStats(),
     getReceiptStats(),
-    getTickerItems()
+    getTickerItems(),
+    getStealthSpotlight(),
+    getFirstStealth()
   ]);
   const signals = applyFilters(allSignals as any, new URLSearchParams(sp as any));
   const live = signals.filter((s: any) => Date.now() - new Date(s.detected_at).getTime() < 6 * 60 * 60 * 1000);
@@ -448,8 +499,9 @@ export default async function Home({
         </div>
       </section>
 
-      {/* Sprint 3 showcase: surfaces stealth feature prominently for judges
-          within the first 5 seconds of viewing the page. */}
+      {/* Sprint 3 showcase: spotlight the top stealth signal in last 24h
+          so judges see fresh, impressive data within 5 seconds. HATCHER
+          stays referenced separately as the historical "first fire." */}
       <section
         className="glass relative overflow-hidden rounded-2xl border-2 border-cyan-400/30 p-6"
         style={{
@@ -475,14 +527,24 @@ export default async function Home({
                   {" "}<strong className="text-text">{stats.stealthAllTime} stealth fire{stats.stealthAllTime === 1 ? "" : "s"}</strong> so far.
                 </>
               )}
+              {firstStealth && firstStealth.id && (
+                <>
+                  {" "}First fire on May 8:{" "}
+                  <Link href={`/signal/${firstStealth.id}`} className="text-cyan-300 hover:underline">
+                    ${firstStealth.token_symbol || "HATCHER"} #{firstStealth.id}
+                  </Link>.
+                </>
+              )}
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
-              <Link
-                href="/signal/223"
-                className="rounded-md border border-cyan-400/50 bg-cyan-400/10 px-4 py-2 text-sm font-medium text-cyan-300 hover:bg-cyan-400/20"
-              >
-                🦅 First stealth fire: $HATCHER →
-              </Link>
+              {stealthSpotlight && (
+                <Link
+                  href={`/signal/${stealthSpotlight.id}`}
+                  className="rounded-md border border-cyan-400/50 bg-cyan-400/10 px-4 py-2 text-sm font-medium text-cyan-300 hover:bg-cyan-400/20"
+                >
+                  🦅 Top fire: ${stealthSpotlight.token_symbol || "TOKEN"} → score {Math.round(stealthSpotlight.score)}
+                </Link>
+              )}
               <Link
                 href="/?kind=stealth"
                 className="rounded-md border border-border bg-panel/60 px-4 py-2 text-sm hover:border-cyan-400 hover:text-text"
@@ -497,28 +559,53 @@ export default async function Home({
               </Link>
             </div>
           </div>
-          <div className="rounded-xl border border-border bg-panel/40 p-5">
-            <div className="text-[10px] uppercase tracking-widest text-muted">$HATCHER · stealth signal #223</div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="text-3xl font-bold text-cyan-300">+2.15%</span>
-              <span className="text-sm text-muted">holder growth</span>
+          {stealthSpotlight ? (
+            <Link href={`/signal/${stealthSpotlight.id}`} className="block">
+              <div className="rounded-xl border border-border bg-panel/40 p-5 transition-colors hover:border-cyan-400/60">
+                <div className="flex items-center justify-between text-[10px] uppercase tracking-widest text-muted">
+                  <span>${stealthSpotlight.token_symbol || "?"} · signal #{stealthSpotlight.id}</span>
+                  <span className="text-cyan-300">LIVE</span>
+                </div>
+                <div className="mt-2 flex items-baseline gap-2">
+                  <span className="text-3xl font-bold text-cyan-300">
+                    {typeof stealthSpotlight.meta?.stealthGrowthPct === "number"
+                      ? `+${Number(stealthSpotlight.meta.stealthGrowthPct).toFixed(1)}%`
+                      : "—"}
+                  </span>
+                  <span className="text-sm text-muted">holder growth</span>
+                </div>
+                <div className="mt-1 text-xs text-muted">
+                  {stealthSpotlight.meta?.stealthOldHolders ?? "?"} → {stealthSpotlight.meta?.stealthCurrentHolders ?? "?"} holders · price flat · no cluster yet
+                </div>
+                <div className="mt-4 grid grid-cols-3 gap-2 text-xs">
+                  <div className="rounded-md bg-panel/60 p-2 text-center">
+                    <div className="font-semibold text-text">
+                      {stealthSpotlight.meta?.liquidity != null
+                        ? `$${stealthSpotlight.meta.liquidity >= 1000 ? Math.round(stealthSpotlight.meta.liquidity / 1000) + "K" : Math.round(stealthSpotlight.meta.liquidity)}`
+                        : "—"}
+                    </div>
+                    <div className="text-[10px] text-muted">Liquidity</div>
+                  </div>
+                  <div className="rounded-md bg-panel/60 p-2 text-center">
+                    <div className="font-semibold text-text">
+                      {stealthSpotlight.meta?.marketCap != null
+                        ? `$${stealthSpotlight.meta.marketCap >= 1e6 ? (stealthSpotlight.meta.marketCap / 1e6).toFixed(1) + "M" : Math.round(stealthSpotlight.meta.marketCap / 1000) + "K"}`
+                        : "—"}
+                    </div>
+                    <div className="text-[10px] text-muted">Mcap</div>
+                  </div>
+                  <div className="rounded-md bg-panel/60 p-2 text-center">
+                    <div className="font-semibold text-cyan-300">{Math.round(stealthSpotlight.score)} / 100</div>
+                    <div className="text-[10px] text-muted">Score</div>
+                  </div>
+                </div>
+              </div>
+            </Link>
+          ) : (
+            <div className="rounded-xl border border-border bg-panel/40 p-5 text-center text-sm text-muted">
+              Stealth detector is monitoring — first fire will spotlight here.
             </div>
-            <div className="mt-1 text-xs text-muted">186 → 190 holders · price flat · no cluster yet</div>
-            <div className="mt-4 grid grid-cols-3 gap-2 text-xs">
-              <div className="rounded-md bg-panel/60 p-2 text-center">
-                <div className="font-semibold text-text">$23.9K</div>
-                <div className="text-[10px] text-muted">Liquidity</div>
-              </div>
-              <div className="rounded-md bg-panel/60 p-2 text-center">
-                <div className="font-semibold text-text">$71.2K</div>
-                <div className="text-[10px] text-muted">Mcap</div>
-              </div>
-              <div className="rounded-md bg-panel/60 p-2 text-center">
-                <div className="font-semibold text-cyan-300">52 / 100</div>
-                <div className="text-[10px] text-muted">Score</div>
-              </div>
-            </div>
-          </div>
+          )}
         </div>
       </section>
 
