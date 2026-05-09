@@ -65,10 +65,11 @@ async function getRecentSignals() {
     // doesn't apply to fresh pump.fun bonding-curve tokens with $0 DEX liq.
     .filter((s: any) => s.kind === "stealth" || !isUnindexedToken(s))
     // Graduations are token lifecycle EVENTS, not smart-money trade signals.
-    // Keep them out of the main signal grid; they still surface on /signals
-    // (via kind filter), individual /signal/[id] pages, Telegram broadcasts,
-    // and the kind=graduation API filter.
-    .filter((s: any) => s.kind !== "graduation")
+    // Bleeds are exit/distribution warnings — different brand than the alpha-feed.
+    // Both still surface on /?kind=graduation and /?kind=bleed (filter pill),
+    // individual /signal/[id] pages, Telegram broadcasts. Just not in the
+    // default 'alpha' grid where they'd dilute the positive-signal narrative.
+    .filter((s: any) => s.kind !== "graduation" && s.kind !== "bleed")
     .filter((s: any) => {
       if (seen.has(s.token_address)) return false;
       seen.add(s.token_address);
