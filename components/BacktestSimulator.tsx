@@ -39,14 +39,23 @@ export function BacktestSimulator({ signals }: { signals: SimSig[] }) {
     }));
 
     if (!adjusted.length) {
-      return { n: 0, totalPnl: 0, hitRate: 0, totalReturn: 0, finalValue: size, best: null, worst: null, single: false };
+      return { n: 0, totalPnl: 0, hitRate: 0, totalReturn: 0, finalValue: size, deployed: size, profit: 0, best: null, worst: null, single: false };
     }
 
     const wins = adjusted.filter((s) => s.adjustedPnl > 0).length;
-    const compound = adjusted.reduce((acc, s) => acc * (1 + s.adjustedPnl / 100), 1);
-    const totalReturn = (compound - 1) * 100;
-    const finalValue = size * compound;
-    const sorted = [...adjusted].sort((a, b) => b.adjustedPnl - a.adjustedPnl);
+    // PARALLEL BETS MODEL: each signal is its own $size bet — final = sum of returns.
+    // Memecoin signals fire concurrently, so realistic execution is parallel
+    // (you can't actually "compound" $100 through 58 trades that all happen the same week).
+    const deployed = size * adjusted.length;
+    const profit = adjusted.reduce((s, x) => s + (size * x.adjustedPnl) / 100, 0);
+    const finalValue = deployed + profit;
+    const totalReturn = (profit / deployed) * 100;
+    // Sort by adjusted return (capped) DESC, then break ties on original peak —
+    // so $UFO peak +1864% wins over $GOBALIEN peak +231% when both are capped at TP.
+    const sorted = [...adjusted].sort((a, b) => {
+      if (b.adjustedPnl !== a.adjustedPnl) return b.adjustedPnl - a.adjustedPnl;
+      return b.pnl - a.pnl;
+    });
 
     return {
       n: adjusted.length,
@@ -54,6 +63,8 @@ export function BacktestSimulator({ signals }: { signals: SimSig[] }) {
       hitRate: Math.round((wins / adjusted.length) * 100),
       totalReturn,
       finalValue,
+      deployed,
+      profit,
       best: sorted[0],
       worst: sorted[sorted.length - 1],
       single: adjusted.length === 1
