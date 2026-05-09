@@ -16,24 +16,43 @@ type Candle = { unixTime: number; o: number; h: number; l: number; c: number; v:
 export function SignalReplay({
   candles,
   signalTime,
-  priceAtSignal
+  priceAtSignal,
+  liquidity,
+  marketCap
 }: {
   candles: Candle[];
   signalTime: number;
   priceAtSignal: number | null;
+  liquidity?: number | null;
+  marketCap?: number | null;
 }) {
   if (!candles.length) {
-    // Most common case: token isn't on Birdeye yet (fresh pump.fun mint
-    // pre-graduation). Birdeye starts indexing OHLCV once the token
-    // migrates to a DEX (Raydium) with real liquidity.
+    // Distinguish "fresh pump.fun pre-graduation" from "graduated but Birdeye
+    // OHLCV failed to return data". A token with real liquidity ($50K+) or
+    // market cap ($500K+) is clearly post-graduation — empty candles there
+    // means a temporary Birdeye API issue, not a pre-graduation state.
+    const isLikelyGraduated =
+      (liquidity != null && liquidity > 50000) ||
+      (marketCap != null && marketCap > 500000);
+
     return (
       <div className="flex flex-col items-center gap-2 py-12 text-center">
         <div className="text-[10px] uppercase tracking-widest text-muted">Price chart pending</div>
         <div className="text-2xl font-semibold text-muted/80">—</div>
         <div className="max-w-sm text-xs text-muted">
-          Token isn&apos;t indexed by Birdeye yet — typical for pre-graduation pump.fun mints.
-          Price candles populate once the token migrates to a DEX with real liquidity (graduation event).
-          Holder accumulation below is the leading indicator until then.
+          {isLikelyGraduated ? (
+            <>
+              Birdeye OHLCV temporarily unavailable for this token (rate limit or transient API issue).
+              Live price data is still showing above — try refreshing in a minute, or check{" "}
+              <span className="text-cyan-300">Dexscreener</span> button below for the chart.
+            </>
+          ) : (
+            <>
+              Token isn&apos;t indexed by Birdeye yet — typical for pre-graduation pump.fun mints.
+              Price candles populate once the token migrates to a DEX with real liquidity (graduation event).
+              Holder accumulation below is the leading indicator until then.
+            </>
+          )}
         </div>
       </div>
     );

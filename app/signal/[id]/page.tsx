@@ -446,7 +446,13 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
       {/* Chart */}
       <div className="glass rounded-2xl p-6">
         <h2 className="mb-4 text-lg font-semibold">Price action</h2>
-        <SignalReplay candles={candles} signalTime={signalTime} priceAtSignal={signal.price_at_signal} />
+        <SignalReplay
+          candles={candles}
+          signalTime={signalTime}
+          priceAtSignal={signal.price_at_signal}
+          liquidity={meta?.liquidity ?? signal.meta?.liquidity ?? null}
+          marketCap={meta?.marketCap ?? signal.meta?.marketCap ?? null}
+        />
       </div>
 
       {/* Holder accumulation chart — built on Birdeye's holder data */}
