@@ -147,9 +147,10 @@ async function getCrossValidations() {
   const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const { data } = await sb
     .from("signals")
-    .select("id, kind, token_address, token_symbol, detected_at, score, meta")
+    .select("id, kind, token_address, token_symbol, detected_at, score, buyer_count, meta")
     .gte("detected_at", since)
-    .order("detected_at", { ascending: true });
+    .order("detected_at", { ascending: true })
+    .limit(2000); // hard ceiling — protects home-page render as signals grow
   if (!data) return { stealthToCluster: [], clusterToStealth: [] };
 
   const byToken: Record<string, any[]> = {};

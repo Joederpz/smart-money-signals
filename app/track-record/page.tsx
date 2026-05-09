@@ -43,7 +43,8 @@ async function loadAll(days: number): Promise<Sig[]> {
     .from("signals")
     .select("id, token_symbol, score, pnl_pct, pnl_1h_pct, pnl_6h_pct, pnl_24h_pct, peak_pct, detected_at, buyer_count, kind, combined_volume_usd")
     .gte("detected_at", since)
-    .order("detected_at", { ascending: true });
+    .order("detected_at", { ascending: true })
+    .limit(2000); // hard ceiling — protects render time as signals table grows
   return (data || []) as any;
 }
 
