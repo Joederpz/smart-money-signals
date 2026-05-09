@@ -2,6 +2,7 @@ import "./globals.css";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { PushButton } from "@/components/PushButton";
+import { LiveSignalToast } from "@/components/LiveSignalToast";
 
 function NavLink({ href, children }: { href: string; children: React.ReactNode }) {
   return (
@@ -141,6 +142,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           </div>
         </header>
         <main className="mx-auto max-w-7xl px-6 py-8 pb-24 md:pb-8">{children}</main>
+
+        {/* Live signal toast — pops in top-right when a new signal fires.
+            Polls every 15s. Gives the site a real "live" feel without SSE
+            infrastructure. */}
+        <LiveSignalToast />
 
         {/* Mobile sticky Telegram bar */}
         <div className="fixed bottom-0 left-0 right-0 z-50 border-t border-border bg-bg/95 backdrop-blur px-4 py-3 md:hidden">

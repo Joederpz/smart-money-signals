@@ -18,3 +18,10 @@ html { overflow-x: clip; }
 .glow { box-shadow: 0 0 40px rgba(124,92,255,0.15); }
 .scrollbar::-webkit-scrollbar { width: 8px; height: 8px; }
 .scrollbar::-webkit-scrollbar-thumb { background: #22222e; border-radius: 4px; }
+
+/* Live signal toast — slide in from the right with subtle fade */
+@keyframes fade-in-right {
+  from { opacity: 0; transform: translateX(20px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.animate-fade-in-right { animation: fade-in-right 0.35s ease-out; }
