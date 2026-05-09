@@ -26,13 +26,17 @@ const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // Cache strategy is per-URL via Next.js fetch cache, so the same address +
 // params across different page renders share the cached response.
 function cacheTtl(path: string): number {
-  if (path.startsWith("/defi/token_overview")) return 1800;         // 30 min (price/liq stable enough)
-  if (path.startsWith("/defi/ohlcv")) return 1800;                  // 30 min (chart doesn't need 5-min refresh)
+  // Long TTLs are fine for slow-moving data, but OHLCV/holder-count need
+  // shorter caches so empty/failed responses recover quickly. A 30-min cache
+  // on OHLCV means a failed Birdeye fetch shows "chart pending" for 30 min
+  // even after Birdeye recovers — that's UX-breaking.
+  if (path.startsWith("/defi/token_overview")) return 600;          // 10 min — holder count + price update reasonably
+  if (path.startsWith("/defi/ohlcv")) return 300;                   // 5 min — failed fetches recover within minutes
   if (path.startsWith("/defi/token_trending")) return 600;          // 10 min (trending list is slow-moving)
   if (path.startsWith("/defi/token_security")) return 86400;        // 24 hr (security chars rarely change)
-  if (path.startsWith("/defi/v3/token/holder")) return 600;         // 10 min (top-holder concentration)
-  if (path.startsWith("/defi/price")) return 60;                    // 1 min (was 30s — hot signal paths)
-  if (path.startsWith("/trader/")) return 30;                       // 30 s (wallet trades — drive detection, kept fresh)
+  if (path.startsWith("/defi/v3/token/holder")) return 300;         // 5 min — top-holder concentration; stay fresh
+  if (path.startsWith("/defi/price")) return 60;                    // 1 min (hot signal paths)
+  if (path.startsWith("/trader/")) return 30;                       // 30 s (wallet trades — drive detection)
   return 120;                                                       // default 2 min
 }
 
