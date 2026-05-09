@@ -922,6 +922,16 @@ export async function persistSignals(
       meta = await safeTokenOverview(c.token_address).catch(() => null);
     }
 
+    // Sanity check: Birdeye sometimes returns garbage liquidity values
+    // (sub-dollar fractions like 0.0002 for tokens with $300K+ daily volume).
+    // Treat these as missing so DexScreener fallback fires. Real-life pump.fun
+    // bonding-curve tokens also have sub-$1k liq pre-graduation, but never
+    // sub-$1 with simultaneous $K+ daily volume.
+    const liqLooksGarbage = meta?.liquidity != null && meta.liquidity < 1 && (meta?.v24hUSD ?? 0) > 1000;
+    if (liqLooksGarbage && meta) {
+      meta.liquidity = null;
+    }
+
     // DexScreener fallback for liq/mcap/price when Birdeye is missing data —
     // tracks pump.fun bonding curves and Raydium pools faster than Birdeye for
     // fresh mints. Also fills gaps when Birdeye has the token but holder/price
