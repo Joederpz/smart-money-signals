@@ -272,6 +272,11 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
                   🦅 STEALTH
                 </span>
               )}
+              {signal.kind === "graduation" && (
+                <span className="rounded-full border border-purple-400/40 bg-purple-400/15 px-2 py-0.5 text-[10px] font-bold text-purple-300">
+                  🎓 GRADUATED
+                </span>
+              )}
             </div>
             <div className="mt-2 flex flex-wrap gap-3 text-sm text-muted">
               <span>Signal fired {formatDistanceToNow(new Date(signal.detected_at))} ago</span>

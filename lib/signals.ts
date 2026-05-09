@@ -547,6 +547,83 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
   return candidates;
 }
 
+/**
+ * Pump.fun → Raydium GRADUATION detector.
+ *
+ * On Solana memecoin world, "graduation" = a pump.fun bonding-curve token
+ * crosses the ~$69K mcap threshold, the curve closes, and ~85 SOL gets
+ * deposited into a freshly-minted Raydium pool. Trading moves from bonding
+ * curve to AMM. Canonical bullish event — historically the moment alpha
+ * traders front-run hardest.
+ *
+ * Detection signal: a pump-suffix mint in our pool that wasn't graduated
+ * before (no prior liquidity OR no prior graduation signal) suddenly has
+ * meaningful Raydium liquidity (>= $50k) AND meaningful mcap (>= $60k).
+ *
+ * One-shot per token: once we fire, the signals table dedup prevents a
+ * second graduation alert.
+ */
+export async function detectGraduations(): Promise<SignalCandidate[]> {
+  const sb = adminClient();
+  const minLiq = parseFloat(process.env.GRADUATION_MIN_LIQUIDITY || "50000");
+  const minMcap = parseFloat(process.env.GRADUATION_MIN_MCAP || "60000");
+  const maxPerRun = parseInt(process.env.GRADUATION_MAX_PER_RUN || "20");
+
+  // Load snapshot pool — pump.fun tokens are addresses ending in "pump"
+  const { data: snapData } = await sb
+    .from("app_state")
+    .select("value")
+    .eq("key", "holder_snapshots")
+    .maybeSingle();
+  const snaps = (snapData?.value as Record<string, any>) || {};
+  const pumpAddrs = Object.keys(snaps).filter((a) => a.toLowerCase().endsWith("pump"));
+
+  if (!pumpAddrs.length) return [];
+
+  // Skip tokens we've already fired graduation for
+  const { data: priorGrads } = await sb
+    .from("signals")
+    .select("token_address")
+    .eq("kind", "graduation");
+  const alreadyFired = new Set((priorGrads || []).map((r: any) => r.token_address));
+
+  const eligible = pumpAddrs.filter((a) => !alreadyFired.has(a)).slice(0, maxPerRun);
+  if (!eligible.length) return [];
+
+  const candidates: SignalCandidate[] = [];
+
+  for (const addr of eligible) {
+    const meta = await safeTokenOverview(addr).catch(() => null);
+    if (!meta) continue;
+    const liq = meta.liquidity ?? 0;
+    const mcap = meta.marketCap ?? 0;
+    if (liq < minLiq) continue;
+    if (mcap < minMcap) continue;
+
+    // Avoid stale already-graduated long-ago tokens: only count this as a
+    // FRESH graduation if we don't have a stable history of high liquidity
+    // (i.e., the snapshot baseline was low or absent).
+    // For now we let any first-time-detection fire — the alreadyFired gate
+    // handles dedup. Tighten if we see false positives.
+
+    candidates.push({
+      token_address: addr,
+      token_symbol: meta.symbol || snaps[addr]?.symbol || addr.slice(0, 6),
+      token_name: meta.name || null,
+      buyers: [],
+      buyer_count: 0,
+      combined_volume_usd: meta.v24hUSD || 0,
+      first_buy_time: new Date(),
+      buyer_ranks: []
+    });
+    console.log(
+      `[graduation] ${meta.symbol || addr.slice(0, 8)} liq=$${liq.toFixed(0)} mcap=$${mcap.toFixed(0)} — pump.fun → Raydium`
+    );
+  }
+
+  return candidates;
+}
+
 export function scoreSignal(c: SignalCandidate): number {
   // buyer_weight: sum of 1/sqrt(rank) — rank 1 = 1.0, rank 10 = 0.32, rank 50 = 0.14, rank 100 = 0.10
   const buyerWeight = c.buyer_ranks.reduce((s, r) => s + 1 / Math.sqrt(Math.max(1, r)), 0);
@@ -561,7 +638,7 @@ export function scoreSignal(c: SignalCandidate): number {
   return Math.max(0, Math.min(100, raw));
 }
 
-export async function persistSignals(candidates: SignalCandidate[], side: "buy" | "sell" | "stealth" = "buy") {
+export async function persistSignals(candidates: SignalCandidate[], side: "buy" | "sell" | "stealth" | "graduation" = "buy") {
   const sb = adminClient();
   const inserted: number[] = [];
   const minScore = parseFloat(process.env.SIGNAL_MIN_SCORE || "35");
@@ -577,8 +654,10 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
     // into the postable tier.
     const score = side === "stealth"
       ? Math.max(0, Math.min(95, 50 + (c.growth_pct || 0)))
-      : scoreSignal(c);
-    const threshold = side === "stealth" ? stealthMinScore : minScore;
+      : side === "graduation"
+        ? 80 // graduation is a binary event — always high-conviction
+        : scoreSignal(c);
+    const threshold = side === "stealth" ? stealthMinScore : side === "graduation" ? 0 : minScore;
     if (score < threshold) {
       console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} score=${score.toFixed(1)} < threshold=${threshold} (kind=${kind})`);
       continue;

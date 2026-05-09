@@ -165,7 +165,7 @@ export type SignalForMessage = {
   price_at_signal: number | null;
   peak_pct?: number | null;
   meta: any;
-  kind?: "buy" | "sell" | "stealth";
+  kind?: "buy" | "sell" | "stealth" | "graduation";
   id?: number;
 };
 
@@ -263,21 +263,27 @@ function buildSignalPayloadInternal(s: SignalForMessage, aiText: string | null):
   const tierLabel = scoreTierLabel(s.score);
   const pred = getPrediction(s);
   const isStealth = (s as any).kind === "stealth";
+  const isGraduation = (s as any).kind === "graduation";
   const header = isExit
     ? `🔴 <b>EXIT SIGNAL · ${tierLabel} · ${Math.round(s.score)}/100</b>`
-    : isStealth
-      ? `🦅 <b>STEALTH ACCUMULATION · ${tierLabel} · ${Math.round(s.score)}/100</b>`
-      : `🚨 <b>${tierLabel} · ${Math.round(s.score)}/100</b>`;
+    : isGraduation
+      ? `🎓 <b>GRADUATED · pump.fun → Raydium</b>`
+      : isStealth
+        ? `🦅 <b>STEALTH ACCUMULATION · ${tierLabel} · ${Math.round(s.score)}/100</b>`
+        : `🚨 <b>${tierLabel} · ${Math.round(s.score)}/100</b>`;
 
   // Stealth signals don't have a buyer cluster — the holder growth IS the signal.
   // Show holder growth pattern instead of buyer/volume line.
+  // Graduation signals show: bonding curve closed, $X new Raydium liq.
   const stealthGrowth = (s.meta as any)?.stealthGrowthPct;
   const stealthOld = (s.meta as any)?.stealthOldHolders;
   const stealthNew = (s.meta as any)?.stealthCurrentHolders;
   const action = isExit ? "SOLD" : "BOUGHT";
-  const volumeLine = isStealth
-    ? `🦅 Holders <b>${stealthOld ?? "?"} → ${stealthNew ?? "?"}</b>${typeof stealthGrowth === "number" ? ` (+${stealthGrowth.toFixed(1)}%)` : ""} · no cluster yet`
-    : `💰 ${s.buyer_count} wallet${s.buyer_count > 1 ? "s" : ""} ${action} · ${fmtUsd(s.combined_volume_usd)} combined`;
+  const volumeLine = isGraduation
+    ? `🎓 Bonding curve closed · <b>${liq || "—"}</b> Raydium liquidity unlocked`
+    : isStealth
+      ? `🦅 Holders <b>${stealthOld ?? "?"} → ${stealthNew ?? "?"}</b>${typeof stealthGrowth === "number" ? ` (+${stealthGrowth.toFixed(1)}%)` : ""} · no cluster yet`
+      : `💰 ${s.buyer_count} wallet${s.buyer_count > 1 ? "s" : ""} ${action} · ${fmtUsd(s.combined_volume_usd)} combined`;
 
   const lines = [
     header,

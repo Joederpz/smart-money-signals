@@ -3,7 +3,7 @@
  * Schedule every 2-5 min after poll-wallets.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { detectSignals, detectTrendingSignals, detectEliteSignals, detectStealthAccumulation, persistSignals, scoreSignal } from "@/lib/signals";
+import { detectSignals, detectTrendingSignals, detectEliteSignals, detectStealthAccumulation, detectGraduations, persistSignals, scoreSignal } from "@/lib/signals";
 import { adminClient } from "@/lib/db";
 import { tgBroadcast, buildSignalPayloadWithAi, buildFirstStealthCelebration } from "@/lib/telegram";
 import { xPost, xPostThread, formatXSignal, formatXFirstStealthThread } from "@/lib/xpost";
@@ -20,18 +20,20 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  // Detect clusters, elite single-wallet, sells, trending, and stealth accumulation in parallel
-  const [buyCandidates, sellCandidates, trendingCandidates, eliteCandidates, stealthCandidates] = await Promise.all([
+  // Detect clusters, elite single-wallet, sells, trending, stealth, AND graduations in parallel
+  const [buyCandidates, sellCandidates, trendingCandidates, eliteCandidates, stealthCandidates, graduationCandidates] = await Promise.all([
     detectSignals("buy"),
     detectSignals("sell"),
     detectTrendingSignals(),
     detectEliteSignals(),
-    detectStealthAccumulation()
+    detectStealthAccumulation(),
+    detectGraduations()
   ]);
-  console.log(`[detect-signals] buy=${buyCandidates.length} sell=${sellCandidates.length} trending=${trendingCandidates.length} elite=${eliteCandidates.length} stealth=${stealthCandidates.length}`);
+  console.log(`[detect-signals] buy=${buyCandidates.length} sell=${sellCandidates.length} trending=${trendingCandidates.length} elite=${eliteCandidates.length} stealth=${stealthCandidates.length} graduation=${graduationCandidates.length}`);
   buyCandidates.forEach(c => console.log(`  BUY   ${c.token_symbol || c.token_address.slice(0,8)} buyers=${c.buyer_count} ranks=[${c.buyer_ranks}] vol=$${Math.round(c.combined_volume_usd)}`));
   eliteCandidates.forEach(c => console.log(`  ELITE ${c.token_symbol || c.token_address.slice(0,8)} rank=${c.buyer_ranks[0]} vol=$${Math.round(c.combined_volume_usd)}`));
   stealthCandidates.forEach(c => console.log(`  STEALTH ${c.token_symbol || c.token_address.slice(0,8)} growth=+${c.growth_pct?.toFixed(1)}% holders=${c.old_holder_count}→${c.current_holder_count}`));
+  graduationCandidates.forEach(c => console.log(`  GRAD  ${c.token_symbol || c.token_address.slice(0,8)}`));
 
   // Merge: elite & trending that aren't already in buy candidates
   const buyAddresses = new Set(buyCandidates.map(c => c.token_address));
@@ -41,16 +43,19 @@ export async function GET(req: NextRequest) {
   // recent-cluster tokens, but defense-in-depth here)
   const allOtherAddrs = new Set([...buyCandidates, ...trendingCandidates, ...eliteCandidates].map(c => c.token_address));
   const newStealth = stealthCandidates.filter(c => !allOtherAddrs.has(c.token_address));
+  // Graduations are independent of cluster gates — a token can both graduate
+  // AND be receiving smart-money buys; that's valuable.
 
-  const [buyIds, sellIds, trendIds, eliteIds, stealthIds] = await Promise.all([
+  const [buyIds, sellIds, trendIds, eliteIds, stealthIds, gradIds] = await Promise.all([
     persistSignals(buyCandidates, "buy"),
     persistSignals(sellCandidates, "sell"),
     persistSignals(newTrending, "buy"),
     persistSignals(newElite, "buy"),
-    persistSignals(newStealth, "stealth")
+    persistSignals(newStealth, "stealth"),
+    persistSignals(graduationCandidates, "graduation")
   ]);
-  console.log(`[detect-signals] persisted buy=${buyIds.length} sell=${sellIds.length} trend=${trendIds.length} elite=${eliteIds.length} stealth=${stealthIds.length}`);
-  const ids = [...buyIds, ...sellIds, ...trendIds, ...eliteIds, ...stealthIds];
+  console.log(`[detect-signals] persisted buy=${buyIds.length} sell=${sellIds.length} trend=${trendIds.length} elite=${eliteIds.length} stealth=${stealthIds.length} grad=${gradIds.length}`);
+  const ids = [...buyIds, ...sellIds, ...trendIds, ...eliteIds, ...stealthIds, ...gradIds];
 
   // Post the new signals (highest score first)
   const sb = adminClient();

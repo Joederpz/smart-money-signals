@@ -36,28 +36,36 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const pnl = s?.pnl_pct as number | null;
   const peakPct = s?.peak_pct as number | null;
   const isStealth = s?.kind === "stealth";
+  const isGraduation = s?.kind === "graduation";
   const stealthGrowth = s?.meta?.stealthGrowthPct as number | undefined;
   const stealthOldH = s?.meta?.stealthOldHolders as number | undefined;
   const stealthNewH = s?.meta?.stealthCurrentHolders as number | undefined;
-  // Stealth signals get a distinctive cyan accent so they stand out in the
-  // feed and on social shares — matches the in-app branding.
-  const scoreColor = isStealth
-    ? "#22d3ee"
-    : score >= 80
-      ? "#22c55e"
-      : score >= 60
-        ? "#f59e0b"
-        : "#22d3ee";
-  const tierLabel = isStealth
-    ? "🦅 STEALTH"
-    : score >= 80
-      ? "CONVICTION"
-      : score >= 60
-        ? "STRONG"
-        : score >= 40
-          ? "MONITOR"
-          : "WATCH";
-  const headerLabel = isStealth ? "· HOLDER ACCUMULATION" : "· SMART MONEY SIGNAL";
+  // Distinctive accents per kind so they stand out on social shares.
+  const scoreColor = isGraduation
+    ? "#a855f7" // purple
+    : isStealth
+      ? "#22d3ee" // cyan
+      : score >= 80
+        ? "#22c55e"
+        : score >= 60
+          ? "#f59e0b"
+          : "#22d3ee";
+  const tierLabel = isGraduation
+    ? "🎓 GRADUATED"
+    : isStealth
+      ? "🦅 STEALTH"
+      : score >= 80
+        ? "CONVICTION"
+        : score >= 60
+          ? "STRONG"
+          : score >= 40
+            ? "MONITOR"
+            : "WATCH";
+  const headerLabel = isGraduation
+    ? "· PUMP.FUN → RAYDIUM"
+    : isStealth
+      ? "· HOLDER ACCUMULATION"
+      : "· SMART MONEY SIGNAL";
 
   return new ImageResponse(
     (
@@ -176,7 +184,14 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
         </div>
 
         <div style={{ display: "flex", gap: 20, marginTop: 60 }}>
-          {isStealth ? (
+          {isGraduation ? (
+            <>
+              <Stat label="LIQUIDITY" value={liq} color="#a855f7" />
+              <Stat label="MARKET CAP" value={mcap} />
+              <Stat label="VOLUME 24H" value={vol} />
+              <Stat label="STATUS" value="LIVE ON RAY" color="#22c55e" />
+            </>
+          ) : isStealth ? (
             <>
               <Stat
                 label="HOLDERS"
@@ -221,9 +236,11 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
           }}
         >
           <div style={{ display: "flex" }}>
-            {isStealth
-              ? `Holders accumulating quietly while price stays flat · @birdeye_data Holder Chart API`
-              : `${buyers} top-PnL Solana wallets accumulated · powered by @birdeye_data`}
+            {isGraduation
+              ? `Bonding curve closed · 85 SOL moved to Raydium · powered by @birdeye_data`
+              : isStealth
+                ? `Holders accumulating quietly while price stays flat · @birdeye_data Holder Chart API`
+                : `${buyers} top-PnL Solana wallets accumulated · powered by @birdeye_data`}
           </div>
           <div style={{ display: "flex", color: "#22d3ee" }}>smart-money-sol.vercel.app</div>
         </div>
