@@ -12,7 +12,8 @@ import { safeTokenOverview } from "@/lib/birdeye";
 export const dynamic = "force-dynamic";
 export const maxDuration = 90;
 
-const DELAY_MS = 600;
+const DELAY_MS = 200; // Birdeye 5-min cache means most calls hit cache, fast
+const BATCH_SIZE = 8; // parallel batches to fit 90s timeout with 100+ tokens
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function GET(req: NextRequest) {
@@ -25,11 +26,12 @@ export async function GET(req: NextRequest) {
   const { data } = await sb.from("app_state").select("value").eq("key", "holder_snapshots").maybeSingle();
   const snaps = (data?.value as Record<string, any>) || {};
 
-  const STEALTH_GROWTH = 3;
+  // Match live detector values (lib/signals.ts hardcoded for cold-start)
+  const STEALTH_GROWTH = 2;
   const STEALTH_PRICE_CEIL = 30;
   const STEALTH_PRICE_FLOOR = -15;
-  const STEALTH_MIN_LIQ = 5000;
-  const STEALTH_MIN_MCAP = 20000;
+  const STEALTH_MIN_LIQ = 0;
+  const STEALTH_MIN_MCAP = 10000;
   const MIN_AGE_MIN = 5;
 
   // Skip tokens with cluster signal in last 6h
@@ -44,21 +46,37 @@ export async function GET(req: NextRequest) {
 
   const results: any[] = [];
   const entries = Object.entries(snaps);
+  const url = new URL(req.url);
+  const limit = parseInt(url.searchParams.get("limit") || "120");
+  const sliced = entries.slice(0, limit);
 
-  for (let i = 0; i < entries.length; i++) {
-    const [addr, snap]: any = entries[i];
-    if (i > 0) await sleep(DELAY_MS);
+  // Process in parallel batches — Birdeye's 5-min cache means most calls hit
+  // cache and complete instantly. Sequential 600ms × 300 tokens = 180s (timeout).
+  // Parallel batches × 200ms = ~10-30s for full pool.
+  const out: any[] = [];
+  for (let i = 0; i < sliced.length; i += BATCH_SIZE) {
+    const batch = sliced.slice(i, i + BATCH_SIZE);
+    const batchResults = await Promise.all(
+      batch.map(async ([addr, snap]: any) => {
+        const ageMin = (Date.now() - new Date(snap.ts).getTime()) / 60000;
+        const blockedByCluster = recentClusters.has(addr);
 
-    const ageMin = (Date.now() - new Date(snap.ts).getTime()) / 60000;
-    const blockedByCluster = recentClusters.has(addr);
+        let meta: any = null;
+        let fetchErr: string | null = null;
+        try {
+          meta = await safeTokenOverview(addr);
+        } catch (e: any) {
+          fetchErr = e.message;
+        }
+        return { addr, snap, ageMin, blockedByCluster, meta, fetchErr };
+      })
+    );
+    out.push(...batchResults);
+    if (i + BATCH_SIZE < sliced.length) await sleep(DELAY_MS);
+  }
 
-    let meta: any = null;
-    let fetchErr: string | null = null;
-    try {
-      meta = await safeTokenOverview(addr);
-    } catch (e: any) {
-      fetchErr = e.message;
-    }
+  for (const item of out) {
+    const { addr, snap, ageMin, blockedByCluster, meta, fetchErr } = item;
 
     const currentHolders = meta?.holder ?? null;
     const growth =
