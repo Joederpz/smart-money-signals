@@ -9,12 +9,14 @@ export function applyFilters<
     pnl_pct: number | null;
     buyer_count: number;
     meta: any;
+    kind?: string | null;
   }
 >(signals: T[], sp: URLSearchParams): T[] {
   const minScore = parseInt(sp.get("minScore") || "0");
   const risk = sp.get("risk") || "all";
   const age = sp.get("age") || "all";
   const sort = sp.get("sort") || "recent";
+  const kind = sp.get("kind") || "all";
 
   const ageMs: Record<string, number> = {
     "1h": 3600e3,
@@ -24,6 +26,10 @@ export function applyFilters<
   };
 
   let out = signals.filter((s) => s.score >= minScore);
+  if (kind !== "all") {
+    // 'buy' = legacy default-when-null too
+    out = out.filter((s) => (s.kind || "buy") === kind);
+  }
   if (age in ageMs) {
     const cutoff = Date.now() - ageMs[age];
     out = out.filter((s) => new Date(s.detected_at).getTime() >= cutoff);

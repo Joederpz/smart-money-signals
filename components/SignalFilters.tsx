@@ -7,9 +7,10 @@ type Filters = {
   risk: "all" | "safe" | "caution" | "risky";
   age: "1h" | "6h" | "24h" | "7d" | "all";
   sort: "recent" | "score" | "pnl" | "buyers";
+  kind: "all" | "buy" | "sell" | "stealth" | "graduation";
 };
 
-const DEFAULTS: Filters = { minScore: 0, risk: "all", age: "all", sort: "recent" };
+const DEFAULTS: Filters = { minScore: 0, risk: "all", age: "all", sort: "recent", kind: "all" };
 
 export function SignalFilters() {
   const router = useRouter();
@@ -21,7 +22,8 @@ export function SignalFilters() {
     minScore: parseInt(sp.get("minScore") || "0"),
     risk: (sp.get("risk") as any) || "all",
     age: (sp.get("age") as any) || "all",
-    sort: (sp.get("sort") as any) || "recent"
+    sort: (sp.get("sort") as any) || "recent",
+    kind: (sp.get("kind") as any) || "all"
   };
 
   function update(patch: Partial<Filters>) {
@@ -37,6 +39,13 @@ export function SignalFilters() {
   const RISK_OPTS: Filters["risk"][] = ["all", "safe", "caution", "risky"];
   const AGE_OPTS: Filters["age"][] = ["1h", "6h", "24h", "7d", "all"];
   const SORT_OPTS: Filters["sort"][] = ["recent", "score", "buyers"];
+  const KIND_OPTS: { v: Filters["kind"]; label: string }[] = [
+    { v: "all", label: "all" },
+    { v: "buy", label: "🚨 cluster" },
+    { v: "stealth", label: "🦅 stealth" },
+    { v: "graduation", label: "🎓 grad" },
+    { v: "sell", label: "🔴 exit" }
+  ];
   const SCORE_BUCKETS = [
     { label: "all", v: 0 },
     { label: "≥30", v: 30 },
@@ -46,6 +55,13 @@ export function SignalFilters() {
 
   return (
     <div className={`glass flex flex-wrap items-center gap-3 rounded-xl p-3 text-xs ${pending ? "opacity-70" : ""}`}>
+      <Group label="Kind">
+        {KIND_OPTS.map((k) => (
+          <Pill key={k.v} active={current.kind === k.v} onClick={() => update({ kind: k.v })}>
+            {k.label}
+          </Pill>
+        ))}
+      </Group>
       <Group label="Score">
         {SCORE_BUCKETS.map((s) => (
           <Pill key={s.v} active={current.minScore === s.v} onClick={() => update({ minScore: s.v })}>
