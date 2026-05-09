@@ -6,7 +6,7 @@ import { ImageResponse } from "next/og";
 import { publicClient } from "@/lib/db";
 
 export const runtime = "edge";
-export const revalidate = 600; // refresh OG image every 10 min
+export const revalidate = 60; // refresh OG image every 60s — keeps stats fresh during active contest tweeting
 
 const W = 1200;
 const H = 630;
