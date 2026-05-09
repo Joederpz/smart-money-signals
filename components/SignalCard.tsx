@@ -326,6 +326,12 @@ export function SignalCard({ s }: { s: Signal }) {
                 <span>{s.pnl_pct > 0 ? "▲" : s.pnl_pct < 0 ? "▼" : "—"}</span>
                 <span>{s.pnl_pct > 0 ? "+" : ""}{s.pnl_pct.toFixed(1)}%</span>
               </span>
+            ) : s.kind === "stealth" || s.kind === "bleed" || s.kind === "graduation" ? (
+              // Stealth / bleed / graduation don't have meaningful price PnL —
+              // their metric is holder growth (already shown in the stat tiles
+              // above) or graduation-event status. Skip the 'tracking…' pill
+              // since it would never populate for fresh pump.fun mints.
+              null
             ) : (
               <span className="text-[10px] text-muted italic">tracking…</span>
             )}
