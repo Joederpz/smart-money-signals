@@ -85,7 +85,7 @@ async function getRecentSignals() {
       }
       return true;
     })
-    .slice(0, 30);
+    .slice(0, 50);
 }
 
 /**
