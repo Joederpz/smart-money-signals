@@ -811,7 +811,19 @@ export function scoreSignal(c: SignalCandidate): number {
   return Math.max(0, Math.min(100, raw));
 }
 
-export async function persistSignals(candidates: SignalCandidate[], side: "buy" | "sell" | "stealth" | "graduation" | "bleed" = "buy") {
+export async function persistSignals(
+  candidates: SignalCandidate[],
+  side: "buy" | "sell" | "stealth" | "graduation" | "bleed" = "buy",
+  /**
+   * Cross-validation bypass: tokens with active stealth signals get the
+   * cluster (buy) liquidity/mcap/24h-vol gate waived AND a relaxed score
+   * threshold of 10. The pattern "stealth predicted, smart wallets confirmed"
+   * is valuable regardless of dollar size — small confirming buys on a fresh
+   * pump.fun mint are exactly what we want to surface as cross-validation.
+   * Standalone clusters (token not in the set) keep the strict gates.
+   */
+  bypassQualityForAddrs: Set<string> = new Set()
+) {
   const sb = adminClient();
   const inserted: number[] = [];
   const minScore = parseFloat(process.env.SIGNAL_MIN_SCORE || "35");
@@ -840,7 +852,10 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
         : side === "bleed"
           ? Math.max(0, Math.min(95, 50 + Math.abs(c.growth_pct || 0))) // bleed score scales with drop magnitude
           : scoreSignal(c);
-    const threshold = side === "stealth" ? stealthMinScore : side === "graduation" ? 0 : side === "bleed" ? 51 : minScore;
+    // Cross-validation: when token has active stealth, lower buy score floor
+    // to 10 so small confirming clusters can fire and activate the pattern.
+    const isCrossValBuy = side === "buy" && bypassQualityForAddrs.has(c.token_address);
+    const threshold = side === "stealth" ? stealthMinScore : side === "graduation" ? 0 : side === "bleed" ? 51 : isCrossValBuy ? 10 : minScore;
     if (score < threshold) {
       console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} score=${score.toFixed(1)} < threshold=${threshold} (kind=${kind})`);
       continue;
@@ -972,7 +987,10 @@ export async function persistSignals(candidates: SignalCandidate[], side: "buy" 
     // STEALTH bypasses these — its detector already applied stealth-specific
     // floors ($0 liq / $10k mcap), and pump.fun bonding-curve tokens have
     // $0 DEX liq by design.
-    if (side !== "stealth") {
+    // Stealth bypasses gates entirely (its own detector applies stealth-specific floors).
+    // Cross-validation buy bypasses gates too — when stealth already fired on this
+    // token, ANY confirming cluster proves the pattern, regardless of token size.
+    if (side !== "stealth" && !isCrossValBuy) {
       const minLiq = parseFloat(process.env.SIGNAL_MIN_LIQUIDITY || "25000");
       const minVol = parseFloat(process.env.SIGNAL_MIN_24H_VOL || "5000");
       const minMcap = parseFloat(process.env.SIGNAL_MIN_MARKETCAP || "50000");

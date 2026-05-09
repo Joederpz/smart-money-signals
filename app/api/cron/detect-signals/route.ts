@@ -66,10 +66,10 @@ export async function GET(req: NextRequest) {
   // AND be receiving smart-money buys; that's valuable.
 
   const [buyIds, sellIds, trendIds, eliteIds, stealthIds, gradIds, bleedIds] = await Promise.all([
-    persistSignals(buyCandidates, "buy"),
+    persistSignals(buyCandidates, "buy", stealthAddrs),
     persistSignals(sellCandidates, "sell"),
-    persistSignals(newTrending, "buy"),
-    persistSignals(newElite, "buy"),
+    persistSignals(newTrending, "buy", stealthAddrs),
+    persistSignals(newElite, "buy", stealthAddrs),
     persistSignals(newStealth, "stealth"),
     persistSignals(graduationCandidates, "graduation"),
     persistSignals(bleedCandidates, "bleed")
