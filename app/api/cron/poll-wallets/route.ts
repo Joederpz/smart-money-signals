@@ -14,10 +14,10 @@ import { walletTradeHistoryBest } from "@/lib/birdeye";
 import { computePnL } from "@/lib/pnl";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 90;
 
-const BATCH = parseInt(process.env.POLL_BATCH_SIZE || "20");  // wallets per invocation
-const DELAY_MS = 1300;       // pause between wallets to respect Birdeye free tier (~1 req/sec)
+const BATCH = parseInt(process.env.POLL_BATCH_SIZE || "10");  // wallets per invocation
+const DELAY_MS = 400;       // 2.5 req/s — well within Birdeye standard tier limits
 const STALE_MINUTES = parseInt(process.env.POLL_STALE_MINUTES || "10"); // re-poll every 10 min — fresh CU budget after rotation
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
