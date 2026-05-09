@@ -1,7 +1,23 @@
 # Smart Money Signals
 
-> Real-time alpha feed from Solana's top-performing wallets.
-> Submitted for the [Birdeye Build-in-Public](https://bds.birdeye.so/blog/detail/birdeye-data-build-in-public-competition-7000-in-rewards-for-on-chain-builders) competition.
+> Real-time alpha feed from Solana's top-performing wallets PLUS three new
+> signal types built on Birdeye's **Token Holder Chart API** in 24 hours.
+> Submitted for [Birdeye Build-in-Public Sprint 3](https://bds.birdeye.so/blog/detail/birdeye-data-build-in-public-competition-7000-in-rewards-for-on-chain-builders).
+
+## 🦅 Sprint 3 Build — Token Holder Chart API
+
+| Date | Event |
+|---|---|
+| **May 7** | Birdeye releases the Token Holder Chart API |
+| **May 8** | We ship three new signal types built on top of it |
+
+**🦅 Stealth Accumulation** — fires when holder count grows ≥2% in minutes while price stays flat. Catches accumulation BEFORE smart money clusters confirm. [First fire: $HATCHER #223](https://smart-money-sol.vercel.app/signal/223). Top fire so far: $ALIEN +184% holders.
+
+**🩸 Holder Bleed** — the inverse pattern. Fires when holders distribute ≥3% while price still holds. Same data feed, opposite use case = early rug warning before the price chart confirms. **Two-sided alpha from one API.**
+
+**🎓 Pump.fun → Raydium Graduation** — detects when a fresh pump.fun mint we just discovered crosses the bonding-curve threshold and migrates to Raydium with real DEX liquidity.
+
+**HolderChart on every signal page** — multi-source line chart (signal-time captures + snapshot baselines + live readings + history log). The visual price charts can't show.
 
 **🌐 Live:** [smart-money-sol.vercel.app](https://smart-money-sol.vercel.app)
 **📊 Track record:** [smart-money-sol.vercel.app/track-record](https://smart-money-sol.vercel.app/track-record)
@@ -19,7 +35,15 @@
 
 ## What it does
 
-Smart Money Signals tracks a curated set of high-PnL Solana wallets and fires a real-time signal whenever **two or more of them independently buy the same token**. Each signal is scored 0–100, enriched with token security data, and pushed everywhere a trader lives:
+Smart Money Signals fires real-time alerts across **five signal types**:
+
+- 🚨 **Cluster** — 2+ top-PnL wallets co-buy the same token in 60 min
+- 👑 **Elite** — single top-15 PnL wallet makes a conviction buy alone
+- 🦅 **Stealth Accumulation** *(NEW — Sprint 3)* — holder count rises while price stays flat (pre-cluster)
+- 🩸 **Holder Bleed** *(NEW — Sprint 3)* — holders distribute while price holds (pre-rug)
+- 🎓 **Graduation** *(NEW — Sprint 3)* — fresh pump.fun mints crossing the bonding-curve threshold
+
+Each signal is scored 0–100, enriched with token security data + AI commentary, and pushed everywhere a trader lives:
 
 - 🌐 **Web dashboard** — live ranked feed with one-click Jupiter swap
 - 📱 **Telegram channel + bot** — instant alerts, watchlists, custom alert rules
