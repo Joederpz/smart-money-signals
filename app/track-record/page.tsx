@@ -197,10 +197,26 @@ export default async function TrackRecordPage({
   });
 
   // ── Wins gallery — the biggest peaks ────────────────────────────────────────
+  // Combine cluster (peak_pct) + stealth (DexScreener priceChange24h fallback)
+  // so the gallery shows the actual biggest movers regardless of detector kind.
+  // Stealth on pump.fun pre-graduation tokens never gets peak_pct, so we'd miss
+  // huge wins like $UFO +1864% if we filtered to peak_pct only.
   const tracked = buys.filter((s) => s.pnl_pct != null || s.peak_pct != null);
-  const winners = [...tracked]
+  type WinnerRow = Sig & { _ret: number; _winKind: "buy" | "stealth" };
+  const buyWinnerRows: WinnerRow[] = tracked
     .filter((s) => (s.peak_pct ?? s.pnl_pct ?? 0) > 0)
-    .sort((a, b) => (b.peak_pct ?? b.pnl_pct ?? 0) - (a.peak_pct ?? a.pnl_pct ?? 0));
+    .map((s) => ({ ...s, _ret: s.peak_pct ?? s.pnl_pct ?? 0, _winKind: "buy" as const }));
+  const stealthWinnerRows: WinnerRow[] = signals
+    .filter((s) => s.kind === "stealth" && !isNoiseSymbol(s.token_symbol))
+    .map((s) => ({
+      ...s,
+      _ret: s.peak_pct ?? s.pnl_pct ?? s.meta?.priceChange24h ?? 0,
+      _winKind: "stealth" as const
+    }))
+    .filter((s) => s._ret > 0);
+  const winners: WinnerRow[] = [...buyWinnerRows, ...stealthWinnerRows].sort(
+    (a, b) => b._ret - a._ret
+  );
   const topWins = winners.slice(0, 6);
   const winCount = winners.length;
   const lossCount = tracked.length - winCount;
@@ -400,18 +416,30 @@ export default async function TrackRecordPage({
             <span className="text-xs text-muted">peaks reached after signal fired</span>
           </div>
           <p className="mb-4 text-xs text-muted">
-            These are the moves smart money caught early — and what was achievable with disciplined exits.
+            🚨 cluster signals = peak price after smart-money entry · 🦅 stealth signals = 24h price
+            after holder-growth detection (DexScreener). The biggest moves either detector caught.
           </p>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {topWins.map((s) => {
-              const peak = s.peak_pct ?? s.pnl_pct ?? 0;
-              const tier = peak >= 100 ? "explosive" : peak >= 30 ? "strong" : peak >= 10 ? "solid" : "modest";
+              const peak = s._ret;
+              const tier = peak >= 500 ? "moonshot" : peak >= 100 ? "explosive" : peak >= 30 ? "strong" : peak >= 10 ? "solid" : "modest";
+              const isStealth = s._winKind === "stealth";
+              const growthPct = isStealth ? s.meta?.stealthGrowthPct ?? null : null;
               return (
                 <Link
-                  key={s.id}
+                  key={`${s._winKind}-${s.id}`}
                   href={`/signal/${s.id}`}
-                  className="group relative overflow-hidden rounded-xl border border-green/20 bg-gradient-to-br from-green/10 via-panel2 to-panel2 p-5 transition-all hover:border-green/50 hover:shadow-lg hover:shadow-green/10"
+                  className={`group relative overflow-hidden rounded-xl border p-5 transition-all hover:shadow-lg ${
+                    isStealth
+                      ? "border-cyan-400/30 bg-gradient-to-br from-cyan-400/10 via-panel2 to-panel2 hover:border-cyan-400/60 hover:shadow-cyan-400/10"
+                      : "border-green/20 bg-gradient-to-br from-green/10 via-panel2 to-panel2 hover:border-green/50 hover:shadow-green/10"
+                  }`}
                 >
+                  {tier === "moonshot" && (
+                    <div className="absolute right-2 top-2 rounded-full bg-purple-500/30 px-2 py-0.5 text-[9px] font-bold text-purple-200">
+                      🌙 MOONSHOT
+                    </div>
+                  )}
                   {tier === "explosive" && (
                     <div className="absolute right-2 top-2 rounded-full bg-green/20 px-2 py-0.5 text-[9px] font-bold text-green">
                       🚀 EXPLOSIVE
@@ -419,17 +447,27 @@ export default async function TrackRecordPage({
                   )}
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="text-xl font-bold">${s.token_symbol || "?"}</span>
-                    <span className="rounded bg-panel/80 px-1.5 py-0.5 font-mono text-[10px] text-muted">
-                      score {Math.round(s.score)}
+                    <span className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                      isStealth ? "bg-cyan-400/20 text-cyan-200" : "bg-panel/80 text-muted"
+                    }`}>
+                      {isStealth ? "🦅 STEALTH" : `score ${Math.round(s.score)}`}
                     </span>
                   </div>
-                  <div className="mt-3 font-mono text-3xl font-bold text-green">
+                  <div className={`mt-3 font-mono text-3xl font-bold ${isStealth ? "text-cyan-300" : "text-green"}`}>
                     +{peak.toFixed(0)}%
                   </div>
-                  <div className="mt-1 text-[10px] text-muted">peak reached after signal</div>
+                  <div className="mt-1 text-[10px] text-muted">
+                    {isStealth ? "24h price after stealth fired" : "peak reached after signal"}
+                  </div>
                   <div className="mt-3 flex items-center justify-between text-[10px] text-muted">
-                    <span>{s.buyer_count} elite buyer{s.buyer_count > 1 ? "s" : ""}</span>
-                    <span className="text-accent2 group-hover:underline">View signal →</span>
+                    <span>
+                      {isStealth
+                        ? growthPct != null
+                          ? `+${Math.round(growthPct)}% holders at signal`
+                          : "holder accumulation"
+                        : `${s.buyer_count} elite buyer${s.buyer_count > 1 ? "s" : ""}`}
+                    </span>
+                    <span className={`group-hover:underline ${isStealth ? "text-cyan-300" : "text-accent2"}`}>View signal →</span>
                   </div>
                 </Link>
               );
