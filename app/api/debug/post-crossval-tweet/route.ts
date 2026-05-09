@@ -98,24 +98,20 @@ export async function GET(req: NextRequest) {
     }, { status: 404 });
   }
 
-  // Compose tweet
+  // Compose tweet — must fit 280 chars
   const lines: string[] = [];
-  lines.push("Cross-validation just lit up on Smart Money Signals 🦅");
+  lines.push("Cross-validation just fired 🦅");
   lines.push("");
-  lines.push("Stealth predicted what tracked wallets confirmed minutes later:");
-  lines.push("");
+  lines.push("Stealth predicted, wallets confirmed:");
   for (const p of topPairs) {
-    const growthStr = p.growth != null ? `+${Math.round(p.growth)}% holders` : "holder growth";
-    lines.push(`→ $${p.symbol}: stealth flagged ${growthStr}, ${p.buyers} wallets confirmed ${Math.round(p.leadMin)} min later`);
+    const growthStr = p.growth != null ? `+${Math.round(p.growth)}%` : "growth";
+    lines.push(`→ $${p.symbol} ${growthStr} → ${p.buyers} wallets ${Math.round(p.leadMin)}min later`);
   }
   lines.push("");
-  lines.push(`Total cross-validation pairs in 7d: ${stealthToCluster.length} predictive + ${clusterToStealth.length} confirming`);
+  lines.push(`${stealthToCluster.length} predictive + ${clusterToStealth.length} confirming pairs (7d)`);
   lines.push("");
-  lines.push("Holder-data leads trader-data.");
-  lines.push("Built on @birdeye_so Token Holder Chart API.");
-  lines.push("");
-  lines.push("→ smart-money-sol.vercel.app");
-  lines.push("");
+  lines.push("@birdeye_so Token Holder Chart API");
+  lines.push("smart-money-sol.vercel.app");
   lines.push("#BirdeyeBuildInPublic");
 
   const text = lines.join("\n");
