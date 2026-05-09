@@ -34,6 +34,7 @@ type Sig = {
   buyer_count: number;
   kind: string | null;
   combined_volume_usd: number;
+  meta: { stealthGrowthPct?: number | null; priceChange24h?: number | null } | null;
 };
 
 async function loadAll(days: number): Promise<Sig[]> {
@@ -42,7 +43,7 @@ async function loadAll(days: number): Promise<Sig[]> {
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
   const { data } = await sb
     .from("signals")
-    .select("id, token_symbol, token_address, score, pnl_pct, pnl_1h_pct, pnl_6h_pct, pnl_24h_pct, peak_pct, detected_at, buyer_count, kind, combined_volume_usd")
+    .select("id, token_symbol, token_address, score, pnl_pct, pnl_1h_pct, pnl_6h_pct, pnl_24h_pct, peak_pct, detected_at, buyer_count, kind, combined_volume_usd, meta")
     .gte("detected_at", since)
     .order("detected_at", { ascending: true })
     .limit(2000); // hard ceiling — protects render time as signals table grows
@@ -110,8 +111,45 @@ export default async function TrackRecordPage({
     const winners = peakVals.filter((v) => v > 0).length;
     const hitRate = peakVals.length ? Math.round((winners / peakVals.length) * 100) : null;
     const avgPeak = peakVals.length ? peakVals.reduce((a, b) => a + b, 0) / peakVals.length : null;
-    const best = peakVals.length ? Math.max(...peakVals) : null;
-    const bestSig = tracked.find((s) => (s.peak_pct ?? s.pnl_pct ?? 0) === best);
+
+    // "Best" — kind-specific metric:
+    //   stealth → max holder growth % (what the detector measures; pump.fun
+    //            pre-graduation tokens never get Birdeye price tracking, so
+    //            peak_pct is misleading or missing)
+    //   bleed   → max DROP magnitude (using stealthGrowthPct field, which the
+    //            detector reuses to store the negative growth value)
+    //   others  → max price peak %
+    let best: number | null = null;
+    let bestSym: string | null = null;
+    let bestUnit: "%" | "% holders" | "% drop" = "%";
+    if (thisKind === "stealth") {
+      const growthEntries = items
+        .map((s) => ({ s, g: s.meta?.stealthGrowthPct ?? null }))
+        .filter((e) => e.g != null) as { s: Sig; g: number }[];
+      if (growthEntries.length) {
+        const top = growthEntries.reduce((a, b) => (b.g > a.g ? b : a));
+        best = top.g;
+        bestSym = top.s.token_symbol || null;
+        bestUnit = "% holders";
+      }
+    } else if (thisKind === "bleed") {
+      const dropEntries = items
+        .map((s) => ({ s, g: s.meta?.stealthGrowthPct ?? null }))
+        .filter((e) => e.g != null) as { s: Sig; g: number }[];
+      if (dropEntries.length) {
+        const worst = dropEntries.reduce((a, b) => (Math.abs(b.g) > Math.abs(a.g) ? b : a));
+        best = Math.abs(worst.g);
+        bestSym = worst.s.token_symbol || null;
+        bestUnit = "% drop";
+      }
+    } else {
+      if (peakVals.length) {
+        best = Math.max(...peakVals);
+        const bestSig = tracked.find((s) => (s.peak_pct ?? s.pnl_pct ?? 0) === best);
+        bestSym = bestSig?.token_symbol || null;
+      }
+    }
+
     // Cross-validated: this kind's signals where the same token has a different kind
     // For "buy" we treat "buy" as the kind; for stealth, stealth needs a buy sibling.
     const crossValCount = items.filter((s) => {
@@ -129,7 +167,8 @@ export default async function TrackRecordPage({
       hitRate,
       avgPeak,
       best,
-      bestSym: bestSig?.token_symbol || null,
+      bestSym,
+      bestUnit,
       crossValCount,
       crossValPct
     };
@@ -321,7 +360,9 @@ export default async function TrackRecordPage({
                       {k.crossValCount > 0 && <span className="ml-1 text-[10px] text-muted">({k.crossValCount}/{k.total})</span>}
                     </td>
                     <td className="px-4 py-3 text-right font-mono text-green">
-                      {k.best != null ? `+${k.best.toFixed(0)}%` : "—"}
+                      {k.best != null
+                        ? `+${k.best.toFixed(0)}${k.bestUnit === "%" ? "%" : k.bestUnit === "% holders" ? "% holders" : "% drop"}`
+                        : "—"}
                       {k.bestSym && <span className="ml-1 text-[10px] text-muted">${k.bestSym}</span>}
                     </td>
                   </tr>
