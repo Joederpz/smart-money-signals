@@ -69,7 +69,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       dryRun: true,
-      total_graduations: grads?.length || 0,
+      total_graduations: stale.length,
       would_delete: stale.length,
       sample: stale.slice(0, 10).map((g: any) => ({
         id: g.id,
