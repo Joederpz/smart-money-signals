@@ -259,6 +259,19 @@ export async function GET(req: NextRequest) {
     candidates: buyCandidates.length + sellCandidates.length,
     persisted: ids.length,
     telegramSubscribers: subCount || 0,
-    posted
+    posted,
+    // Per-detector counts so we can see why each kind fires (or doesn't).
+    detector_breakdown: {
+      buy_candidates: buyCandidates.length,
+      sell_candidates: sellCandidates.length,
+      trending_candidates: trendingCandidates.length,
+      elite_candidates: eliteCandidates.length,
+      stealth_candidates: stealthCandidates.length,
+      graduation_candidates: graduationCandidates.length,
+      bleed_candidates: bleedCandidates.length,
+      bleed_persisted: bleedIds.length,
+      stealth_persisted: stealthIds.length,
+      graduation_persisted: gradIds.length
+    }
   });
 }
