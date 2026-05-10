@@ -22,7 +22,7 @@ dotenv.config({ path: path.join(__dirname, ".env") });
 dotenv.config({ path: path.join(__dirname, "..", ".env.local") });
 
 const BIRDEYE_API_KEY = process.env.BIRDEYE_API_KEY;
-const SUPABASE_URL = process.env.SUPABASE_URL;
+const SUPABASE_URL = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
 const BATCH = parseInt(process.env.POLL_BATCH_SIZE || "20");
 const STALE_MINUTES = parseInt(process.env.POLL_STALE_MINUTES || "10");
