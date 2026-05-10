@@ -53,16 +53,49 @@ pm2 save
 
 ## What each worker does
 
-### `poll-wallets.ts`
+### `poll-wallets.ts` — heavy work, runs entirely on VPS
 
 - Picks 20 wallets that haven't been polled in 10+ min (priority: PROVEN_ALPHA / ELITE / STRONG first)
-- Fetches their last 100 trades from Birdeye
+- Fetches their last 100 trades from Birdeye **directly**
 - Inserts new trades into `trades` table (idempotent via unique constraint)
 - Recomputes 30d realized PnL + win rate per wallet
 - Recomputes global rank
-- Exits cleanly. Run via cron every 5 min.
+- **No Vercel function involved.** No 60s timeout.
 
-Replaces `/api/cron/poll-wallets` (Vercel route still exists, can be left as fallback).
+Replaces `/api/cron/poll-wallets` entirely.
+
+### `trigger-cron.ts` — lightweight wrapper, hits Vercel for the work
+
+For endpoints where the heavy lifting can stay on Vercel (because they fit
+inside the 90s function timeout) but you want VPS-controlled scheduling.
+Calls a Vercel cron route with the proper `Bearer ${CRON_SECRET}` header.
+
+```bash
+tsx worker/trigger-cron.ts detect-signals
+tsx worker/trigger-cron.ts refresh-pool
+tsx worker/trigger-cron.ts scheduled-tweets
+```
+
+Replaces external cron-job.org / EasyCron services. Your Hetzner box owns the
+schedule, Vercel still runs the logic.
+
+## Recommended cron schedule
+
+```cron
+# /etc/cron.d/sms-worker  (or crontab -e)
+
+# Heavy poll — runs entirely on VPS
+*/5  * * * *  cd /home/you/smart-money-signals && /usr/bin/npx tsx worker/poll-wallets.ts >> /var/log/sms-poll.log 2>&1
+
+# Trigger detect-signals on Vercel (fits in 90s function ceiling)
+*/2  * * * *  cd /home/you/smart-money-signals && /usr/bin/npx tsx worker/trigger-cron.ts detect-signals >> /var/log/sms-detect.log 2>&1
+
+# Pool refresh — every 30 min
+*/30 * * * *  cd /home/you/smart-money-signals && /usr/bin/npx tsx worker/trigger-cron.ts refresh-pool >> /var/log/sms-refresh.log 2>&1
+
+# Scheduled tweets — every 15 min (most runs find nothing due to post)
+*/15 * * * *  cd /home/you/smart-money-signals && /usr/bin/npx tsx worker/trigger-cron.ts scheduled-tweets >> /var/log/sms-tweets.log 2>&1
+```
 
 ## Troubleshooting
 

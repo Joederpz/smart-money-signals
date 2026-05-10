@@ -9,7 +9,10 @@
     "lint": "next lint",
     "seed": "tsx scripts/seed.ts",
     "poll": "tsx scripts/poll-once.ts",
-    "worker:poll": "tsx worker/poll-wallets.ts"
+    "worker:poll": "tsx worker/poll-wallets.ts",
+    "worker:detect": "tsx worker/trigger-cron.ts detect-signals",
+    "worker:refresh": "tsx worker/trigger-cron.ts refresh-pool",
+    "worker:tweets": "tsx worker/trigger-cron.ts scheduled-tweets"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.92.0",
