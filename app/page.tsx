@@ -1,4 +1,5 @@
 import { publicClient, isConfigured } from "@/lib/db";
+import { unstable_cache } from "next/cache";
 import { SignalCard } from "@/components/SignalCard";
 import { LiveTicker } from "@/components/LiveTicker";
 import { Receipts } from "@/components/Receipts";
@@ -548,16 +549,29 @@ export default async function Home({
   searchParams: Promise<Record<string, string>>;
 }) {
   const sp = await searchParams;
-  const [allSignals, stats, receipts, ticker, stealthSpotlight, firstStealth, crossValidation, stealthROI] = await Promise.all([
-    getRecentSignals(),
-    getStats(),
-    getReceiptStats(),
-    getTickerItems(),
-    getStealthSpotlight(),
-    getFirstStealth(),
-    getCrossValidations(),
-    getStealthROI()
-  ]);
+  // Cache the heavy parallel data fetch for 5 min. The home page reads
+  // searchParams (?kind= filter) which makes Next.js refuse ISR-cache the
+  // page itself — but unstable_cache caches the underlying data layer
+  // independently. First visitor pays the cost; everyone else for 5 min
+  // gets cached results, page renders <100ms.
+  const getCachedHomeData = unstable_cache(
+    async () => {
+      const [allSignals, stats, receipts, ticker, stealthSpotlight, firstStealth, crossValidation, stealthROI] = await Promise.all([
+        getRecentSignals(),
+        getStats(),
+        getReceiptStats(),
+        getTickerItems(),
+        getStealthSpotlight(),
+        getFirstStealth(),
+        getCrossValidations(),
+        getStealthROI()
+      ]);
+      return { allSignals, stats, receipts, ticker, stealthSpotlight, firstStealth, crossValidation, stealthROI };
+    },
+    ["home-data-v1"],
+    { revalidate: 300, tags: ["home-data"] }
+  );
+  const { allSignals, stats, receipts, ticker, stealthSpotlight, firstStealth, crossValidation, stealthROI } = await getCachedHomeData();
   const signals = applyFilters(allSignals as any, new URLSearchParams(sp as any));
   const live = signals.filter((s: any) => Date.now() - new Date(s.detected_at).getTime() < 6 * 60 * 60 * 1000);
   const configured = isConfigured();
