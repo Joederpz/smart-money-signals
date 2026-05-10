@@ -29,6 +29,17 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
+  // Polling moved to the Hetzner-side worker (worker/poll-wallets.ts on the
+  // VPS). External crons hitting this route are a no-op — return 200 so they
+  // don't error-loop, but do no work and consume zero Birdeye CUs.
+  // To re-enable Vercel-side polling: remove this block.
+  return NextResponse.json({
+    ok: true,
+    moved_to: "hetzner-worker",
+    note: "Polling is now handled by the SMS worker on the Hetzner VPS. This route is a no-op."
+  });
+
+  // eslint-disable-next-line no-unreachable
   const sb = adminClient();
 
   // Skip wallets polled recently — avoids wasting quota on fresh data
