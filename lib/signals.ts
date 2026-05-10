@@ -395,16 +395,16 @@ export async function detectTrendingSignals(): Promise<SignalCandidate[]> {
  * has tracked them once.
  */
 export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
-  // Lower thresholds during contest cold-start so the first stealth fires
-  // within hours of Phase 1 backfill instead of days. After the first fire
-  // posts to X, revert STEALTH_GROWTH_PCT to 10 and STEALTH_LOOKBACK_HOURS to 24
-  // for production-quality stealth signals.
-  // CONTEST COLD-START — hardcoded because Vercel CLI env input was storing
-  // empty strings. Revert to env-driven post-contest.
-  const STEALTH_GROWTH_PCT = parseFloat(process.env.STEALTH_GROWTH_PCT || "2");
-  const STEALTH_LOOKBACK_HOURS = parseInt(process.env.STEALTH_LOOKBACK_HOURS || "8");
-  const STEALTH_PRICE_FLOOR_PCT = parseFloat(process.env.STEALTH_PRICE_FLOOR_PCT || "-15");
-  const STEALTH_PRICE_CEILING_PCT = parseFloat(process.env.STEALTH_PRICE_CEILING_PCT || "30");
+  // Tier-1 quality tuning (post-contest): tighter gates to filter the dust band
+  // and already-pumped tokens that polluted the cold-start dataset.
+  //   - Growth 2 → 15: filter natural noise, require real accumulation
+  //   - Lookback 8 → 24: real stealth plays out over a day, not 8h
+  //   - Price ceiling 30 → 15: if it's already up 15%, not stealth
+  //   - Floor -15 → -10: stricter on declining tokens
+  const STEALTH_GROWTH_PCT = parseFloat(process.env.STEALTH_GROWTH_PCT || "15");
+  const STEALTH_LOOKBACK_HOURS = parseInt(process.env.STEALTH_LOOKBACK_HOURS || "24");
+  const STEALTH_PRICE_FLOOR_PCT = parseFloat(process.env.STEALTH_PRICE_FLOOR_PCT || "-10");
+  const STEALTH_PRICE_CEILING_PCT = parseFloat(process.env.STEALTH_PRICE_CEILING_PCT || "15");
 
   const sb = adminClient();
 
@@ -578,8 +578,11 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
     // When meta is null (Birdeye doesn't have this fresh mint yet), we skip
     // these gates — the holder-growth signal alone is the stealth pattern.
     if (meta) {
-      const minLiq = parseFloat(process.env.STEALTH_MIN_LIQUIDITY || "0");
-      const minMcap = parseFloat(process.env.STEALTH_MIN_MARKETCAP || "10000");
+      // Tier-1 tuning: bump floors to cut the dust band ($2-5k mcap rugs).
+      // Liquidity 0 → 5k filters pre-graduation pump.fun bonding-curve tokens.
+      // Mcap 10k → 50k cuts the dust band entirely (was 58% of stealth fires).
+      const minLiq = parseFloat(process.env.STEALTH_MIN_LIQUIDITY || "5000");
+      const minMcap = parseFloat(process.env.STEALTH_MIN_MARKETCAP || "50000");
       if ((meta.liquidity ?? 0) < minLiq) continue;
       if ((meta.marketCap ?? 0) < minMcap) continue;
     }
@@ -827,9 +830,10 @@ export async function persistSignals(
   const sb = adminClient();
   const inserted: number[] = [];
   const minScore = parseFloat(process.env.SIGNAL_MIN_SCORE || "35");
-  // CONTEST COLD-START — was 55 (requires 5%+ growth on 50 + growth_pct formula).
-  // Dropping to 51 lets 1%+ growth signals through. Tighten back post-contest.
-  const stealthMinScore = parseFloat(process.env.STEALTH_MIN_SCORE || "51");
+  // Tier-1 tuning (post-contest): 51 → 65 forces ≥15% growth to fire,
+  // matching the new STEALTH_GROWTH_PCT default. Filters weak-conviction
+  // signals that historically lost.
+  const stealthMinScore = parseFloat(process.env.STEALTH_MIN_SCORE || "65");
   const kind = side;
 
   for (const c of candidates) {
