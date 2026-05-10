@@ -26,7 +26,7 @@ const SUPABASE_URL = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABAS
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
 const BATCH = parseInt(process.env.POLL_BATCH_SIZE || "20");
 const STALE_MINUTES = parseInt(process.env.POLL_STALE_MINUTES || "10");
-const DELAY_MS = 400; // 2.5 req/s — comfortable under Birdeye standard tier limits
+const DELAY_MS = 1000; // 1 req/s — well under Birdeye trader endpoint rate limit (was 400ms, hitting 429s)
 const CHAIN = process.env.CHAIN || "solana";
 
 if (!BIRDEYE_API_KEY) {
