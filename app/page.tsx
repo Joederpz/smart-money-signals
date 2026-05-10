@@ -8,7 +8,7 @@ import { LiveSignalsBanner } from "@/components/LiveSignalsBanner";
 import { OnboardingBanner } from "@/components/OnboardingBanner";
 import Link from "next/link";
 
-export const revalidate = 30;
+export const revalidate = 300;
 
 async function getRecentSignals() {
   const sb = publicClient();
