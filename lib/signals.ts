@@ -754,13 +754,15 @@ export async function detectGraduations(): Promise<SignalCandidate[]> {
     .eq("kind", "graduation");
   const alreadyFired = new Set((priorGrads || []).map((r: any) => r.token_address));
 
-  // Genuine fresh graduation = (a) we discovered this token very recently
-  // (within last 60 min, via pump-scan picking up its mint) AND (b) the
-  // baseline snapshot recorded a SMALL holder count (<1000), meaning the
-  // token was still on the bonding curve when we first saw it. Combined,
-  // this filter rejects established post-graduation tokens that we just
-  // happened to add to the pool.
-  const FRESH_MS = 60 * 60 * 1000;
+  // Genuine fresh graduation = (a) we discovered this token recently (within
+  // last 12 HOURS, via pump-scan picking up its mint) AND (b) the baseline
+  // snapshot recorded a SMALL holder count (<1000), meaning the token was
+  // still on the bonding curve when we first saw it. Combined, this filter
+  // rejects established post-graduation tokens that we just happened to add
+  // to the pool.
+  // (Bumped from 60 min — pump.fun graduations frequently take many hours,
+  // and the 60-min window made the detector miss every real graduation.)
+  const FRESH_MS = 12 * 60 * 60 * 1000;
   const SMALL_BASELINE_HOLDERS = 1000;
   const fresh = pumpAddrs.filter((a) => {
     const snap = snaps[a];
