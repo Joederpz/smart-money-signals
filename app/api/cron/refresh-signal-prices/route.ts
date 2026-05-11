@@ -1,15 +1,64 @@
 /**
  * Cron: refresh price + PnL on recent signals AND capture 1h/6h/24h snapshots.
- * Run every ~15 min via cron-job.org.
+ * Runs every 15 min via Hetzner worker hitting this route.
+ *
+ * Price sources (tried in order):
+ *   1. Birdeye /defi/price — preferred when fresh (updateUnixTime < 10 min ago)
+ *   2. DexScreener /tokens/{address} — fallback for stale Birdeye or pump.fun mints
+ *      Birdeye doesn't actively index
+ *
+ * Returns per-signal write success/failure detail so refresh issues are
+ * actually visible instead of being silently swallowed.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { adminClient } from "@/lib/db";
 import { tokenPrice } from "@/lib/birdeye";
+import { dexScreenerStats } from "@/lib/dexscreener";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const HOUR = 60 * 60 * 1000;
+const BIRDEYE_STALE_SECONDS = 600; // 10 min — beyond this, fall back to DexScreener
+
+type PriceResult = { value: number; source: "birdeye" | "dexscreener" | "stale-birdeye" };
+
+async function getCurrentPrice(address: string): Promise<PriceResult | null> {
+  // 1. Try Birdeye — check freshness via updateUnixTime
+  let birdeyeStale = false;
+  try {
+    const p = await tokenPrice(address);
+    if (p.value && p.value > 0) {
+      const ageSeconds = Date.now() / 1000 - (p.updateUnixTime || 0);
+      if (ageSeconds < BIRDEYE_STALE_SECONDS) {
+        return { value: p.value, source: "birdeye" };
+      }
+      birdeyeStale = true;
+    }
+  } catch {
+    // Birdeye threw — try DexScreener
+  }
+
+  // 2. Fall back to DexScreener for stale-Birdeye or pump.fun tokens
+  try {
+    const dex = await dexScreenerStats(address);
+    if (dex?.priceUsd && dex.priceUsd > 0) {
+      return { value: dex.priceUsd, source: "dexscreener" };
+    }
+  } catch {}
+
+  // 3. Last resort — use stale Birdeye data if we had it
+  if (birdeyeStale) {
+    try {
+      const p = await tokenPrice(address);
+      if (p.value && p.value > 0) {
+        return { value: p.value, source: "stale-birdeye" };
+      }
+    } catch {}
+  }
+
+  return null;
+}
 
 export async function GET(req: NextRequest) {
   const auth = req.headers.get("authorization");
@@ -23,20 +72,19 @@ export async function GET(req: NextRequest) {
   const now = Date.now();
   const since = new Date(now - 7 * 24 * HOUR).toISOString();
 
-  // Load all recent signals — try with snapshot columns, fall back if migration not run
+  // Load all recent signals
   let signals: any[] | null = null;
   const { data: fullData, error: colError } = await sb
     .from("signals")
-    .select("id, token_address, price_at_signal, detected_at, price_1h, price_6h, price_24h, snapshot_1h_at, snapshot_6h_at, snapshot_24h_at, peak_pct")
+    .select("id, token_address, token_symbol, price_at_signal, detected_at, price_1h, price_6h, price_24h, snapshot_1h_at, snapshot_6h_at, snapshot_24h_at, peak_pct")
     .gte("detected_at", since)
     .order("detected_at", { ascending: false })
     .limit(100);
 
   if (colError) {
-    // Snapshot columns not yet added — use basic columns only
     const { data: basicData } = await sb
       .from("signals")
-      .select("id, token_address, price_at_signal, detected_at")
+      .select("id, token_address, token_symbol, price_at_signal, detected_at")
       .gte("detected_at", since)
       .order("detected_at", { ascending: false })
       .limit(100);
@@ -46,22 +94,24 @@ export async function GET(req: NextRequest) {
   }
 
   const updates: any[] = [];
+  const priceFetchFailed: { id: number; symbol: string }[] = [];
+  const sourceCounts: Record<string, number> = { birdeye: 0, dexscreener: 0, "stale-birdeye": 0 };
 
   for (const s of signals || []) {
-    let currentPrice: number | null = null;
-    try {
-      const p = await tokenPrice(s.token_address);
-      currentPrice = p.value;
-    } catch {
-      continue; // skip if price fetch fails
+    const priceResult = await getCurrentPrice(s.token_address);
+    if (!priceResult) {
+      priceFetchFailed.push({ id: s.id, symbol: s.token_symbol });
+      continue;
     }
+    const currentPrice = priceResult.value;
+    sourceCounts[priceResult.source] = (sourceCounts[priceResult.source] || 0) + 1;
 
     const priceAtSignal = s.price_at_signal ?? currentPrice;
-    const pnlNow = priceAtSignal ? ((currentPrice - priceAtSignal) / priceAtSignal) * 100 : null;
+    const pnlNow = priceAtSignal > 0 ? ((currentPrice - priceAtSignal) / priceAtSignal) * 100 : null;
     const detectedAt = new Date(s.detected_at).getTime();
     const ageMs = now - detectedAt;
 
-    // Track peak PnL — only update if current PnL beats existing peak
+    // Track peak — only updates upward
     const existingPeak: number | null = s.peak_pct ?? null;
     const newPeak = (pnlNow != null && (existingPeak == null || pnlNow > existingPeak))
       ? pnlNow
@@ -74,56 +124,71 @@ export async function GET(req: NextRequest) {
       peak_pct: newPeak,
     };
 
-    // Backfill price_at_signal if missing
     if (s.price_at_signal == null) {
       update.price_at_signal = currentPrice;
     }
 
-    // 1h snapshot: capture once between 55min and 75min after signal
+    // 1h snapshot (55-75 min)
     if (!s.snapshot_1h_at && ageMs >= 55 * 60 * 1000 && ageMs < 75 * 60 * 1000) {
       update.price_1h = currentPrice;
-      update.pnl_1h_pct = priceAtSignal ? ((currentPrice - priceAtSignal) / priceAtSignal) * 100 : null;
+      update.pnl_1h_pct = priceAtSignal > 0 ? ((currentPrice - priceAtSignal) / priceAtSignal) * 100 : null;
       update.snapshot_1h_at = new Date().toISOString();
-    } else if (s.snapshot_1h_at && s.price_1h && priceAtSignal) {
-      // Recalculate PnL in case price_at_signal was backfilled
+    } else if (s.snapshot_1h_at && s.price_1h && priceAtSignal > 0) {
       update.pnl_1h_pct = ((s.price_1h - priceAtSignal) / priceAtSignal) * 100;
     }
 
-    // 6h snapshot: capture once between 5.75h and 6.25h
+    // 6h snapshot
     if (!s.snapshot_6h_at && ageMs >= 5.75 * HOUR && ageMs < 6.25 * HOUR) {
       update.price_6h = currentPrice;
-      update.pnl_6h_pct = priceAtSignal ? ((currentPrice - priceAtSignal) / priceAtSignal) * 100 : null;
+      update.pnl_6h_pct = priceAtSignal > 0 ? ((currentPrice - priceAtSignal) / priceAtSignal) * 100 : null;
       update.snapshot_6h_at = new Date().toISOString();
-    } else if (s.snapshot_6h_at && s.price_6h && priceAtSignal) {
+    } else if (s.snapshot_6h_at && s.price_6h && priceAtSignal > 0) {
       update.pnl_6h_pct = ((s.price_6h - priceAtSignal) / priceAtSignal) * 100;
     }
 
-    // 24h snapshot: capture once between 23.5h and 24.5h
+    // 24h snapshot
     if (!s.snapshot_24h_at && ageMs >= 23.5 * HOUR && ageMs < 24.5 * HOUR) {
       update.price_24h = currentPrice;
-      update.pnl_24h_pct = priceAtSignal ? ((currentPrice - priceAtSignal) / priceAtSignal) * 100 : null;
+      update.pnl_24h_pct = priceAtSignal > 0 ? ((currentPrice - priceAtSignal) / priceAtSignal) * 100 : null;
       update.snapshot_24h_at = new Date().toISOString();
-    } else if (s.snapshot_24h_at && s.price_24h && priceAtSignal) {
+    } else if (s.snapshot_24h_at && s.price_24h && priceAtSignal > 0) {
       update.pnl_24h_pct = ((s.price_24h - priceAtSignal) / priceAtSignal) * 100;
     }
 
     updates.push(update);
   }
 
-  // Write updates in parallel (batched)
-  const results = await Promise.allSettled(
+  // Write updates and INSPECT each result for actual success
+  const writeResults = await Promise.allSettled(
     updates.map(async (u) => {
       const { id, ...fields } = u;
-      return sb.from("signals").update(fields).eq("id", id);
+      const res = await sb.from("signals").update(fields).eq("id", id);
+      // Supabase JS returns {data, error} — error doesn't throw
+      if (res.error) {
+        return { ok: false, id, error: res.error.message } as const;
+      }
+      return { ok: true, id } as const;
     })
   );
 
-  const succeeded = results.filter((r) => r.status === "fulfilled").length;
+  const succeeded = writeResults.filter((r) => r.status === "fulfilled" && r.value.ok).length;
+  const writeFailures = writeResults
+    .filter((r) => r.status === "fulfilled" && !(r.value as any).ok)
+    .map((r) => (r as any).value);
+  const rejectedCount = writeResults.filter((r) => r.status === "rejected").length;
 
   return NextResponse.json({
     ok: true,
-    refreshed: succeeded,
-    total: updates.length,
-    snapshots: updates.filter(u => u.snapshot_1h_at || u.snapshot_6h_at || u.snapshot_24h_at).length,
+    total_signals: signals?.length || 0,
+    price_fetched: updates.length,
+    price_failed: priceFetchFailed.length,
+    write_succeeded: succeeded,
+    write_failed: writeFailures.length,
+    write_rejected: rejectedCount,
+    price_sources: sourceCounts,
+    snapshots: updates.filter((u) => u.snapshot_1h_at || u.snapshot_6h_at || u.snapshot_24h_at).length,
+    // Include first few failures for visibility (capped to avoid leaking PII)
+    sample_price_failures: priceFetchFailed.slice(0, 5),
+    sample_write_failures: writeFailures.slice(0, 5),
   });
 }
