@@ -42,10 +42,13 @@ async function getCurrentPrice(address: string): Promise<PriceResult | null> {
     return { value: birdeyeValue, source: "birdeye" };
   }
 
-  // DexScreener fallback for stale-Birdeye or pump.fun tokens
+  // DexScreener fallback for stale-Birdeye or pump.fun tokens.
+  // Require >$100 pool liquidity — prices from dead/wash-traded pools are
+  // unreliable. AICoin example: pumpswap pool shows $0.14 with $0 liquidity,
+  // which inflated PnL to 214,000% in testing. Real pools have real liq.
   try {
     const dex = await dexScreenerStats(address);
-    if (dex?.priceUsd && dex.priceUsd > 0) {
+    if (dex?.priceUsd && dex.priceUsd > 0 && (dex.liquidity ?? 0) >= 100) {
       return { value: dex.priceUsd, source: "dexscreener" };
     }
   } catch {}
