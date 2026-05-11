@@ -102,7 +102,11 @@ async function getRecentSignals() {
 async function getStealthSpotlight() {
   const sb = publicClient();
   if (!sb) return null;
-  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  // 7-day window. Tier-1 tuning (Mar 10) tightened stealth gates significantly,
+  // so fires are rarer now (~weekly burst instead of hourly). 24h was leaving
+  // the spotlight blank or falling back to the historical first-fire most of
+  // the time, which was confusing UX.
+  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const { data } = await sb
     .from("signals")
     .select("id, token_symbol, token_address, score, meta, detected_at")
