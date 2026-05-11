@@ -400,16 +400,14 @@ export async function detectTrendingSignals(): Promise<SignalCandidate[]> {
  * has tracked them once.
  */
 export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
-  // Tier-1 quality tuning (post-contest): tighter gates to filter the dust band
-  // and already-pumped tokens that polluted the cold-start dataset.
-  //   - Growth 2 → 15: filter natural noise, require real accumulation
-  //   - Lookback 8 → 24: real stealth plays out over a day, not 8h
-  //   - Price ceiling 30 → 15: if it's already up 15%, not stealth
-  //   - Floor -15 → -10: stricter on declining tokens
-  const STEALTH_GROWTH_PCT = parseFloat(process.env.STEALTH_GROWTH_PCT || "15");
-  const STEALTH_LOOKBACK_HOURS = parseInt(process.env.STEALTH_LOOKBACK_HOURS || "24");
-  const STEALTH_PRICE_FLOOR_PCT = parseFloat(process.env.STEALTH_PRICE_FLOOR_PCT || "-10");
-  const STEALTH_PRICE_CEILING_PCT = parseFloat(process.env.STEALTH_PRICE_CEILING_PCT || "15");
+  // Reverted to last week's looser thresholds — Tier-1 tuning over-filtered
+  // and killed signal flow. Site needs to show liveness during Sprint 4.
+  // Will revisit tightening once we have real PnL data on the post-revert
+  // signal batch (refresh cron now running, so data accumulates correctly).
+  const STEALTH_GROWTH_PCT = parseFloat(process.env.STEALTH_GROWTH_PCT || "2");
+  const STEALTH_LOOKBACK_HOURS = parseInt(process.env.STEALTH_LOOKBACK_HOURS || "8");
+  const STEALTH_PRICE_FLOOR_PCT = parseFloat(process.env.STEALTH_PRICE_FLOOR_PCT || "-15");
+  const STEALTH_PRICE_CEILING_PCT = parseFloat(process.env.STEALTH_PRICE_CEILING_PCT || "30");
 
   const sb = adminClient();
 
@@ -583,11 +581,9 @@ export async function detectStealthAccumulation(): Promise<SignalCandidate[]> {
     // When meta is null (Birdeye doesn't have this fresh mint yet), we skip
     // these gates — the holder-growth signal alone is the stealth pattern.
     if (meta) {
-      // Tier-1 tuning: bump floors to cut the dust band ($2-5k mcap rugs).
-      // Liquidity 0 → 5k filters pre-graduation pump.fun bonding-curve tokens.
-      // Mcap 10k → 50k cuts the dust band entirely (was 58% of stealth fires).
-      const minLiq = parseFloat(process.env.STEALTH_MIN_LIQUIDITY || "5000");
-      const minMcap = parseFloat(process.env.STEALTH_MIN_MARKETCAP || "50000");
+      // Reverted to last week's loose floors — let pump.fun fresh mints fire.
+      const minLiq = parseFloat(process.env.STEALTH_MIN_LIQUIDITY || "0");
+      const minMcap = parseFloat(process.env.STEALTH_MIN_MARKETCAP || "10000");
       if ((meta.liquidity ?? 0) < minLiq) continue;
       if ((meta.marketCap ?? 0) < minMcap) continue;
     }
@@ -837,10 +833,8 @@ export async function persistSignals(
   const sb = adminClient();
   const inserted: number[] = [];
   const minScore = parseFloat(process.env.SIGNAL_MIN_SCORE || "35");
-  // Tier-1 tuning (post-contest): 51 → 65 forces ≥15% growth to fire,
-  // matching the new STEALTH_GROWTH_PCT default. Filters weak-conviction
-  // signals that historically lost.
-  const stealthMinScore = parseFloat(process.env.STEALTH_MIN_SCORE || "65");
+  // Reverted to last week's threshold — Tier-1's 65 was killing signal flow.
+  const stealthMinScore = parseFloat(process.env.STEALTH_MIN_SCORE || "51");
   const kind = side;
 
   for (const c of candidates) {
@@ -1015,10 +1009,8 @@ export async function persistSignals(
       const minLiq = parseFloat(process.env.SIGNAL_MIN_LIQUIDITY || "25000");
       const minVol = parseFloat(process.env.SIGNAL_MIN_24H_VOL || "5000");
       const minMcap = parseFloat(process.env.SIGNAL_MIN_MARKETCAP || "50000");
-      // Price ceiling: skip tokens already up >X% in 24h. If a token already
-      // pumped 100%+, we're arriving late and PnL data shows these consistently
-      // lose. Default 50% — matches the "real conviction, early entry" goal.
-      const maxPriceChange = parseFloat(process.env.SIGNAL_MAX_PRICE_CHANGE_24H || "50");
+      // Price ceiling removed — was rejecting valid late-entry signals. Will
+      // re-add after Sprint 4 with actual PnL data backing the threshold.
 
       if (meta?.liquidity == null || meta.liquidity < minLiq) {
         console.log(`[persistSignals] skip ${canonicalSymbol || c.token_address.slice(0,8)} liquidity=${meta?.liquidity} < minLiq=${minLiq} (or null)`);
@@ -1030,11 +1022,6 @@ export async function persistSignals(
       }
       if (meta?.v24hUSD != null && meta.v24hUSD < minVol) {
         console.log(`[persistSignals] skip ${canonicalSymbol || c.token_address.slice(0,8)} 24hVol=${meta.v24hUSD} < minVol=${minVol}`);
-        continue;
-      }
-      const priceChange24h = meta?.priceChange24hPercent ?? meta?.priceChange24h;
-      if (typeof priceChange24h === "number" && priceChange24h > maxPriceChange) {
-        console.log(`[persistSignals] skip ${canonicalSymbol || c.token_address.slice(0,8)} priceChange24h=${priceChange24h.toFixed(1)}% > ${maxPriceChange}% (already pumped, late entry)`);
         continue;
       }
     }
