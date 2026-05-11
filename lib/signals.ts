@@ -160,18 +160,23 @@ export async function detectSignals(
 
     const combined_volume_usd = rows.reduce((s, r) => s + (r.volume_usd || 0), 0);
 
-    // Volume gate: cluster must show real conviction
-    // - Combined volume ≥ $300 (filters dust like the $126 Apple exit)
-    // - Avg per wallet ≥ $100 (no token dust)
+    // Volume gate: cluster must show real conviction.
+    // A/B TEST 2026-05-11: loosened thresholds (was $300 / $100) to surface
+    // smaller alpha-converged clusters that were being rejected. Floors set to
+    // CLUSTER_MIN_COMBINED_VOL / CLUSTER_MIN_AVG_VOL for easy A/B revert.
+    // Hypothesis: 2-4 alpha wallets converging at $50-150/wallet may be
+    // scout-position alpha worth surfacing. Evaluate hit rate after 50 new
+    // signals; revert to 300/100 if win rate drops vs historical 33%.
     // Cross-validation bypass: if this token already has an active stealth
     // signal, we waive the volume floor — confirming alpha-wallet buys count
-    // regardless of size, since the value is "stealth predicted, cluster
-    // confirmed" not "smart money moved big size."
+    // regardless of size.
+    const CLUSTER_MIN_COMBINED_VOL = parseFloat(process.env.CLUSTER_MIN_COMBINED_VOL || "150");
+    const CLUSTER_MIN_AVG_VOL = parseFloat(process.env.CLUSTER_MIN_AVG_VOL || "50");
     const bypassVolume = bypassVolumeForAddrs.has(token);
     if (!bypassVolume) {
-      if (combined_volume_usd < 300) continue;
+      if (combined_volume_usd < CLUSTER_MIN_COMBINED_VOL) continue;
       const avgVolPerWallet = combined_volume_usd / buyers.length;
-      if (avgVolPerWallet < 100) continue;
+      if (avgVolPerWallet < CLUSTER_MIN_AVG_VOL) continue;
     }
 
     const first_buy_time = new Date(rows[0].block_time);
