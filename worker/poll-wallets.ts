@@ -64,6 +64,7 @@ async function birdeyeWalletTrades(
 ): Promise<RawSwap[]> {
   const url = new URL("https://public-api.birdeye.so/trader/txs/seek_by_time");
   url.searchParams.set("address", wallet);
+  url.searchParams.set("tx_type", "swap");
   url.searchParams.set("limit", String(opts.limit ?? 100));
   url.searchParams.set("offset", "0");
   url.searchParams.set("before_time", String(Math.floor(Date.now() / 1000)));
@@ -82,60 +83,58 @@ async function birdeyeWalletTrades(
   const json = (await res.json()) as { data: { items: any[] } };
   const items = json.data?.items ?? [];
 
-  // Map raw Birdeye swap format to our internal RawSwap shape.
-  // Filter to swaps after `after_time` (seconds), if provided.
+  // Birdeye returns swaps with `base` and `quote` legs (NOT `from`/`to`).
+  // Each leg has `type_swap: "from" | "to"` indicating direction.
+  // We pick the non-quote-token leg as the "asset" and infer side from its
+  // direction: type_swap === "to" → wallet received it → buy.
+  // Matches lib/birdeye.ts walletTradeHistory parser.
   const after = opts.after_time ?? 0;
   const swaps: RawSwap[] = [];
-  for (const t of items) {
-    const blockTime = t.block_unix_time ?? t.blockUnixTime;
-    if (!blockTime || blockTime < after) continue;
-    // Each "trade" has from/to tokens — we record a swap for each non-stable side.
-    const fromIsQuote = isQuoteToken(t.from?.symbol);
-    const toIsQuote = isQuoteToken(t.to?.symbol);
-    if (fromIsQuote && !toIsQuote) {
-      // Bought t.to with t.from (quote)
-      swaps.push({
-        txHash: t.tx_hash,
-        blockUnixTime: blockTime,
-        side: "buy",
-        tokenAddress: t.to.address,
-        tokenSymbol: t.to.symbol,
-        amount: t.to.ui_amount ?? 0,
-        priceUsd: t.to.price ?? undefined,
-        volumeUsd: t.volume_usd ?? undefined
-      });
-    } else if (!fromIsQuote && toIsQuote) {
-      // Sold t.from for t.to (quote)
-      swaps.push({
-        txHash: t.tx_hash,
-        blockUnixTime: blockTime,
-        side: "sell",
-        tokenAddress: t.from.address,
-        tokenSymbol: t.from.symbol,
-        amount: t.from.ui_amount ?? 0,
-        priceUsd: t.from.price ?? undefined,
-        volumeUsd: t.volume_usd ?? undefined
-      });
+  for (const s of items) {
+    if (!s?.base || !s?.quote || !s.block_unix_time) continue;
+    if (s.block_unix_time < after) continue;
+
+    const baseIsQuoteToken = QUOTE_TOKEN_ADDRS.has(s.base.address);
+    const quoteIsQuoteToken = QUOTE_TOKEN_ADDRS.has(s.quote.address);
+    let asset: any;
+    if (baseIsQuoteToken && !quoteIsQuoteToken) asset = s.quote;
+    else if (quoteIsQuoteToken && !baseIsQuoteToken) asset = s.base;
+    else asset = s.quote; // both stable or both asset; default to quote
+
+    const side: "buy" | "sell" = asset.type_swap === "to" ? "buy" : "sell";
+    const amount = Math.abs(asset.ui_change_amount ?? asset.ui_amount ?? 0);
+    const priceUsd: number | undefined = asset.price ?? undefined;
+
+    // volume_usd is null on free tier — compute fallbacks
+    let volumeUsd: number = s.volume_usd || 0;
+    if (!volumeUsd && amount && priceUsd) volumeUsd = amount * priceUsd;
+    if (!volumeUsd) {
+      const quoteLeg = QUOTE_TOKEN_ADDRS.has(s.quote.address) ? s.quote : s.base;
+      const quoteAmt = Math.abs(quoteLeg.ui_change_amount ?? quoteLeg.ui_amount ?? 0);
+      if (quoteAmt && quoteLeg.price) volumeUsd = quoteAmt * quoteLeg.price;
     }
-    // skip swaps where both/neither are quote tokens
+
+    if (!volumeUsd && !amount) continue; // skip truly empty rows
+
+    swaps.push({
+      txHash: s.tx_hash,
+      blockUnixTime: s.block_unix_time,
+      side,
+      tokenAddress: asset.address,
+      tokenSymbol: asset.symbol,
+      amount,
+      priceUsd,
+      volumeUsd: volumeUsd || undefined
+    });
   }
   return swaps;
 }
 
-const QUOTE_TOKENS = new Set([
-  "SOL",
-  "WSOL",
-  "USDC",
-  "USDT",
-  "USDP",
-  "USDH",
-  "PYUSD",
-  "EURC"
+const QUOTE_TOKEN_ADDRS = new Set([
+  "So11111111111111111111111111111111111111112", // SOL/wSOL
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"  // USDT
 ]);
-function isQuoteToken(sym?: string): boolean {
-  if (!sym) return false;
-  return QUOTE_TOKENS.has(sym.toUpperCase());
-}
 
 /** Compute realized PnL + win rate from an ordered list of swaps. */
 function computePnL(swaps: RawSwap[]): { realizedUsd: number; winRate: number; totalTrades: number } {
