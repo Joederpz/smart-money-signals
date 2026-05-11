@@ -19,27 +19,30 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const HOUR = 60 * 60 * 1000;
-const BIRDEYE_STALE_SECONDS = 600; // 10 min — beyond this, fall back to DexScreener
+const BIRDEYE_STALE_SECONDS = 1800; // 30 min — Birdeye updates non-trending tokens at variable cadence; 30 min is the practical "fresh enough" floor before we fall back to DexScreener
 
 type PriceResult = { value: number; source: "birdeye" | "dexscreener" | "stale-birdeye" };
 
 async function getCurrentPrice(address: string): Promise<PriceResult | null> {
-  // 1. Try Birdeye — check freshness via updateUnixTime
-  let birdeyeStale = false;
+  // Try Birdeye first, cache the result so we don't double-call on fallback
+  let birdeyeValue: number | null = null;
+  let birdeyeIsFresh = false;
   try {
     const p = await tokenPrice(address);
     if (p.value && p.value > 0) {
+      birdeyeValue = p.value;
       const ageSeconds = Date.now() / 1000 - (p.updateUnixTime || 0);
-      if (ageSeconds < BIRDEYE_STALE_SECONDS) {
-        return { value: p.value, source: "birdeye" };
-      }
-      birdeyeStale = true;
+      birdeyeIsFresh = ageSeconds < BIRDEYE_STALE_SECONDS;
     }
   } catch {
-    // Birdeye threw — try DexScreener
+    // Birdeye threw — birdeyeValue stays null, try DexScreener next
   }
 
-  // 2. Fall back to DexScreener for stale-Birdeye or pump.fun tokens
+  if (birdeyeIsFresh && birdeyeValue) {
+    return { value: birdeyeValue, source: "birdeye" };
+  }
+
+  // DexScreener fallback for stale-Birdeye or pump.fun tokens
   try {
     const dex = await dexScreenerStats(address);
     if (dex?.priceUsd && dex.priceUsd > 0) {
@@ -47,14 +50,9 @@ async function getCurrentPrice(address: string): Promise<PriceResult | null> {
     }
   } catch {}
 
-  // 3. Last resort — use stale Birdeye data if we had it
-  if (birdeyeStale) {
-    try {
-      const p = await tokenPrice(address);
-      if (p.value && p.value > 0) {
-        return { value: p.value, source: "stale-birdeye" };
-      }
-    } catch {}
+  // Last resort: cached stale Birdeye value if we had one
+  if (birdeyeValue) {
+    return { value: birdeyeValue, source: "stale-birdeye" };
   }
 
   return null;
