@@ -99,7 +99,10 @@ export async function GET(req: NextRequest) {
     qualifiedCount: quality.length,
     byKind: {
       buy: buys.length,
-      sell: all.filter((s: any) => s.kind === "sell").length
+      sell: all.filter((s: any) => s.kind === "sell").length,
+      stealth: all.filter((s: any) => s.kind === "stealth").length,
+      graduation: all.filter((s: any) => s.kind === "graduation").length,
+      bleed: all.filter((s: any) => s.kind === "bleed").length
     },
     peakPerformance: peakStats(quality),
     bestCall: bestSig

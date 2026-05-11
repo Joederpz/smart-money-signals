@@ -1015,6 +1015,10 @@ export async function persistSignals(
       const minLiq = parseFloat(process.env.SIGNAL_MIN_LIQUIDITY || "25000");
       const minVol = parseFloat(process.env.SIGNAL_MIN_24H_VOL || "5000");
       const minMcap = parseFloat(process.env.SIGNAL_MIN_MARKETCAP || "50000");
+      // Price ceiling: skip tokens already up >X% in 24h. If a token already
+      // pumped 100%+, we're arriving late and PnL data shows these consistently
+      // lose. Default 50% — matches the "real conviction, early entry" goal.
+      const maxPriceChange = parseFloat(process.env.SIGNAL_MAX_PRICE_CHANGE_24H || "50");
 
       if (meta?.liquidity == null || meta.liquidity < minLiq) {
         console.log(`[persistSignals] skip ${canonicalSymbol || c.token_address.slice(0,8)} liquidity=${meta?.liquidity} < minLiq=${minLiq} (or null)`);
@@ -1026,6 +1030,11 @@ export async function persistSignals(
       }
       if (meta?.v24hUSD != null && meta.v24hUSD < minVol) {
         console.log(`[persistSignals] skip ${canonicalSymbol || c.token_address.slice(0,8)} 24hVol=${meta.v24hUSD} < minVol=${minVol}`);
+        continue;
+      }
+      const priceChange24h = meta?.priceChange24hPercent ?? meta?.priceChange24h;
+      if (typeof priceChange24h === "number" && priceChange24h > maxPriceChange) {
+        console.log(`[persistSignals] skip ${canonicalSymbol || c.token_address.slice(0,8)} priceChange24h=${priceChange24h.toFixed(1)}% > ${maxPriceChange}% (already pumped, late entry)`);
         continue;
       }
     }
