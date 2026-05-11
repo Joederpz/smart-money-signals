@@ -228,11 +228,15 @@ export async function detectEliteSignals(): Promise<SignalCandidate[]> {
   const freshCutoff = Date.now() - FRESH_MINUTES * 60 * 1000;
   const candidates: SignalCandidate[] = [];
 
-  // Group by token, find single elite wallet buys (top 15 wallets count as "elite")
+  // Group by token, find single elite wallet buys (top 100 = elite tier).
+  // Was rank ≤ 40 — but data showed many alpha wallets at rank 41-100 making
+  // real buys ($89k-$117k PnL traders). Bumping to 100 captures more genuine
+  // alpha activity, scaled with appropriate volume floor below.
+  const ELITE_MAX_RANK = parseInt(process.env.ELITE_MAX_RANK || "100");
   const byToken = new Map<string, Row[]>();
   for (const r of data as unknown as Row[]) {
     const rank = r.wallets?.rank ?? 9999;
-    if (rank > 40) continue; // top-40 — captures hot wallets in rank 26-40
+    if (rank > ELITE_MAX_RANK) continue;
     if (EXCLUDED_TOKENS.has(r.token_address)) continue;
     if (isLikelyQuoteToken(r.token_symbol)) continue;
     const arr = byToken.get(r.token_address) || [];
@@ -247,17 +251,18 @@ export async function detectEliteSignals(): Promise<SignalCandidate[]> {
     const buyers = Array.from(new Set(rows.map((r) => r.wallet)));
     const combined_volume_usd = rows.reduce((s, r) => s + (r.volume_usd || 0), 0);
 
-    // Volume floor: scaled by rank — top 5 needs only $200, top 6-15 needs $400
+    // Volume floor scaled by rank tier — higher rank = stricter requirement
     const minRank = Math.min(...buyers.map((w) => {
       const row = rows.find((r) => r.wallet === w);
       return row?.wallets.rank || 9999;
     }));
-    // Volume floor — minimum to be a meaningful position, scaled by rank tier
     const volFloor =
       minRank <= 5 ? 100 :
       minRank <= 15 ? 200 :
       minRank <= 25 ? 300 :
-      400;
+      minRank <= 40 ? 400 :
+      minRank <= 100 ? 1000 :   // 41-100 tier — bigger volume needed for credibility
+      9999;
     if (combined_volume_usd < volFloor) continue;
 
     const buyer_ranks = buyers.map((w) => {
