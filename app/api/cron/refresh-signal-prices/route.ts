@@ -108,20 +108,11 @@ export async function GET(req: NextRequest) {
     sourceCounts[priceResult.source] = (sourceCounts[priceResult.source] || 0) + 1;
 
     const priceAtSignal = s.price_at_signal ?? currentPrice;
-    let pnlNow = priceAtSignal > 0 ? ((currentPrice - priceAtSignal) / priceAtSignal) * 100 : null;
-
-    // Sanity cap: PnL > 1000% almost always comes from thin-pool wash trades
-    // (e.g. pumpswap pools with $0 actual liquidity reporting fantasy prices).
-    // Real memecoin moves rarely exceed 500-800% within a tracking window;
-    // anything beyond that is bad data we should reject rather than store.
-    if (pnlNow != null && pnlNow > 1000) {
-      pnlNow = null;
-    }
-
+    const pnlNow = priceAtSignal > 0 ? ((currentPrice - priceAtSignal) / priceAtSignal) * 100 : null;
     const detectedAt = new Date(s.detected_at).getTime();
     const ageMs = now - detectedAt;
 
-    // Track peak — only updates upward, and only with non-null sane values
+    // Track peak — only updates upward
     const existingPeak: number | null = s.peak_pct ?? null;
     const newPeak = (pnlNow != null && (existingPeak == null || pnlNow > existingPeak))
       ? pnlNow

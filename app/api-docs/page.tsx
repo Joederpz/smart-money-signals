@@ -34,8 +34,29 @@ async function getLiveSignalsPreview(): Promise<any | null> {
 const ENDPOINTS = [
   {
     method: "GET",
+    path: "/api/v1/signals",
+    desc: "🆕 Sprint 4 — Stable v1 public endpoint. Paginated signal feed with clean schema. 60 req/min per-IP rate limit, edge-cached. Use this for production integrations.",
+    params: [
+      { name: "limit", desc: "Page size 1–200 (default 50)" },
+      { name: "offset", desc: "Pagination offset (default 0)" },
+      { name: "kind", desc: "buy | sell | stealth | graduation | bleed" },
+      { name: "min_score", desc: "Minimum score filter" },
+      { name: "since", desc: "ISO8601 — only signals after this timestamp" },
+      { name: "token", desc: "Filter by specific token address" }
+    ],
+    example: "https://smart-money-sol.vercel.app/api/v1/signals?limit=10&kind=stealth&min_score=70"
+  },
+  {
+    method: "GET",
+    path: "/api/v1/stats",
+    desc: "🆕 Sprint 4 — Aggregate performance over N days. Hit rate, avg/median peak, top 10 calls.",
+    params: [{ name: "days", desc: "Lookback (1–90, default 7)" }],
+    example: "https://smart-money-sol.vercel.app/api/v1/stats?days=7"
+  },
+  {
+    method: "GET",
     path: "/api/signals",
-    desc: "List recent signals. Returns up to 50.",
+    desc: "Legacy: List recent signals. Returns up to 50. Prefer /api/v1/signals for new integrations.",
     params: [{ name: "limit", desc: "Max signals to return (default 20, max 50)" }],
     example: "https://smart-money-sol.vercel.app/api/signals?limit=10"
   },

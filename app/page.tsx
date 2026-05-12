@@ -620,13 +620,20 @@ export default async function Home({
               <span>🦅</span>
               <span>Built on Birdeye Token Holder Chart API</span>
             </a>
+            <Link
+              href="/api-docs"
+              className="inline-flex items-center gap-1.5 rounded-full border border-purple-500/50 bg-purple-500/20 px-3 py-1 text-xs font-bold text-purple-200 hover:bg-purple-500/30"
+            >
+              <span>🚀</span>
+              <span>Sprint 4 v2 LIVE · SSE stream · public REST API · AI digest</span>
+            </Link>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/40 bg-cyan-500/15 px-3 py-1 text-xs font-bold text-cyan-300">
               <span>⏱️</span>
-              <span>Sprint 3 · 24h turnaround · May 7 → May 8</span>
+              <span>Sprint 3 · 3rd place · 10/10 Tech Depth</span>
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-green/30 bg-green/10 px-3 py-1 text-xs font-medium text-green">
               <span>⚡</span>
-              <span>Real-time · sub-60s broadcast</span>
+              <span>Sub-3s SSE live prices</span>
             </span>
             <Link
               href="/about"
