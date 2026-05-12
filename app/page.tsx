@@ -391,24 +391,24 @@ async function getReceiptStats() {
  */
 async function getStealthROI() {
   const sb = publicClient();
-  if (!sb) return { total: 0, hitRate: null as number | null, avg: null as number | null, best: null as number | null, bestSym: null as string | null, topWins: [] as { sym: string; ret: number }[] };
+  if (!sb) return { total: 0, hitRate: null as number | null, avg: null as number | null, best: null as number | null, bestSym: null as string | null, bestId: null as number | null, topWins: [] as { id: number; sym: string; ret: number }[] };
   const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const { data } = await sb
     .from("signals")
-    .select("token_symbol, peak_pct, pnl_pct, meta")
+    .select("id, token_symbol, peak_pct, pnl_pct, meta")
     .eq("kind", "stealth")
     .gte("detected_at", since);
   if (!data || !data.length) {
-    return { total: 0, hitRate: null, avg: null, best: null, bestSym: null, topWins: [] };
+    return { total: 0, hitRate: null, avg: null, best: null, bestSym: null, bestId: null, topWins: [] };
   }
-  const entries: { sym: string; ret: number }[] = [];
+  const entries: { id: number; sym: string; ret: number }[] = [];
   for (const s of data as any[]) {
     const ret = s.peak_pct ?? s.pnl_pct ?? s.meta?.priceChange24h ?? null;
     if (ret == null) continue;
-    entries.push({ sym: s.token_symbol || "?", ret });
+    entries.push({ id: s.id, sym: s.token_symbol || "?", ret });
   }
   if (!entries.length) {
-    return { total: data.length, hitRate: null, avg: null, best: null, bestSym: null, topWins: [] };
+    return { total: data.length, hitRate: null, avg: null, best: null, bestSym: null, bestId: null, topWins: [] };
   }
   entries.sort((a, b) => b.ret - a.ret);
   const winners = entries.filter((e) => e.ret > 0).length;
@@ -416,8 +416,9 @@ async function getStealthROI() {
   const avg = entries.reduce((sum, e) => sum + e.ret, 0) / entries.length;
   const best = entries[0].ret;
   const bestSym = entries[0].sym;
-  const topWins = entries.slice(0, 4); // best + 3 runners-up
-  return { total: data.length, hitRate, avg, best, bestSym, topWins };
+  const bestId = entries[0].id;
+  const topWins = entries.slice(0, 4);
+  return { total: data.length, hitRate, avg, best, bestSym, bestId, topWins };
 }
 
 const QUOTE_RE = /^(SOL|WSOL|WETH|WBTC|ETH|BTC|.*USD.*|.{0,3}SOL)$/i;
@@ -987,7 +988,10 @@ export default async function Home({
 
             {/* Big-number tiles */}
             <div className="mt-6 grid grid-cols-2 gap-4 md:grid-cols-4">
-              <div className="rounded-xl border-2 border-green/50 bg-green/10 p-4 text-center">
+              <Link
+                href={stealthROI.bestId ? `/signal/${stealthROI.bestId}` : "/?kind=stealth"}
+                className="rounded-xl border-2 border-green/50 bg-green/10 p-4 text-center transition hover:border-green hover:bg-green/15"
+              >
                 <div className="text-4xl font-extrabold text-green md:text-5xl">
                   +{Math.round(stealthROI.best)}%
                 </div>
@@ -995,7 +999,7 @@ export default async function Home({
                   Peak · ${stealthROI.bestSym}
                 </div>
                 <div className="mt-1 text-[10px] text-muted">peak after signal · click to see live</div>
-              </div>
+              </Link>
               <div className="rounded-xl border border-green/30 bg-green/5 p-4 text-center">
                 <div className="text-4xl font-extrabold text-green md:text-5xl">
                   {stealthROI.hitRate}%
@@ -1031,16 +1035,17 @@ export default async function Home({
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {stealthROI.topWins.map((w, i) => (
-                    <span
+                    <Link
                       key={i}
-                      className={`rounded-full border px-3 py-1.5 text-sm font-mono ${
+                      href={`/signal/${w.id}`}
+                      className={`rounded-full border px-3 py-1.5 text-sm font-mono transition hover:scale-105 ${
                         i === 0
-                          ? "border-green/60 bg-green/15 text-green"
-                          : "border-green/30 bg-green/5 text-green/90"
+                          ? "border-green/60 bg-green/15 text-green hover:border-green hover:bg-green/25"
+                          : "border-green/30 bg-green/5 text-green/90 hover:border-green/60 hover:bg-green/15"
                       }`}
                     >
                       <strong>${w.sym}</strong> +{Math.round(w.ret)}%
-                    </span>
+                    </Link>
                   ))}
                 </div>
               </div>

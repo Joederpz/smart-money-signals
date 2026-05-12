@@ -17,14 +17,14 @@ export async function GET(req: NextRequest) {
   const tag = req.nextUrl.searchParams.get("tag");
   const path = req.nextUrl.searchParams.get("path");
 
-  if (tag) revalidateTag(tag);
+  if (tag) revalidateTag(tag, "max");
   if (path) revalidatePath(path);
   // Default: nuke home + key pages
   if (!tag && !path) {
-    revalidateTag("home-data");
-    revalidatePath("/", "page");
-    revalidatePath("/track-record", "page");
-    revalidatePath("/leaderboard", "page");
+    revalidateTag("home-data", "max");
+    revalidatePath("/");
+    revalidatePath("/track-record");
+    revalidatePath("/leaderboard");
   }
 
   return NextResponse.json({ ok: true, tag, path });
