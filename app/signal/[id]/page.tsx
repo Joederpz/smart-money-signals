@@ -355,46 +355,21 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
           </div>
         )}
 
-        {/* Token stats row */}
-        {meta && (
-          <div className="mt-4 grid grid-cols-2 gap-2 border-t border-border pt-4 text-sm md:grid-cols-3 lg:grid-cols-6">
-            {meta.price != null && (
-              <div>
-                <div className="text-[10px] uppercase text-muted">Price now</div>
-                <div className="font-mono font-semibold">${meta.price < 0.001 ? meta.price.toExponential(2) : meta.price.toFixed(6)}</div>
-              </div>
-            )}
+        {/* Token stats row — only immutable signal-time data + holders.
+            All live/current values (price, liquidity, mcap, volume) come
+            from the LIVE DexScreener panel above to avoid showing stale
+            stored values that diverge from reality when tokens move/rug. */}
+        {(signal.price_at_signal != null || meta?.holder != null || signal.meta?.holderCount != null) && (
+          <div className="mt-4 grid grid-cols-2 gap-2 border-t border-border pt-4 text-sm md:grid-cols-3">
             {signal.price_at_signal != null && (
               <div>
                 <div className="text-[10px] uppercase text-muted">At signal</div>
                 <div className="font-mono font-semibold text-muted">${signal.price_at_signal < 0.001 ? signal.price_at_signal.toExponential(2) : signal.price_at_signal.toFixed(6)}</div>
               </div>
             )}
-            {meta.liquidity != null && (
-              <div>
-                <div className="text-[10px] uppercase text-muted">Liquidity</div>
-                <div className="font-mono font-semibold">{meta.liquidity >= 1e6 ? `$${(meta.liquidity/1e6).toFixed(1)}M` : `$${(meta.liquidity / 1000).toFixed(0)}k`}</div>
-              </div>
-            )}
-            {meta.marketCap != null && (
-              <div>
-                <div className="text-[10px] uppercase text-muted">Market cap</div>
-                <div className="font-mono font-semibold">
-                  {meta.marketCap >= 1e6 ? `$${(meta.marketCap / 1e6).toFixed(1)}M` : `$${(meta.marketCap / 1000).toFixed(0)}k`}
-                </div>
-              </div>
-            )}
-            {meta.v24hUSD != null && (
-              <div>
-                <div className="text-[10px] uppercase text-muted">24h volume</div>
-                <div className="font-mono font-semibold">
-                  {meta.v24hUSD >= 1e6 ? `$${(meta.v24hUSD / 1e6).toFixed(1)}M` : `$${(meta.v24hUSD / 1000).toFixed(0)}k`}
-                </div>
-              </div>
-            )}
             {/* Holders — Birdeye holder count + delta since signal fired */}
-            {(meta.holder != null || signal.meta?.holderCount != null) && (() => {
-              const live = typeof meta.holder === "number" ? meta.holder : null;
+            {(meta?.holder != null || signal.meta?.holderCount != null) && (() => {
+              const live = typeof meta?.holder === "number" ? meta.holder : null;
               const atSig = typeof signal.meta?.holderCount === "number" ? signal.meta.holderCount : null;
               const sinceDelta = live != null && atSig != null ? live - atSig : null;
               const sincePct = sinceDelta != null && atSig ? (sinceDelta / atSig) * 100 : null;
