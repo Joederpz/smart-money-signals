@@ -13,3 +13,4 @@ og-preview.png
 
 .env*.local
 .tweet-payload.json
+.og-preview-*.png
