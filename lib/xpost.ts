@@ -106,6 +106,39 @@ export async function xPost(
 }
 
 /**
+ * Authenticated GET against the X v2 API, reusing the same OAuth 2.0 tokens
+ * as xPost (auto-refreshes on 401). Returns parsed JSON or { error } on
+ * non-2xx.
+ */
+export async function xGet<T = unknown>(
+  path: string
+): Promise<{ ok: boolean; data?: T; status?: number; error?: string }> {
+  let tokens = await getStoredTokens();
+  if (!tokens) return { ok: false, error: "no_tokens" };
+
+  const url = path.startsWith("http") ? path : `https://api.twitter.com${path}`;
+
+  const tryGet = async (accessToken: string) =>
+    fetch(url, { headers: { authorization: `Bearer ${accessToken}` } });
+
+  let res = await tryGet(tokens.access_token);
+  if (res.status === 401) {
+    const refreshed = await refreshTokens(tokens.refresh_token);
+    if (!refreshed) return { ok: false, error: "refresh_failed" };
+    tokens = refreshed;
+    await saveTokens(tokens);
+    res = await tryGet(tokens.access_token);
+  }
+
+  if (!res.ok) {
+    const t = await res.text().catch(() => "");
+    return { ok: false, status: res.status, error: `${res.status} ${t.slice(0, 240)}` };
+  }
+  const j = (await res.json()) as T;
+  return { ok: true, status: res.status, data: j };
+}
+
+/**
  * Post a thread: an array of tweets, each replying to the previous.
  * Returns the array of {ok, id, error} per tweet.
  * If a tweet fails, subsequent tweets are skipped (no orphaned thread).
