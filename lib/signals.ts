@@ -846,7 +846,12 @@ export async function persistSignals(
 ) {
   const sb = adminClient();
   const inserted: number[] = [];
-  const minScore = parseFloat(process.env.SIGNAL_MIN_SCORE || "35");
+  // 2026-05-12: dropped 35 → 30 after 15h drought. The candidate pool was
+  // clustering at 31-34 (rank-pushed-down top wallets, modest volume), so
+  // the 35 floor was eating every fresh signal. 30 still gates out the 20s
+  // (which are mostly low-rank chatter) while letting the genuine 2-of-50
+  // clusters back through.
+  const minScore = parseFloat(process.env.SIGNAL_MIN_SCORE || "30");
   // Reverted to last week's threshold — Tier-1's 65 was killing signal flow.
   const stealthMinScore = parseFloat(process.env.STEALTH_MIN_SCORE || "51");
   const kind = side;
