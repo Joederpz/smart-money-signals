@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { PushButton } from "@/components/PushButton";
 import { LiveSignalToast } from "@/components/LiveSignalToast";
+import { OnboardingModal } from "@/components/OnboardingModal";
 import { publicClient } from "@/lib/db";
 
 function NavLink({ href, children }: { href: string; children: React.ReactNode }) {
@@ -170,6 +171,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </header>
         <main className="mx-auto max-w-7xl px-6 py-8 pb-24 md:pb-8">{children}</main>
 
+        {/* First-visit onboarding modal. Three-step tour, dismissed forever
+            via localStorage (key: sms-onboarded-v1). Bump key on relaunches. */}
+        <OnboardingModal />
+
         {/* Live signal toast — pops in top-right when a new signal fires.
             Polls every 15s. Gives the site a real "live" feel without SSE
             infrastructure. */}
@@ -204,14 +209,38 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </div>
 
         <footer className="mt-16 border-t border-border py-8 text-center text-xs text-muted">
-          Built with <a className="text-accent2 hover:underline" href="https://bds.birdeye.so">Birdeye Data API</a> ·{" "}
-          <Link className="text-accent2 hover:underline" href="/track-record">Track record</Link> ·{" "}
-          <Link className="text-accent2 hover:underline" href="/api-docs">API</Link> ·{" "}
-          <Link className="text-accent2 hover:underline" href="/widget">Embed</Link> ·{" "}
-          <a className="text-accent2 hover:underline" href="https://t.me/Smart_MoneySol" target="_blank">Telegram channel</a> ·{" "}
-          <a className="text-accent2 hover:underline" href="https://t.me/PhantomEdgeSmartMoneyBot" target="_blank">Alerts bot</a> ·{" "}
-          <a className="text-accent2 hover:underline" href="https://github.com/Joederpz/smart-money-signals" target="_blank">GitHub</a> ·{" "}
-          <a className="text-accent2 hover:underline" href="/feed.xml">RSS</a> · Not financial advice
+          <div className="mx-auto max-w-4xl space-y-2 px-4">
+            <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+              <span>Built with</span>
+              <a className="text-accent2 hover:underline" href="https://bds.birdeye.so">Birdeye Data API</a>
+              <span>·</span>
+              <Link className="text-accent2 hover:underline" href="/about">How it works</Link>
+              <span>·</span>
+              <Link className="text-accent2 hover:underline" href="/track-record">Track record</Link>
+              <span>·</span>
+              <Link className="text-accent2 hover:underline" href="/api-docs">API v1</Link>
+              <span>·</span>
+              <Link className="text-accent2 hover:underline" href="/sdk">SDK</Link>
+              <span>·</span>
+              <Link className="text-accent2 hover:underline" href="/widget">Embed</Link>
+              <span>·</span>
+              <Link className="text-accent2 hover:underline" href="/integrations/discord">Discord webhook</Link>
+              <span>·</span>
+              <Link className="text-accent2 hover:underline" href="/status">Status</Link>
+              <span>·</span>
+              <a className="text-accent2 hover:underline" href="/feed.xml">RSS</a>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+              <a className="text-accent2 hover:underline" href="https://t.me/Smart_MoneySol" target="_blank">Telegram channel</a>
+              <span>·</span>
+              <a className="text-accent2 hover:underline" href="https://t.me/PhantomEdgeSmartMoneyBot" target="_blank">Alerts bot</a>
+              <span>·</span>
+              <a className="text-accent2 hover:underline" href="https://x.com/Smart_MoneySol" target="_blank">X / Twitter</a>
+              <span>·</span>
+              <a className="text-accent2 hover:underline" href="https://github.com/Joederpz/smart-money-signals" target="_blank">GitHub</a>
+            </div>
+            <div className="pt-1 text-[10px] text-muted/80">Not financial advice</div>
+          </div>
         </footer>
       </body>
     </html>

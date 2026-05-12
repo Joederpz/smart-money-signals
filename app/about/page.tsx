@@ -34,6 +34,78 @@ export default async function About() {
         for stealth holder-accumulation patterns.
       </p>
 
+      {/* System architecture diagram — vertical pipeline from data sources to distribution.
+          Pure CSS / Tailwind, no external libs. Renders cleanly on mobile via flex-wrap. */}
+      <div className="not-prose my-8 rounded-xl border border-border bg-panel/40 p-5">
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <div className="text-xs font-bold uppercase tracking-widest text-accent2">System architecture</div>
+          <div className="text-[10px] text-muted">all 5 layers run on Hetzner · 99%+ uptime</div>
+        </div>
+
+        {/* Layer 1: Data sources */}
+        <div className="text-center text-[10px] uppercase tracking-wider text-muted">Data sources</div>
+        <div className="mt-2 flex flex-wrap items-stretch justify-center gap-2">
+          <ArchNode title="Birdeye Data API" sub="12 endpoints · CU-budgeted" tone="cyan" />
+          <ArchNode title="Helius RPC" sub="wallet tx history · 1M cu/mo" tone="cyan" />
+          <ArchNode title="DexScreener" sub="price fallback · dead-pool filter" tone="cyan" />
+        </div>
+
+        <ArchArrow />
+
+        {/* Layer 2: Workers */}
+        <div className="text-center text-[10px] uppercase tracking-wider text-muted">Workers · PM2 cron · Node 22</div>
+        <div className="mt-2 mx-auto max-w-2xl rounded-lg border border-accent/30 bg-accent/5 p-3">
+          <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-text md:grid-cols-3">
+            <div><span className="text-accent">▸</span> poll-wallets <span className="text-muted">5m</span></div>
+            <div><span className="text-accent">▸</span> pump-scan <span className="text-muted">10m</span></div>
+            <div><span className="text-accent">▸</span> refresh-prices <span className="text-muted">15m</span></div>
+            <div><span className="text-accent">▸</span> trending-snap <span className="text-muted">30m</span></div>
+            <div><span className="text-accent">▸</span> holder-snap <span className="text-muted">5m</span></div>
+            <div><span className="text-accent">▸</span> ai-digest <span className="text-muted">24h</span></div>
+          </div>
+        </div>
+
+        <ArchArrow />
+
+        {/* Layer 3: Detectors */}
+        <div className="text-center text-[10px] uppercase tracking-wider text-muted">Detectors · in-process</div>
+        <div className="mt-2 flex flex-wrap items-stretch justify-center gap-1.5 text-[11px]">
+          <span className="rounded-md border border-border bg-bg/60 px-2 py-1">🚀 Cluster <span className="text-muted">≥2 / 60m</span></span>
+          <span className="rounded-md border border-border bg-bg/60 px-2 py-1">⭐ Elite single <span className="text-muted">rank≤100</span></span>
+          <span className="rounded-md border border-cyan-400/30 bg-cyan-400/5 px-2 py-1 text-cyan-200">🦅 Stealth holders</span>
+          <span className="rounded-md border border-red-400/30 bg-red-400/5 px-2 py-1 text-red-200">🩸 Holder bleed</span>
+          <span className="rounded-md border border-border bg-bg/60 px-2 py-1">🎓 Graduation</span>
+        </div>
+
+        <ArchArrow />
+
+        {/* Layer 4: Storage */}
+        <div className="text-center text-[10px] uppercase tracking-wider text-muted">Storage · self-hosted</div>
+        <div className="mt-2 mx-auto max-w-md rounded-lg border border-accent2/30 bg-accent2/5 p-3 text-center">
+          <div className="text-sm font-semibold text-accent2">Postgres 17 + PostgREST</div>
+          <div className="mt-0.5 text-[10px] text-muted">signals · wallets · holder_snapshots · app_state</div>
+        </div>
+
+        <ArchArrow />
+
+        {/* Layer 5: Distribution */}
+        <div className="text-center text-[10px] uppercase tracking-wider text-muted">Distribution · push + pull</div>
+        <div className="mt-2 flex flex-wrap items-stretch justify-center gap-1.5 text-[11px]">
+          <span className="rounded-md border border-border bg-bg/60 px-2 py-1">Telegram bot</span>
+          <span className="rounded-md border border-border bg-bg/60 px-2 py-1">Discord webhook</span>
+          <span className="rounded-md border border-border bg-bg/60 px-2 py-1">X auto-post</span>
+          <span className="rounded-md border border-border bg-bg/60 px-2 py-1">RSS feed</span>
+          <span className="rounded-md border border-purple-400/30 bg-purple-400/10 px-2 py-1 text-purple-200">API v1 · 60rpm</span>
+          <span className="rounded-md border border-purple-400/30 bg-purple-400/10 px-2 py-1 text-purple-200">SSE live stream</span>
+          <span className="rounded-md border border-border bg-bg/60 px-2 py-1">Dashboard</span>
+        </div>
+
+        <div className="mt-5 border-t border-border pt-3 text-center text-[10px] text-muted">
+          Median signal latency from on-chain tx → user notification:&nbsp;
+          <strong className="text-text">under 90 seconds</strong>
+        </div>
+      </div>
+
       <Section title="1. Wallet universe">
         We seed {walletLabel} known smart-money wallets (top traders, profitable memecoin snipers,
         public Birdeye gainers-leaderboard wallets). Every 5 minutes a worker re-pulls each
@@ -177,5 +249,26 @@ function Section({ title, children }: { title: string; children: React.ReactNode
       <h2 className="mt-8 text-xl font-semibold">{title}</h2>
       <div className="mt-2">{children}</div>
     </section>
+  );
+}
+
+function ArchNode({ title, sub, tone }: { title: string; sub: string; tone: "cyan" | "purple" }) {
+  const border = tone === "cyan" ? "border-cyan-400/30 bg-cyan-400/5" : "border-purple-400/30 bg-purple-400/5";
+  const fg = tone === "cyan" ? "text-cyan-200" : "text-purple-200";
+  return (
+    <div className={`min-w-[140px] rounded-lg border ${border} px-3 py-2 text-center`}>
+      <div className={`text-xs font-semibold ${fg}`}>{title}</div>
+      <div className="mt-0.5 text-[10px] text-muted">{sub}</div>
+    </div>
+  );
+}
+
+function ArchArrow() {
+  return (
+    <div className="my-2 flex justify-center">
+      <svg width="14" height="18" viewBox="0 0 14 18" className="text-border">
+        <path d="M7 0 L7 14 M7 14 L2 9 M7 14 L12 9" stroke="currentColor" strokeWidth="1.5" fill="none" />
+      </svg>
+    </div>
   );
 }

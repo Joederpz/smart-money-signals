@@ -55,6 +55,18 @@ const ENDPOINTS = [
   },
   {
     method: "GET",
+    path: "/api/v1/backtest",
+    desc: "🆕 Sprint 4 — Equal-weight portfolio replay. Pick a strategy, lookback window, score floor, and stake size; we return hit rate, peak/median/p95 returns, distribution buckets, by-kind cohort, and the top + worst 5 calls.",
+    params: [
+      { name: "strategy", desc: "all | cluster | elite | stealth | graduation | bleed (default all)" },
+      { name: "days", desc: "Lookback window 1–90 (default 30)" },
+      { name: "min_score", desc: "Score floor 0–100 (default 0)" },
+      { name: "stake_usd", desc: "Per-signal stake for the simulation (default 100)" }
+    ],
+    example: "https://smart-money-sol.vercel.app/api/v1/backtest?strategy=stealth&days=30&stake_usd=100"
+  },
+  {
+    method: "GET",
     path: "/api/signals",
     desc: "Legacy: List recent signals. Returns up to 50. Prefer /api/v1/signals for new integrations.",
     params: [{ name: "limit", desc: "Max signals to return (default 20, max 50)" }],
@@ -151,11 +163,49 @@ export default async function ApiDocsPage() {
             Try it now →
           </a>
           <Link
+            href="/sdk"
+            className="rounded-md border border-purple-400/40 bg-purple-500/10 px-4 py-2 text-sm font-medium text-purple-200 hover:bg-purple-500/20"
+          >
+            TypeScript SDK ↗
+          </Link>
+          <Link
             href="/widget"
             className="rounded-md border border-border bg-panel/80 px-4 py-2 text-sm font-medium hover:border-accent"
           >
             Embed widget
           </Link>
+          <Link
+            href="/status"
+            className="rounded-md border border-border bg-panel/80 px-4 py-2 text-sm font-medium hover:border-accent"
+          >
+            Status
+          </Link>
+        </div>
+      </div>
+
+      {/* SDK callout — high-value visual nudge to install the npm package */}
+      <div className="rounded-2xl border border-purple-400/30 bg-gradient-to-br from-purple-500/10 to-bg p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div className="text-[10px] font-bold uppercase tracking-widest text-purple-300">
+              🆕 Sprint 4 · official TypeScript SDK
+            </div>
+            <div className="mt-1 text-lg font-semibold">@smartmoney/sdk</div>
+            <div className="text-xs text-muted">
+              Zero deps · works in Node, browsers, Deno, edge runtimes. Full types match the v1 contract.
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            <code className="rounded-md border border-purple-400/30 bg-bg/60 px-3 py-1.5 font-mono text-xs text-purple-200">
+              npm i @smartmoney/sdk
+            </code>
+            <Link
+              href="/sdk"
+              className="rounded-md bg-purple-500 px-3 py-1.5 text-xs font-bold text-white hover:opacity-90"
+            >
+              Docs →
+            </Link>
+          </div>
         </div>
       </div>
 

@@ -14,10 +14,20 @@ const SIZES = [
 export default function WidgetPage() {
   const [size, setSize] = useState(SIZES[1]);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"none" | "loader" | "iframe">("none");
 
   const src = `https://smart-money-sol.vercel.app/embed/feed?theme=${theme}`;
-  const code = `<iframe
+  const sizeKey = size.name.toLowerCase(); // compact / standard / tall
+
+  // Recommended: one-line <script> loader. Same source-of-truth as the iframe,
+  // but no manual width/height math.
+  const loaderCode = `<div id="sms-feed"></div>
+<script async src="https://smart-money-sol.vercel.app/widget.js"
+        data-target="#sms-feed"
+        data-size="${sizeKey}"
+        data-theme="${theme}"></script>`;
+
+  const iframeCode = `<iframe
   src="${src}"
   width="${size.w}"
   height="${size.h}"
@@ -27,10 +37,10 @@ export default function WidgetPage() {
   title="Smart Money Signals"
 ></iframe>`;
 
-  function copyCode() {
-    navigator.clipboard.writeText(code);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+  function copy(kind: "loader" | "iframe") {
+    navigator.clipboard.writeText(kind === "loader" ? loaderCode : iframeCode);
+    setCopied(kind);
+    setTimeout(() => setCopied("none"), 1500);
   }
 
   return (
@@ -90,16 +100,34 @@ export default function WidgetPage() {
           </div>
 
           <div className="mb-2 flex items-center justify-between">
-            <label className="text-[10px] uppercase tracking-wider text-muted">Embed code</label>
+            <label className="text-[10px] uppercase tracking-wider text-muted">
+              Recommended · one-line loader
+            </label>
             <button
-              onClick={copyCode}
+              onClick={() => copy("loader")}
               className="rounded-md bg-accent px-3 py-1 text-xs font-bold text-bg hover:opacity-90"
             >
-              {copied ? "✓ Copied" : "Copy"}
+              {copied === "loader" ? "✓ Copied" : "Copy"}
             </button>
           </div>
           <pre className="overflow-x-auto rounded-lg bg-panel2 p-4 text-[11px] leading-relaxed text-muted">
-            <code>{code}</code>
+            <code>{loaderCode}</code>
+          </pre>
+          <p className="mt-2 text-xs text-muted">
+            Drops in anywhere a <code className="rounded bg-panel2 px-1">&lt;script&gt;</code> tag is allowed. Sizes itself automatically.
+          </p>
+
+          <div className="mt-5 mb-2 flex items-center justify-between">
+            <label className="text-[10px] uppercase tracking-wider text-muted">Alternative · iframe</label>
+            <button
+              onClick={() => copy("iframe")}
+              className="rounded-md border border-border bg-panel2 px-3 py-1 text-xs font-bold text-muted hover:text-text"
+            >
+              {copied === "iframe" ? "✓ Copied" : "Copy"}
+            </button>
+          </div>
+          <pre className="overflow-x-auto rounded-lg bg-panel2 p-4 text-[11px] leading-relaxed text-muted">
+            <code>{iframeCode}</code>
           </pre>
           <p className="mt-3 text-xs text-muted">
             Works in: WordPress, Webflow, Notion (via embed block), Substack (HTML block), any plain HTML page.

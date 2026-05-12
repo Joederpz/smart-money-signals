@@ -1,12 +1,13 @@
 import { publicClient } from "@/lib/db";
 import { safeTokenOverview, ohlcv, tokenSecurity } from "@/lib/birdeye";
-import { assessRisk } from "@/lib/risk";
+import { assessRisk, tierLabel, tierEmoji } from "@/lib/risk";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import Anthropic from "@anthropic-ai/sdk";
 import { PriceChart } from "@/components/PriceChart";
 import { Rotation } from "@/components/Rotation";
 import { TradeLinks, PrimaryBuyButton } from "@/components/TradeLinks";
+import { CopyAddress } from "@/components/CopyAddress";
 
 export const revalidate = 300;
 
@@ -226,20 +227,80 @@ export default async function TokenPage({ params }: { params: Promise<{ address:
   const price = meta?.price;
   const change = meta?.priceChange24hPercent;
 
+  // Stat readout used in the hero — total smart-money buy volume across 24h
+  // for the verified buyers, and the latest signal's score for a quick ID badge.
+  const lastSignalScore = signals[0]?.score != null ? Math.round(signals[0].score) : null;
+
+  // JSON-LD structured data — helps Google show the page as a rich result
+  // when someone searches for the token symbol.
+  const jsonLd = realSymbol
+    ? {
+        "@context": "https://schema.org",
+        "@type": "WebPage",
+        name: `$${sym} · Smart Money Signal`,
+        description:
+          `${signals.length} smart-money signal${signals.length === 1 ? "" : "s"} for $${sym} on Solana. ` +
+          `Risk tier: ${tierLabel(risk.tier)}.`,
+        url: `https://smart-money-sol.vercel.app/token/${address}`,
+        about: {
+          "@type": "FinancialProduct",
+          name: `$${sym}`,
+          description: realName || `Solana token ${address}`,
+          identifier: address
+        }
+      }
+    : null;
+
   return (
     <div className="space-y-6">
+      {jsonLd && (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        />
+      )}
       <div className="glass rounded-2xl p-6">
         <div className="flex items-start justify-between gap-6">
-          <div>
-            <div className="flex items-baseline gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-baseline gap-3">
               {realSymbol ? (
                 <h1 className="text-3xl font-bold">${sym}</h1>
               ) : (
                 <h1 className="text-3xl font-bold text-muted">Untracked Token</h1>
               )}
               {name && <span className="text-muted">{name}</span>}
+              {/* Risk tier badge — instant visual cue. Tooltip carries first 3 reasons. */}
+              <span
+                title={risk.reasons.slice(0, 3).join(" · ")}
+                className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                  risk.tier === "safe"
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                    : risk.tier === "caution"
+                      ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                      : risk.tier === "risky"
+                        ? "border-orange-500/40 bg-orange-500/10 text-orange-300"
+                        : "border-red-500/40 bg-red-500/10 text-red-300"
+                }`}
+              >
+                {tierEmoji(risk.tier)} {tierLabel(risk.tier)}
+              </span>
+              {lastSignalScore != null && (
+                <span className="rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-accent">
+                  Score {lastSignalScore}
+                </span>
+              )}
             </div>
-            <div className="mt-1 font-mono text-xs text-muted">{address}</div>
+            <div className="mt-2 flex items-center gap-2">
+              <CopyAddress address={address} />
+              <a
+                href={`https://solscan.io/token/${address}`}
+                target="_blank"
+                rel="noopener"
+                className="text-[10px] text-muted hover:text-accent2 hover:underline"
+              >
+                solscan ↗
+              </a>
+            </div>
           </div>
           <div className="text-right">
             {price != null && (

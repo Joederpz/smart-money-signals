@@ -1,0 +1,55 @@
+{
+  "name": "@smartmoney/sdk",
+  "version": "0.1.0",
+  "description": "Official TypeScript SDK for the Smart Money Signals API — real-time Solana wallet-cluster alerts powered by Birdeye.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsup src/index.ts --format cjs,esm --dts --clean",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "solana",
+    "memecoin",
+    "smart-money",
+    "birdeye",
+    "trading",
+    "alpha",
+    "signals",
+    "pump.fun"
+  ],
+  "homepage": "https://smart-money-sol.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Joederpz/smart-money-signals",
+    "directory": "packages/sdk"
+  },
+  "bugs": {
+    "url": "https://github.com/Joederpz/smart-money-signals/issues"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "tsup": "^8.0.0",
+    "typescript": "^5.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

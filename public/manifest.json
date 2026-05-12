@@ -1,11 +1,17 @@
 {
-  "name": "Smart Money Signals",
-  "short_name": "SMS",
-  "description": "Real-time alpha from Solana's top wallets",
-  "start_url": "/",
+  "name": "Smart Money Signals · Solana alpha",
+  "short_name": "Smart Money",
+  "description": "Real-time alerts when 2+ elite Solana wallets cluster-buy the same token. Powered by Birdeye.",
+  "start_url": "/?utm_source=pwa",
+  "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait-primary",
   "background_color": "#0a0a0f",
   "theme_color": "#7c5cff",
+  "lang": "en-US",
+  "dir": "ltr",
+  "categories": ["finance", "productivity", "utilities"],
   "icons": [
     {
       "src": "/icon-192.png",
@@ -19,5 +25,33 @@
       "type": "image/png",
       "purpose": "any maskable"
     }
-  ]
+  ],
+  "shortcuts": [
+    {
+      "name": "Latest signals",
+      "short_name": "Signals",
+      "description": "Live feed of fresh smart-money signals",
+      "url": "/?utm_source=pwa_shortcut",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Track record",
+      "short_name": "Track record",
+      "description": "Hit rate and best calls",
+      "url": "/track-record?utm_source=pwa_shortcut"
+    },
+    {
+      "name": "Trending tokens",
+      "short_name": "Trending",
+      "description": "Hot Solana tokens with smart-money activity",
+      "url": "/trending?utm_source=pwa_shortcut"
+    },
+    {
+      "name": "System status",
+      "short_name": "Status",
+      "description": "Pipeline health",
+      "url": "/status?utm_source=pwa_shortcut"
+    }
+  ],
+  "prefer_related_applications": false
 }
