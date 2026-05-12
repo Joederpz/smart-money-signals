@@ -178,6 +178,18 @@ export async function GET(req: NextRequest) {
     .map((r) => (r as any).value);
   const rejectedCount = writeResults.filter((r) => r.status === "rejected").length;
 
+  // Heartbeat so /api/debug/system-check can observe this cron's freshness.
+  await sb.from("app_state").upsert({
+    key: "last_price_refresh",
+    value: {
+      at: new Date().toISOString(),
+      total: signals?.length || 0,
+      fetched: updates.length,
+      written: succeeded,
+      sources: sourceCounts
+    }
+  });
+
   return NextResponse.json({
     ok: true,
     total_signals: signals?.length || 0,

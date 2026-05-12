@@ -118,6 +118,18 @@ export async function GET(req: NextRequest) {
   // 4. Persist snapshot pool
   await sb.from("app_state").upsert({ key: "holder_snapshots", value: snaps });
 
+  // Heartbeat for /api/debug/system-check
+  await sb.from("app_state").upsert({
+    key: "last_trending_snap",
+    value: {
+      at: new Date().toISOString(),
+      scanned: tokens.length,
+      added,
+      refreshed: updated,
+      pool_size: Object.keys(snaps).length
+    }
+  });
+
   return NextResponse.json({
     ok: true,
     trending_scanned: tokens.length,

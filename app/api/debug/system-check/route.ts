@@ -127,26 +127,22 @@ export async function GET(req: NextRequest) {
       ];
     })(),
 
-    // 4. Price refresh — verify signals get price_now updates
+    // 4. Price refresh — read `last_price_refresh` heartbeat from app_state
     (async (): Promise<Check[]> => {
-      const since30m = new Date(now - 30 * 60 * 1000).toISOString();
-      // Signals from last 3 days that should have price tracking active
-      const sinceTrack = new Date(now - 3 * 24 * 60 * 60 * 1000).toISOString();
-      const [{ data: refreshed }, { count: tracked }] = await Promise.all([
-        sb.from("signals").select("id").gte("detected_at", sinceTrack).gte("price_refreshed_at", since30m).limit(1),
-        sb.from("signals").select("*", { count: "exact", head: true }).gte("detected_at", sinceTrack)
-      ]);
-      const refreshedOk = (refreshed?.length ?? 0) > 0;
+      const { data } = await sb.from("app_state").select("value").eq("key", "last_price_refresh").maybeSingle();
+      const v = (data?.value as any) || null;
+      const at = v?.at as string | undefined;
+      const ts = at ? new Date(at).getTime() : null;
+      const lastMinAgo = ts ? Math.round((now - ts) / 60000) : null;
+      // Runs every 15 min by design; warn after 30m, fail after 60m
       return [
         {
           name: "Price refresh worker",
-          status: refreshedOk ? "ok" : tracked && tracked > 0 ? "warn" : "unknown",
-          detail: refreshedOk
-            ? "At least one signal updated in last 30m"
-            : tracked
-              ? "No signal prices refreshed in last 30m — refresh-signal-prices may be stalled"
-              : "No tracked signals exist; can't infer freshness",
-          meta: { tracked_signals_3d: tracked }
+          status: lastMinAgo == null ? "unknown" : lastMinAgo > 60 ? "fail" : lastMinAgo > 30 ? "warn" : "ok",
+          detail: lastMinAgo == null
+            ? "Heartbeat missing — never ran since heartbeat was added (or stale code)"
+            : `Last run ${fmtAge(lastMinAgo)} · ${v?.fetched || 0} prices fetched, ${v?.written || 0} written`,
+          meta: { last_min_ago: lastMinAgo, ...((v?.sources as any) || {}) }
         }
       ];
     })(),

@@ -134,6 +134,18 @@ export async function GET(req: NextRequest) {
 
   await sb.from("app_state").upsert({ key: "holder_snapshots", value: snaps });
 
+  // Heartbeat for /api/debug/system-check observability
+  await sb.from("app_state").upsert({
+    key: "last_pump_scan",
+    value: {
+      at: new Date().toISOString(),
+      txs_scanned: txs.length,
+      mints_found: newMints.size,
+      added,
+      pool_size: Object.keys(snaps).length
+    }
+  });
+
   return NextResponse.json({
     ok: true,
     txs_scanned: txs.length,
