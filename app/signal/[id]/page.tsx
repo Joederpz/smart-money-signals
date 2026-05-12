@@ -207,11 +207,18 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
   }
 
   const H1 = 60 * 60 * 1000;
+  // "Now" prefers the freshly-fetched meta.price (live) over the stored
+  // pnl_pct which can lag/null after refresh cycles. Matches the LIVE
+  // DexScreener panel above so the page shows one consistent current return.
+  const nowPnl =
+    meta?.price != null && signal.price_at_signal != null && signal.price_at_signal > 0
+      ? ((meta.price - signal.price_at_signal) / signal.price_at_signal) * 100
+      : signal.pnl_pct;
   const pnls = {
     "1h": signal.pnl_1h_pct ?? ohlcvPnl(H1),
     "6h": signal.pnl_6h_pct ?? ohlcvPnl(6 * H1),
     "24h": signal.pnl_24h_pct ?? ohlcvPnl(24 * H1),
-    now: signal.pnl_pct
+    now: nowPnl
   };
 
   // Has each interval snapshot been taken yet?
