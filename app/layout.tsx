@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { PushButton } from "@/components/PushButton";
 import { LiveSignalToast } from "@/components/LiveSignalToast";
+import { publicClient } from "@/lib/db";
 
 function NavLink({ href, children }: { href: string; children: React.ReactNode }) {
   return (
@@ -15,35 +16,61 @@ function NavLink({ href, children }: { href: string; children: React.ReactNode }
   );
 }
 
-export const metadata: Metadata = {
-  metadataBase: new URL("https://smart-money-sol.vercel.app"),
-  title: "Smart Money Signals — Real-time Solana alpha · Built on Birdeye",
-  description:
-    "Real-time alerts when 2+ elite Solana wallets cluster-buy the same token. Built on 13 Birdeye Data API endpoints. 50%+ peak hit rate · best call +231%.",
-  manifest: "/manifest.json",
-  themeColor: "#7c5cff",
-  openGraph: {
-    title: "Smart Money Signals — Real-time Solana alpha",
-    description: "We fire an alert the moment 2+ elite wallets buy the same token. Built on Birdeye Data API.",
-    type: "website",
-    url: "https://smart-money-sol.vercel.app",
-    siteName: "Smart Money Signals",
-    images: [
-      {
-        url: "/api/og/home",
-        width: 1200,
-        height: 630,
-        alt: "Smart Money Signals — live Solana alpha from 494 top-PnL wallets"
-      }
-    ]
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: "Smart Money Signals — Real-time Solana alpha",
-    description: "Alerts when 2+ elite Solana wallets cluster-buy the same token. Built on Birdeye.",
-    images: ["/api/og/home"]
-  }
-};
+// Dynamic metadata — pulls live wallet count, hit rate, and best call so
+// SEO snippets and social cards never go stale. Re-evaluates per request
+// (cached at the edge via Next.js for a short window).
+export async function generateMetadata(): Promise<Metadata> {
+  let walletCount = 0;
+  let hitRate: number | null = null;
+  let bestSym: string | null = null;
+  let bestPeak: number | null = null;
+  try {
+    const sb = publicClient();
+    if (sb) {
+      const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+      const [{ count: wc }, { data: sigs }] = await Promise.all([
+        sb.from("wallets").select("address", { count: "exact", head: true }),
+        sb.from("signals").select("token_symbol, peak_pct").gte("detected_at", since7d).not("peak_pct", "is", null)
+      ]);
+      walletCount = wc ?? 0;
+      const tracked = (sigs || []) as any[];
+      const wins = tracked.filter(s => s.peak_pct > 0).length;
+      if (tracked.length > 0) hitRate = Math.round((wins / tracked.length) * 100);
+      const best = tracked.sort((a, b) => (b.peak_pct ?? 0) - (a.peak_pct ?? 0))[0];
+      if (best) { bestSym = best.token_symbol; bestPeak = Math.round(best.peak_pct); }
+    }
+  } catch {}
+
+  const walletLabel = walletCount > 0 ? walletCount.toLocaleString() : "hundreds of";
+  const stats = [
+    hitRate != null ? `${hitRate}% peak hit rate · 7d` : null,
+    bestSym && bestPeak != null ? `best call $${bestSym} +${bestPeak.toLocaleString()}%` : null
+  ].filter(Boolean).join(" · ");
+  const description = `Real-time alerts when 2+ elite Solana wallets cluster-buy the same token. Tracking ${walletLabel} top-PnL wallets across every Solana DEX.${stats ? " " + stats + "." : ""}`;
+  const ogAlt = `Smart Money Signals — live Solana alpha from ${walletLabel} top-PnL wallets`;
+
+  return {
+    metadataBase: new URL("https://smart-money-sol.vercel.app"),
+    title: "Smart Money Signals — Real-time Solana alpha · Built on Birdeye",
+    description,
+    manifest: "/manifest.json",
+    themeColor: "#7c5cff",
+    openGraph: {
+      title: "Smart Money Signals — Real-time Solana alpha",
+      description,
+      type: "website",
+      url: "https://smart-money-sol.vercel.app",
+      siteName: "Smart Money Signals",
+      images: [{ url: "/api/og/home", width: 1200, height: 630, alt: ogAlt }]
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: "Smart Money Signals — Real-time Solana alpha",
+      description,
+      images: ["/api/og/home"]
+    }
+  };
+}
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
