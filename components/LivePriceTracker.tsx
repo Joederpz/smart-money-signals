@@ -29,31 +29,77 @@ export function LivePriceTracker({
   const [data, setData] = useState<LivePrice | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [mode, setMode] = useState<"sse" | "polling">("sse");
 
   useEffect(() => {
     let alive = true;
-    async function fetchPrice() {
-      try {
-        const res = await fetch(`/api/price-live/${address}`);
-        const json = await res.json();
-        if (!alive) return;
-        if (json.ok) {
-          setData(json);
-          setError(null);
-        } else {
-          setError(json.error || "fetch failed");
-        }
-      } catch (e: any) {
-        if (alive) setError(e.message || "network error");
-      } finally {
-        if (alive) setLoading(false);
-      }
+    let es: EventSource | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+    // Map the relay's SSE payload to our LivePrice shape
+    function applySse(payload: any) {
+      if (!alive) return;
+      setData({
+        price: payload.price ?? null,
+        priceChange: {
+          m5: null,
+          h1: payload.priceChange1h ?? null,
+          h6: payload.priceChange6h ?? null,
+          h24: payload.priceChange24h ?? null
+        },
+        liquidity: payload.liquidity ?? null,
+        marketCap: payload.marketCap ?? null,
+        volume24h: payload.volume24h ?? null,
+        symbol: payload.symbol ?? null,
+        ts: payload.ts ?? Date.now()
+      });
+      setError(null);
+      setLoading(false);
     }
-    fetchPrice();
-    const id = setInterval(fetchPrice, 30000);
+
+    // Try SSE first — sub-3s live updates from Hetzner relay
+    try {
+      es = new EventSource(`https://sms-stream.87-99-138-169.nip.io/price/${address}`);
+      es.onmessage = (e) => {
+        try {
+          const payload = JSON.parse(e.data);
+          if (payload.status) return; // "polling-started" or similar
+          applySse(payload);
+          setMode("sse");
+        } catch {}
+      };
+      es.onerror = () => {
+        // SSE failed — fall back to REST polling
+        if (es) { es.close(); es = null; }
+        if (!pollTimer) startPolling();
+      };
+    } catch {
+      startPolling();
+    }
+
+    function startPolling() {
+      setMode("polling");
+      async function fetchPrice() {
+        try {
+          const res = await fetch(`/api/price-live/${address}`);
+          const json = await res.json();
+          if (!alive) return;
+          if (json.ok) { setData(json); setError(null); }
+          else setError(json.error || "fetch failed");
+        } catch (e: any) {
+          if (alive) setError(e.message || "network error");
+        } finally {
+          if (alive) setLoading(false);
+        }
+      }
+      fetchPrice();
+      pollTimer = setInterval(fetchPrice, 30000);
+    }
+
     return () => {
       alive = false;
-      clearInterval(id);
+      if (es) es.close();
+      if (pollTimer) clearInterval(pollTimer);
     };
   }, [address]);
 
@@ -111,10 +157,10 @@ export function LivePriceTracker({
             <span className="relative inline-flex h-2 w-2 rounded-full bg-cyan-300"></span>
           </span>
           <span className="text-[10px] font-bold uppercase tracking-widest text-cyan-300">
-            Live · DexScreener
+            {mode === "sse" ? "Live · streaming" : "Live · DexScreener"}
           </span>
         </div>
-        <span className="text-[10px] text-muted">refreshes every 30s</span>
+        <span className="text-[10px] text-muted">{mode === "sse" ? "sub-3s SSE feed" : "refreshes every 30s"}</span>
       </div>
 
       {returnVsEntry != null && (
