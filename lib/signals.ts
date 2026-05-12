@@ -28,7 +28,12 @@ export type SignalCandidate = {
   old_signal_at?: string;
 };
 
-const WINDOW_MINUTES = parseInt(process.env.SIGNAL_WINDOW_MIN || "60");
+// 120 min window — was 60, but real alpha buys frequently happen and the
+// detect cron isn't always running within an hour of them. e.g. rank-25 wallet
+// bought $9k of $RoyalPop at the 95-min mark, missed the 60-min cutoff and
+// never fired despite passing every other gate. 2h is still "recent enough
+// to act on" while doubling our chance of catching real alpha.
+const WINDOW_MINUTES = parseInt(process.env.SIGNAL_WINDOW_MIN || "120");
 const MIN_BUYERS = parseInt(process.env.SIGNAL_MIN_BUYERS || "2");
 const MAX_WALLET_RANK = parseInt(process.env.SIGNAL_MAX_WALLET_RANK || "30");
 const MIN_WALLET_PNL_OVERRIDE = parseFloat(process.env.SIGNAL_MIN_WALLET_PNL_OVERRIDE || "10000");
