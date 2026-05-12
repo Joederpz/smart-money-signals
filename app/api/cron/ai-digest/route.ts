@@ -111,9 +111,10 @@ export async function GET(req: NextRequest) {
   }
 
   // Broadcast to Telegram + X (parallel, both fire-and-forget tolerant)
+  const xText = aiText.length > 280 ? aiText.slice(0, 277) + "..." : aiText;
   const [tgSent, xResult] = await Promise.all([
     tgBroadcast({ text: aiText }),
-    xPost({ text: aiText.length > 280 ? aiText.slice(0, 277) + "..." : aiText }).catch((e) => ({ ok: false, error: String(e?.message || e) }))
+    xPost(xText).catch((e) => ({ ok: false, error: String(e?.message || e) }))
   ]);
   const xPosted = (xResult as any)?.ok === true || (xResult as any)?.id != null;
 
