@@ -156,11 +156,15 @@ export async function GET(req: NextRequest) {
       const { data } = await sb.from("app_state").select("value").eq("key", "holder_snapshots").maybeSingle();
       const snaps = data?.value && typeof data.value === "object" ? (data.value as Record<string, any>) : {};
       const tokens = Object.keys(snaps).length;
-      // Last activity = max timestamp across all snapshots
+      // Last activity = max timestamp across all snapshots. Field name varies
+      // by writer: pump-scan + refresh-pool + trending-snap all use `ts`.
       let mostRecentAt: number | null = null;
       for (const k of Object.keys(snaps)) {
-        const ts = snaps[k]?.lastSnapshot;
-        if (typeof ts === "number" && (mostRecentAt == null || ts > mostRecentAt)) mostRecentAt = ts;
+        const s = snaps[k] || {};
+        const ts = typeof s.ts === "number" ? s.ts
+          : typeof s.lastSnapshot === "number" ? s.lastSnapshot
+          : null;
+        if (ts != null && (mostRecentAt == null || ts > mostRecentAt)) mostRecentAt = ts;
       }
       const lastMinAgo = mostRecentAt ? Math.round((now - mostRecentAt) / 60000) : null;
       return [
@@ -192,18 +196,21 @@ export async function GET(req: NextRequest) {
       ];
     })(),
 
-    // 7. Telegram integration
+    // 7. Telegram integration — TELEGRAM_BOT_TOKEN env + subscriptions table (wallet='*')
     (async (): Promise<Check[]> => {
-      const tokenOk = !!process.env.TG_BOT_TOKEN;
-      const { count: subs } = await sb.from("tg_subscribers").select("*", { count: "exact", head: true });
+      const tokenOk = !!process.env.TELEGRAM_BOT_TOKEN;
+      const { count: subs } = await sb
+        .from("subscriptions")
+        .select("*", { count: "exact", head: true })
+        .eq("wallet", "*");
       return [
         {
           name: "Telegram broadcast",
           status: !tokenOk ? "fail" : (subs || 0) === 0 ? "warn" : "ok",
           detail: !tokenOk
-            ? "TG_BOT_TOKEN missing"
-            : `${subs || 0} subscriber${subs === 1 ? "" : "s"}`,
-          meta: { subscribers: subs }
+            ? "TELEGRAM_BOT_TOKEN missing"
+            : `${subs || 0} global subscriber${subs === 1 ? "" : "s"}`,
+          meta: { subscribers: subs, channel_id_set: !!process.env.TELEGRAM_CHANNEL_ID }
         }
       ];
     })(),
