@@ -194,6 +194,7 @@ export async function GET(req: NextRequest) {
     // 7. Telegram integration — TELEGRAM_BOT_TOKEN env + subscriptions table (wallet='*')
     (async (): Promise<Check[]> => {
       const tokenOk = !!process.env.TELEGRAM_BOT_TOKEN;
+      const adminChatSet = !!process.env.TELEGRAM_ADMIN_CHAT_ID;
       const { count: subs } = await sb
         .from("subscriptions")
         .select("*", { count: "exact", head: true })
@@ -206,6 +207,14 @@ export async function GET(req: NextRequest) {
             ? "TELEGRAM_BOT_TOKEN missing"
             : `${subs || 0} global subscriber${subs === 1 ? "" : "s"}`,
           meta: { subscribers: subs, channel_id_set: !!process.env.TELEGRAM_CHANNEL_ID }
+        },
+        {
+          name: "Admin alert routing",
+          status: adminChatSet ? "ok" : "warn",
+          detail: adminChatSet
+            ? "TELEGRAM_ADMIN_CHAT_ID set — ops alerts (Birdeye CU exhaustion, etc.) go to admin only"
+            : "TELEGRAM_ADMIN_CHAT_ID NOT set — ops alerts will be silently suppressed (good for subscribers, bad for you missing alerts). DM @userinfobot to get your chat_id, then add to Vercel env.",
+          meta: { admin_chat_set: adminChatSet }
         }
       ];
     })(),

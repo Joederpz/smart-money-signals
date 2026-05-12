@@ -107,7 +107,22 @@ This is the most common red. Two options:
 
 The detect-signals cron sends you a TG message titled "⚠️ Birdeye credits likely
 exhausted" if `lastTradeMinAgo > 120`, which only happens if **trade ingestion**
-also stalls (not just trending).
+also stalls (not just trending). The alert goes to `TELEGRAM_ADMIN_CHAT_ID`
+only (not the subscriber broadcast).
+
+### Setting up `TELEGRAM_ADMIN_CHAT_ID`
+
+The CU exhaustion alert is silently suppressed if this env var isn't set. To
+receive admin-only ops alerts:
+
+1. Open Telegram and DM <https://t.me/userinfobot> — it replies with your
+   numeric `Id`. That's your chat_id.
+2. In Vercel dashboard → Settings → Environment Variables, add
+   `TELEGRAM_ADMIN_CHAT_ID` = `<your numeric id>` (Production).
+3. Redeploy (any push to main works) so the new env propagates.
+
+Verify by checking the dashboard — the "Admin alert routing" row should go
+🟢 once the var is set.
 
 ### Signal detection 🔴 "Last signal > 4h ago"
 

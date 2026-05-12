@@ -5,7 +5,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { detectSignals, detectTrendingSignals, detectEliteSignals, detectStealthAccumulation, detectGraduations, detectHolderBleed, persistSignals, scoreSignal } from "@/lib/signals";
 import { adminClient } from "@/lib/db";
-import { tgBroadcast, buildSignalPayloadWithAi, buildFirstStealthCelebration, buildStealthExitAlert } from "@/lib/telegram";
+import { tgBroadcast, tgSend, buildSignalPayloadWithAi, buildFirstStealthCelebration, buildStealthExitAlert } from "@/lib/telegram";
 import { xPost, xPostThread, formatXSignal, formatXFirstStealthThread } from "@/lib/xpost";
 import { discordBroadcast, formatDiscordEmbed } from "@/lib/discord";
 
@@ -66,7 +66,11 @@ export async function GET(req: NextRequest) {
         : 9999;
 
       if (minsSinceLastAlert > 360) {
-        // Send heartbeat / credit-exhaustion alert
+        // ADMIN-ONLY alert. Previously this fanned out via tgBroadcast to
+        // every subscriber — embarrassing and useless for them. Now sends
+        // only to TELEGRAM_ADMIN_CHAT_ID (set in Vercel env). If unset,
+        // the alert is silently skipped — subscribers should never see this.
+        const adminChatId = process.env.TELEGRAM_ADMIN_CHAT_ID;
         const alertText = [
           `⚠️ <b>Birdeye credits likely exhausted</b>`,
           ``,
@@ -79,11 +83,17 @@ export async function GET(req: NextRequest) {
           `Health: <a href="https://smart-money-sol.vercel.app/api/health">/api/health</a>`,
         ].join("\n");
 
-        const sent = await tgBroadcast({ text: alertText });
-        console.log(`[detect-signals] ⚠️ CU exhaustion alert → ${sent} chats (lastTrade ${lastTradeMinAgo}m ago)`);
+        let sentTo: string | number | null = null;
+        if (adminChatId) {
+          const r = await tgSend({ text: alertText }, adminChatId);
+          if (r.ok) sentTo = adminChatId;
+          console.log(`[detect-signals] ⚠️ CU exhaustion alert → admin ${adminChatId} (lastTrade ${lastTradeMinAgo}m ago) ok=${r.ok}`);
+        } else {
+          console.log(`[detect-signals] ⚠️ CU exhaustion detected (lastTrade ${lastTradeMinAgo}m) — TELEGRAM_ADMIN_CHAT_ID not set, alert suppressed`);
+        }
         await sbEarly.from("app_state").upsert({
           key: "last_cu_alert_at",
-          value: { at: new Date().toISOString(), lastTradeMinAgo, sent_to: sent }
+          value: { at: new Date().toISOString(), lastTradeMinAgo, sent_to: sentTo, admin_set: !!adminChatId }
         });
       }
     }
