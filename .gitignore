@@ -12,3 +12,4 @@ tsconfig.tsbuildinfo
 og-preview.png
 
 .env*.local
+.tweet-payload.json
