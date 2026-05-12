@@ -656,6 +656,10 @@ export default async function Home({
             Plus the originals: <strong className="text-text">cluster</strong> +{" "}
             <strong className="text-text">elite single-wallet</strong>. AI-narrated, one-click buys.
           </p>
+          <p className="mt-3 max-w-2xl text-sm text-purple-300/90">
+            <strong>Sprint 4 v2:</strong> Sub-3s SSE live prices on every signal page ·
+            🤖 Grok daily AI digest to Telegram · Public REST API for builders.
+          </p>
           <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
             <Hero label="Signals · 24h" value={stats.signals24h.toString()} />
             <Hero label="Tokens monitored" value={stats.tokensMonitored.toString()} accent />
@@ -669,7 +673,15 @@ export default async function Home({
               target="_blank"
               className="rounded-md bg-gradient-to-r from-accent to-accent2 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-accent/20 transition-all hover:opacity-90 hover:shadow-accent/40 active:scale-95"
             >
-              Get alerts →
+              📱 Get alerts (TG) →
+            </a>
+            <a
+              href="https://t.me/PhantomEdgeSmartMoneyBot"
+              target="_blank"
+              className="rounded-md border border-indigo-500/40 bg-indigo-500/10 px-5 py-2.5 text-sm font-medium text-indigo-300 transition-all hover:bg-indigo-500/20 hover:border-indigo-500/60 active:scale-95"
+              title="Add SMS signals to your Discord server — paste your webhook URL into /discord <url> in our Telegram bot"
+            >
+              👾 Discord webhook →
             </a>
             <Link
               href="/track-record"
