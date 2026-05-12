@@ -663,7 +663,7 @@ export default async function Home({
           <p className="mt-2 max-w-2xl text-xs text-muted">
             <strong className="text-text">Coverage:</strong> Stealth + bleed detectors track pump.fun + top trending tokens.
             Clusters + elite + trending signals cover every Solana DEX (Raydium, Meteora, Orca, PumpSwap, Lifinity)
-            via @birdeye_data Trader API. ~530 tokens monitored continuously.
+            via @birdeye_data Trader API. <strong className="text-text">{stats.tokensMonitored.toLocaleString()}</strong> tokens monitored continuously.
           </p>
           <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
             <Hero label="Signals · 24h" value={stats.signals24h.toString()} />
