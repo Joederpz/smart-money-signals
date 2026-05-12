@@ -1,0 +1,110 @@
+/**
+ * GET /api/cron/trending-snap
+ *
+ * Expands the holder-snapshot pool beyond pump.fun discovery. Pulls top
+ * Birdeye-trending tokens (which spans Raydium, Meteora, Orca, PumpSwap,
+ * Lifinity — every DEX Birdeye indexes), captures current holder counts,
+ * and adds them to `app_state.holder_snapshots`.
+ *
+ * Downstream: the stealth + bleed detectors then track these tokens for
+ * holder-growth and holder-bleed patterns the same way they track pump.fun
+ * mints. Cross-DEX coverage without changing detector code.
+ *
+ * Schedule every 30 min via Hetzner cron. Caps the snapshot pool to avoid
+ * runaway growth — old snapshots stay (stealth lookback handles freshness).
+ *
+ * Auth: Bearer CRON_SECRET
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { adminClient } from "@/lib/db";
+import { trendingTokens, liveHolderCount } from "@/lib/birdeye";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+const MAX_TOKENS = parseInt(process.env.TRENDING_SNAP_MAX || "50");
+
+// Known quote/stablecoin/LSD addresses to skip
+const SKIP_ADDRESSES = new Set([
+  "So11111111111111111111111111111111111111112",
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+  "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",
+  "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn",
+  "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1"
+]);
+
+export async function GET(req: NextRequest) {
+  const auth = req.headers.get("authorization");
+  const cronOk = process.env.CRON_SECRET && auth === `Bearer ${process.env.CRON_SECRET}`;
+  const debugOk = process.env.DEBUG_KEY && auth === `Bearer ${process.env.DEBUG_KEY}`;
+  if (!cronOk && !debugOk && (process.env.CRON_SECRET || process.env.DEBUG_KEY)) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  const sb = adminClient();
+
+  // 1. Pull top trending tokens from Birdeye (cross-DEX)
+  let tokens: Array<{ address: string; symbol?: string; name?: string }> = [];
+  try {
+    const { tokens: trending } = await trendingTokens(MAX_TOKENS, 0);
+    tokens = (trending as any[]).filter(t => t?.address && !SKIP_ADDRESSES.has(t.address));
+  } catch (e: any) {
+    return NextResponse.json({ error: "trending fetch failed", detail: e?.message }, { status: 500 });
+  }
+  if (!tokens.length) return NextResponse.json({ ok: true, scanned: 0, note: "no trending tokens" });
+
+  // 2. Load existing snapshots so we don't double-capture freshly-added tokens
+  const { data: snapData } = await sb
+    .from("app_state")
+    .select("value")
+    .eq("key", "holder_snapshots")
+    .maybeSingle();
+  const snaps: Record<string, any> = (snapData?.value as any) || {};
+
+  // 3. For each token not in snapshots (or stale > 24h), fetch holder count
+  let added = 0;
+  let updated = 0;
+  let failed = 0;
+  const sample: Array<{ addr: string; symbol?: string; holders: number }> = [];
+
+  for (const tok of tokens) {
+    const existing = snaps[tok.address];
+    const ageHours = existing?.ts
+      ? (Date.now() - new Date(existing.ts).getTime()) / (1000 * 60 * 60)
+      : Infinity;
+    // Skip if we already have a fresh snapshot (<24h old)
+    if (ageHours < 24) continue;
+
+    let holders: number | null = null;
+    try {
+      holders = await liveHolderCount(tok.address);
+    } catch {
+      failed++;
+      continue;
+    }
+    if (holders == null || holders <= 0) { failed++; continue; }
+
+    snaps[tok.address] = {
+      holders,
+      ts: new Date().toISOString(),
+      symbol: tok.symbol ?? null,
+      source: "trending"
+    };
+    if (existing) updated++; else added++;
+    if (sample.length < 5) sample.push({ addr: tok.address.slice(0, 12), symbol: tok.symbol, holders });
+  }
+
+  // 4. Persist snapshot pool
+  await sb.from("app_state").upsert({ key: "holder_snapshots", value: snaps });
+
+  return NextResponse.json({
+    ok: true,
+    trending_scanned: tokens.length,
+    added_new: added,
+    refreshed: updated,
+    failed,
+    pool_size_now: Object.keys(snaps).length,
+    sample
+  });
+}
