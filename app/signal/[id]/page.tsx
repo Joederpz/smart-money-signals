@@ -160,7 +160,18 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
 
   // Fetch meta first so we can pass live holder count to getHolderHistory
   // (lets the chart show a "now" point even for old signals without history).
-  const meta = await safeTokenOverview(signal.token_address).catch(() => null);
+  // ALSO fetch DexScreener — Birdeye sometimes serves stale prices for
+  // dead/low-volume tokens, and we need a fresh number for the "Now" PnL tile
+  // to match the LIVE panel (which uses DexScreener).
+  const [meta, dexStats] = await Promise.all([
+    safeTokenOverview(signal.token_address).catch(() => null),
+    (async () => {
+      try {
+        const { dexScreenerStats } = await import("@/lib/dexscreener");
+        return await dexScreenerStats(signal.token_address);
+      } catch { return null; }
+    })()
+  ]);
   const sb = publicClient();
   const [buyers, security, holderHistory, firstStealth] = await Promise.all([
     getBuyers(signal),
@@ -207,12 +218,16 @@ export default async function SignalReplayPage({ params }: { params: Promise<{ i
   }
 
   const H1 = 60 * 60 * 1000;
-  // "Now" prefers the freshly-fetched meta.price (live) over the stored
-  // pnl_pct which can lag/null after refresh cycles. Matches the LIVE
-  // DexScreener panel above so the page shows one consistent current return.
+  // "Now" PnL — uses DexScreener live price preferentially (matches LIVE panel),
+  // falls back to Birdeye meta.price, then stored pnl_pct. DexScreener is more
+  // reliable for low-volume tokens where Birdeye stops updating.
+  const livePrice =
+    (dexStats?.priceUsd && dexStats.priceUsd > 0 && (dexStats.liquidity ?? 0) >= 100)
+      ? dexStats.priceUsd
+      : meta?.price ?? null;
   const nowPnl =
-    meta?.price != null && signal.price_at_signal != null && signal.price_at_signal > 0
-      ? ((meta.price - signal.price_at_signal) / signal.price_at_signal) * 100
+    livePrice != null && signal.price_at_signal != null && signal.price_at_signal > 0
+      ? ((livePrice - signal.price_at_signal) / signal.price_at_signal) * 100
       : signal.pnl_pct;
   const pnls = {
     "1h": signal.pnl_1h_pct ?? ohlcvPnl(H1),
