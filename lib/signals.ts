@@ -743,8 +743,12 @@ export async function detectHolderBleed(): Promise<SignalCandidate[]> {
  */
 export async function detectGraduations(): Promise<SignalCandidate[]> {
   const sb = adminClient();
-  const minLiq = parseFloat(process.env.GRADUATION_MIN_LIQUIDITY || "50000");
-  const minMcap = parseFloat(process.env.GRADUATION_MIN_MCAP || "60000");
+  // Pump.fun graduates at ~$69k mcap and deposits ~$12k liquidity to Raydium.
+  // Most tokens never grow past $50k liq — they peak at graduation. Setting
+  // thresholds to match real-world graduation moment lets us catch the event
+  // itself, not just tokens that pumped well past graduation.
+  const minLiq = parseFloat(process.env.GRADUATION_MIN_LIQUIDITY || "10000");
+  const minMcap = parseFloat(process.env.GRADUATION_MIN_MCAP || "40000");
   const maxPerRun = parseInt(process.env.GRADUATION_MAX_PER_RUN || "20");
 
   // Load snapshot pool — pump.fun tokens are addresses ending in "pump"
