@@ -190,6 +190,11 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
           </div>
         </div>
 
+        {/* Stat row — explicit width per child. Satori in next/og does NOT
+            reliably grow flex children with flexGrow/basis alone; the four
+            cards collapse onto each other unless we set a width.
+            Parent content width = 1200 (W) - 64*2 (padding) = 1072.
+            Minus 3 gaps × 20 = 60 → 1012 / 4 = 253 each. */}
         <div style={{ display: "flex", gap: 20, marginTop: 60, width: "100%" }}>
           {isBleed ? (
             <>
@@ -286,20 +291,17 @@ function Stat({
   value: string;
   color?: string;
 }) {
-  // Satori (next/og) does NOT reliably parse the `flex: 1` shorthand — the
-  // resulting card width can collapse to 0 and stack on its siblings.
-  // Spell out flexGrow / flexBasis / minWidth explicitly. Long values
-  // (e.g. "1,234 → 5,678") get a smaller font so they don't overflow.
+  // Satori (next/og) needs an explicit width — flexGrow + flexBasis:0 alone
+  // collapses children onto each other. Hard-coded for the OG image
+  // dimensions: parent flex row is 1072px wide (1200 - 2×64 padding),
+  // 4 cards × 253px + 3 gaps × 20px = 1072.
   const valueFontSize = value.length > 12 ? 28 : value.length > 8 ? 36 : 46;
   return (
     <div
       style={{
         display: "flex",
         flexDirection: "column",
-        flexGrow: 1,
-        flexBasis: 0,
-        flexShrink: 1,
-        minWidth: 0,
+        width: 253,
         padding: 20,
         background: "#11111a",
         border: "1px solid #22222e",
