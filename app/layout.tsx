@@ -106,9 +106,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <NavLink href="/search">Search</NavLink>
               <Link
                 href="/api-docs"
-                className="hidden rounded-md px-2 py-1.5 hover:text-text xl:inline"
+                className="rounded-md border border-purple-500/30 bg-purple-500/10 px-2 py-1.5 text-purple-300 hover:bg-purple-500/20"
               >
-                API
+                API <span className="hidden sm:inline">v1 🆕</span>
               </Link>
               <Link
                 href="/widget"

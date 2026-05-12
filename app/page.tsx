@@ -709,6 +709,67 @@ export default async function Home({
         </div>
       </section>
 
+      {/* For Developers section — Sprint 4 unique angle.
+          Surfaces our public v1 REST API with copy-paste curl examples.
+          Differentiates from competitors who hide data behind their UI. */}
+      <section className="glass relative overflow-hidden rounded-2xl border-2 border-purple-500/30 p-6"
+        style={{
+          background:
+            "radial-gradient(700px 220px at 0% 0%, rgba(168,85,247,0.15), transparent), radial-gradient(500px 200px at 100% 100%, rgba(34,211,238,0.10), transparent)"
+        }}
+      >
+        <div className="relative grid gap-6 lg:grid-cols-2">
+          <div>
+            <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-purple-400/40 bg-purple-400/10 px-3 py-1 text-[10px] font-bold uppercase tracking-widest text-purple-300">
+              <span>🛠</span>
+              <span>For Developers · Public API v1</span>
+            </div>
+            <h2 className="text-2xl font-bold tracking-tight md:text-3xl">
+              Build on top of our signal feed
+            </h2>
+            <p className="mt-3 text-sm text-muted md:text-base">
+              Pull live Solana smart-money signals into your bot, dashboard, or app.
+              Clean stable schema. 60 req/min per-IP rate limit. Edge-cached.
+              No auth required for read access.
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Link
+                href="/api-docs"
+                className="rounded-md border border-purple-400/50 bg-purple-400/15 px-4 py-2 text-sm font-medium text-purple-200 hover:bg-purple-400/25"
+              >
+                Full API docs →
+              </Link>
+              <a
+                href="https://smart-money-sol.vercel.app/api/v1/signals?limit=3"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-md border border-border bg-panel/60 px-4 py-2 text-sm font-medium hover:border-purple-400/40"
+              >
+                Try /api/v1/signals →
+              </a>
+            </div>
+          </div>
+          <div className="rounded-lg border border-border bg-black/40 p-4 font-mono text-[11px] leading-relaxed text-text/90 md:text-xs">
+            <div className="mb-2 text-[10px] font-bold uppercase tracking-widest text-purple-300">curl examples</div>
+            <pre className="overflow-x-auto whitespace-pre text-muted">
+{`# Latest 10 stealth signals
+curl https://smart-money-sol.vercel.app/api/v1/signals?limit=10&kind=stealth
+
+# Aggregate stats — 7d hit rate + top calls
+curl https://smart-money-sol.vercel.app/api/v1/stats?days=7
+
+# Filter by score + timeframe
+curl https://smart-money-sol.vercel.app/api/v1/signals \\
+  ?min_score=60&since=2026-05-01T00:00:00Z
+
+# Specific token
+curl https://smart-money-sol.vercel.app/api/v1/signals \\
+  ?token=DEeUAVUC1fnMHSyMdeUoArouTQX3iaTaLBTof3siJKjh`}
+            </pre>
+          </div>
+        </div>
+      </section>
+
       {/* Sprint 3 showcase: spotlight the top stealth signal in last 24h
           so judges see fresh, impressive data within 5 seconds. HATCHER
           stays referenced separately as the historical "first fire." */}
