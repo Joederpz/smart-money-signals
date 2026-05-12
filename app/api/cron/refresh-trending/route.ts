@@ -37,6 +37,18 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({ ok: true, cached: tokens.length });
   } catch (e: any) {
+    // Soft-fail on Birdeye CU exhaustion. /trending page falls back to
+    // whatever's in api_cache from the last successful fetch — never empty
+    // because we don't overwrite cache on failure.
+    const isCuExhausted = String(e?.message || "").includes("Compute units usage limit exceeded");
+    if (isCuExhausted) {
+      return NextResponse.json({
+        ok: true,
+        skipped: true,
+        reason: "birdeye_cu_exhausted",
+        note: "Non-blocking: /trending page uses last-good cache until CU resets."
+      });
+    }
     return NextResponse.json({ ok: false, error: e?.message }, { status: 500 });
   }
 }

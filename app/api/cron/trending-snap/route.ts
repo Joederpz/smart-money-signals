@@ -57,7 +57,20 @@ export async function GET(req: NextRequest) {
       if (!page?.length || page.length < pageSize) break;
     }
   } catch (e: any) {
-    return NextResponse.json({ error: "trending fetch failed", detail: e?.message }, { status: 500 });
+    // Soft-fail on CU exhaustion: this is a non-critical pool-growth cron.
+    // Returning 500 fills Hetzner cron logs with errors and flags the
+    // system-check dashboard red. Return 200 with a skipped flag so the
+    // schedule keeps running and self-heals when Birdeye CU resets.
+    const isCuExhausted = String(e?.message || "").includes("Compute units usage limit exceeded");
+    if (isCuExhausted) {
+      return NextResponse.json({
+        ok: true,
+        skipped: true,
+        reason: "birdeye_cu_exhausted",
+        note: "Non-blocking: trending pool growth paused until CU resets. Existing snapshots and signal flow are unaffected."
+      });
+    }
+    return NextResponse.json({ ok: false, error: "trending fetch failed", detail: e?.message }, { status: 500 });
   }
   if (!tokens.length) return NextResponse.json({ ok: true, scanned: 0, note: "no trending tokens" });
 
