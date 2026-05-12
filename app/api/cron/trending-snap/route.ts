@@ -44,11 +44,18 @@ export async function GET(req: NextRequest) {
 
   const sb = adminClient();
 
-  // 1. Pull top trending tokens from Birdeye (cross-DEX)
+  // 1. Pull top trending tokens from Birdeye (cross-DEX).
+  // Birdeye caps limit at 20 per request — paginate to reach MAX_TOKENS.
   let tokens: Array<{ address: string; symbol?: string; name?: string }> = [];
   try {
-    const { tokens: trending } = await trendingTokens(MAX_TOKENS, 0);
-    tokens = (trending as any[]).filter(t => t?.address && !SKIP_ADDRESSES.has(t.address));
+    const pageSize = 20;
+    const pages = Math.ceil(Math.min(MAX_TOKENS, 200) / pageSize);
+    for (let p = 0; p < pages; p++) {
+      const { tokens: page } = await trendingTokens(pageSize, p * pageSize);
+      const filtered = (page as any[]).filter(t => t?.address && !SKIP_ADDRESSES.has(t.address));
+      tokens.push(...filtered);
+      if (!page?.length || page.length < pageSize) break;
+    }
   } catch (e: any) {
     return NextResponse.json({ error: "trending fetch failed", detail: e?.message }, { status: 500 });
   }
