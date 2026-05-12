@@ -23,12 +23,14 @@ async function handle(req: NextRequest) {
 
   const u = new URL(req.url);
   let text = u.searchParams.get("text") || "";
+  let replyTo = u.searchParams.get("reply_to") || undefined;
   const dry = u.searchParams.get("dry") === "1";
 
-  if (!text && req.method === "POST") {
+  if (req.method === "POST") {
     try {
       const body = await req.json();
-      text = String(body?.text || "");
+      if (!text) text = String(body?.text || "");
+      if (!replyTo && body?.reply_to) replyTo = String(body.reply_to);
     } catch {}
   }
 
@@ -39,13 +41,14 @@ async function handle(req: NextRequest) {
   if (text.length > 280) text = text.slice(0, 277) + "...";
 
   if (dry) {
-    return NextResponse.json({ ok: true, dry: true, length: text.length, text });
+    return NextResponse.json({ ok: true, dry: true, length: text.length, text, reply_to: replyTo });
   }
 
-  const result = await xPost(text);
+  const result = await xPost(text, replyTo ? { replyToId: replyTo } : undefined);
   return NextResponse.json({
     ok: result.ok,
     id: result.id,
+    reply_to: replyTo,
     skipped: result.skipped,
     error: result.error,
     length: text.length,
