@@ -120,12 +120,20 @@ async function getWalletBio(address: string, trades: any[]): Promise<string | nu
 
 // ─── page ─────────────────────────────────────────────────────────────────────
 
+async function getTrackedWalletCount(): Promise<number> {
+  const sb = publicClient();
+  if (!sb) return 0;
+  const { count } = await sb.from("wallets").select("address", { count: "exact", head: true });
+  return count ?? 0;
+}
+
 export default async function WalletPage({ params }: { params: Promise<{ address: string }> }) {
   const { address } = await params;
-  const [wallet, dbTrades, walletSignals] = await Promise.all([
+  const [wallet, dbTrades, walletSignals, trackedWalletCount] = await Promise.all([
     getWallet(address),
     getRecentTrades(address),
-    getWalletSignals(address)
+    getWalletSignals(address),
+    getTrackedWalletCount()
   ]);
 
   // If no DB trades (untracked wallet), fall back to Birdeye live data
@@ -215,7 +223,7 @@ export default async function WalletPage({ params }: { params: Promise<{ address
         <div className="glass rounded-xl border border-amber/30 bg-amber/5 p-4 text-sm">
           <div className="font-semibold text-amber">Wallet not in our tracked list</div>
           <div className="mt-1 text-muted">
-            We only have on-chain data for ~180 top-PnL wallets we actively follow. This address isn&apos;t one of them, so trades, signals, and stats won&apos;t appear here.
+            We only have on-chain data for {trackedWalletCount > 0 ? trackedWalletCount.toLocaleString() : "hundreds of"} top-PnL wallets we actively follow. This address isn&apos;t one of them, so trades, signals, and stats won&apos;t appear here.
             To get this wallet added, drop a message in{" "}
             <a href="https://t.me/Smart_MoneySol" className="text-accent hover:underline" target="_blank">the community</a>.
           </div>

@@ -238,11 +238,20 @@ async function SearchResults({ q }: { q: string }) {
   const data = await searchToken(q);
 
   if (!data || (!data.signals.length && !data.buys.length && !data.meta)) {
+    // Pull live wallet count so the message stays accurate as the pool grows
+    let walletCount = 0;
+    try {
+      const sb = publicClient();
+      if (sb) {
+        const { count } = await sb.from("wallets").select("address", { count: "exact", head: true });
+        walletCount = count ?? 0;
+      }
+    } catch {}
     return (
       <div className="glass rounded-xl p-8 text-center">
         <p className="text-muted">No tracked-wallet activity for &quot;{q}&quot;.</p>
         <p className="mt-2 text-xs text-muted">
-          We track ~150 top-PnL Solana wallets. If smart money hasn&apos;t bought this token, no record will exist here.
+          We track {walletCount > 0 ? walletCount.toLocaleString() : "hundreds of"} top-PnL Solana wallets. If smart money hasn&apos;t bought this token, no record will exist here.
         </p>
       </div>
     );

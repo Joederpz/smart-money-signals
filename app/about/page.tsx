@@ -1,24 +1,42 @@
 import Link from "next/link";
+import { publicClient } from "@/lib/db";
 
 export const metadata = {
   title: "How it works · Smart Money Signals",
   description: "Sprint 3 build on Birdeye Token Holder Chart API. 24-hour turnaround. Stealth accumulation + graduation detection on top of cluster + elite signals."
 };
 
-export default function About() {
+export const revalidate = 300; // re-pull counts every 5 min
+
+async function getCounts() {
+  const sb = publicClient();
+  if (!sb) return { wallets: 0, tokens: 0 };
+  const [{ count: walletCount }, snap] = await Promise.all([
+    sb.from("wallets").select("address", { count: "exact", head: true }),
+    sb.from("app_state").select("value").eq("key", "holder_snapshots").maybeSingle()
+  ]);
+  const tokens = snap.data?.value ? Object.keys((snap.data.value as any) || {}).length : 0;
+  return { wallets: walletCount ?? 0, tokens };
+}
+
+export default async function About() {
+  const { wallets, tokens } = await getCounts();
+  const walletLabel = wallets > 0 ? wallets.toLocaleString() : "hundreds of";
+  const tokenLabel = tokens > 0 ? tokens.toLocaleString() : "hundreds of";
   return (
     <div className="prose prose-invert mx-auto max-w-3xl space-y-6">
       <h1 className="text-3xl font-bold">How Smart Money Signals works</h1>
 
       <p className="text-muted">
         A real-time alpha feed built on the <a className="text-accent2" href="https://bds.birdeye.so">Birdeye Data API</a>.
-        We watch a curated set of high-PnL Solana wallets and emit a signal when multiple of them
-        independently buy the same token in a short window.
+        We watch <strong className="text-text">{walletLabel}</strong> high-PnL Solana wallets and emit a signal when multiple of them
+        independently buy the same token in a short window. We also track <strong className="text-text">{tokenLabel}</strong> tokens
+        for stealth holder-accumulation patterns.
       </p>
 
       <Section title="1. Wallet universe">
-        We seed ~200 known smart-money wallets (top traders, profitable memecoin snipers,
-        public Birdeye/Cielo leaderboard wallets). Every 3 minutes a cron re-pulls each
+        We seed {walletLabel} known smart-money wallets (top traders, profitable memecoin snipers,
+        public Birdeye gainers-leaderboard wallets). Every 5 minutes a worker re-pulls each
         wallet&apos;s recent trades from Birdeye and recomputes 30-day realized PnL using
         average-cost basis. Wallets are then re-ranked.
       </Section>
