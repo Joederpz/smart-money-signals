@@ -38,7 +38,19 @@ async function handle(req: NextRequest) {
   if (!text) {
     return NextResponse.json({ ok: false, error: "missing_text" }, { status: 400 });
   }
-  if (text.length > 280) text = text.slice(0, 277) + "...";
+  // Reject overlong text rather than silently truncating — a slice destroys
+  // trailing URLs, which is exactly what we don't want for launch tweets.
+  // Pass ?force_truncate=1 if you genuinely want the slice behavior.
+  if (text.length > 280) {
+    const force = u.searchParams.get("force_truncate") === "1";
+    if (!force) {
+      return NextResponse.json(
+        { ok: false, error: "text_too_long", length: text.length, max: 280 },
+        { status: 400 }
+      );
+    }
+    text = text.slice(0, 277) + "...";
+  }
 
   if (dry) {
     return NextResponse.json({ ok: true, dry: true, length: text.length, text, reply_to: replyTo });
