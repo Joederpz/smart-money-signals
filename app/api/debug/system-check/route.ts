@@ -147,27 +147,26 @@ export async function GET(req: NextRequest) {
       ];
     })(),
 
-    // 5. Pump.fun scan — holder_snapshots app_state grows
+    // 5. Pump.fun scan — read `last_pump_scan` heartbeat, fall back to
+    //    deriving from holder_snapshots if heartbeat missing (first deploy).
     (async (): Promise<Check[]> => {
-      const { data } = await sb.from("app_state").select("value").eq("key", "holder_snapshots").maybeSingle();
-      const snaps = data?.value && typeof data.value === "object" ? (data.value as Record<string, any>) : {};
+      const [{ data: hb }, { data: snapData }] = await Promise.all([
+        sb.from("app_state").select("value").eq("key", "last_pump_scan").maybeSingle(),
+        sb.from("app_state").select("value").eq("key", "holder_snapshots").maybeSingle()
+      ]);
+      const snaps = snapData?.value && typeof snapData.value === "object" ? (snapData.value as Record<string, any>) : {};
       const tokens = Object.keys(snaps).length;
-      // Last activity = max timestamp across all snapshots. Field name varies
-      // by writer: pump-scan + refresh-pool + trending-snap all use `ts`.
-      let mostRecentAt: number | null = null;
-      for (const k of Object.keys(snaps)) {
-        const s = snaps[k] || {};
-        const ts = typeof s.ts === "number" ? s.ts
-          : typeof s.lastSnapshot === "number" ? s.lastSnapshot
-          : null;
-        if (ts != null && (mostRecentAt == null || ts > mostRecentAt)) mostRecentAt = ts;
-      }
-      const lastMinAgo = mostRecentAt ? Math.round((now - mostRecentAt) / 60000) : null;
+      const v = (hb?.value as any) || null;
+      const at = v?.at as string | undefined;
+      const ts = at ? new Date(at).getTime() : null;
+      const lastMinAgo = ts ? Math.round((now - ts) / 60000) : null;
       return [
         {
           name: "Pump-scan / stealth snapshots",
-          status: ageStatus(lastMinAgo, 30, 120),
-          detail: `${tokens} tokens tracked · last snapshot ${fmtAge(lastMinAgo)}`,
+          status: lastMinAgo == null ? "unknown" : lastMinAgo > 30 ? "fail" : lastMinAgo > 15 ? "warn" : "ok",
+          detail: lastMinAgo == null
+            ? `${tokens} tokens tracked · heartbeat missing (pump-scan cron may not have run since heartbeat was added)`
+            : `${tokens} tokens · last run ${fmtAge(lastMinAgo)} · ${v?.mints_found || 0} fresh mints, ${v?.added || 0} added`,
           meta: { tokens_in_pool: tokens, last_min_ago: lastMinAgo }
         }
       ];
