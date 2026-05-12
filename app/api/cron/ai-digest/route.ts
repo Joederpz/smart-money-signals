@@ -12,6 +12,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminClient } from "@/lib/db";
 import { tgBroadcast } from "@/lib/telegram";
+import { xPost } from "@/lib/xpost";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -109,19 +110,31 @@ export async function GET(req: NextRequest) {
     aiText = `📊 Last 24h: ${total} signals fired${hitRate != null ? `, ${hitRate}% peak hit rate` : ""}.${top ? ` Top call: $${top.token_symbol} +${Math.round(top.peak_pct)}%.` : ""}\n\nsmart-money-sol.vercel.app`;
   }
 
-  // Broadcast to Telegram
-  const tgSent = await tgBroadcast({ text: aiText });
+  // Broadcast to Telegram + X (parallel, both fire-and-forget tolerant)
+  const [tgSent, xResult] = await Promise.all([
+    tgBroadcast({ text: aiText }),
+    xPost({ text: aiText.length > 280 ? aiText.slice(0, 277) + "..." : aiText }).catch((e) => ({ ok: false, error: String(e?.message || e) }))
+  ]);
+  const xPosted = (xResult as any)?.ok === true || (xResult as any)?.id != null;
 
   // Log the digest so we have a history
   await sb.from("app_state").upsert({
     key: "last_ai_digest",
-    value: { at: new Date().toISOString(), text: aiText, signals_count: total, tg_recipients: tgSent }
+    value: {
+      at: new Date().toISOString(),
+      text: aiText,
+      signals_count: total,
+      tg_recipients: tgSent,
+      x_posted: xPosted
+    }
   });
 
   return NextResponse.json({
     ok: true,
     summary: aiText,
     stats: { total, hitRate, avgPeak, topByPeak: topByPeak.map((s: any) => ({ sym: s.token_symbol, peak: s.peak_pct })) },
-    tg_sent: tgSent
+    tg_sent: tgSent,
+    x_posted: xPosted,
+    x_result: xResult
   });
 }
