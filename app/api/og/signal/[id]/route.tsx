@@ -190,7 +190,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
           </div>
         </div>
 
-        <div style={{ display: "flex", gap: 20, marginTop: 60 }}>
+        <div style={{ display: "flex", gap: 20, marginTop: 60, width: "100%" }}>
           {isBleed ? (
             <>
               <Stat
@@ -286,16 +286,25 @@ function Stat({
   value: string;
   color?: string;
 }) {
+  // Satori (next/og) does NOT reliably parse the `flex: 1` shorthand — the
+  // resulting card width can collapse to 0 and stack on its siblings.
+  // Spell out flexGrow / flexBasis / minWidth explicitly. Long values
+  // (e.g. "1,234 → 5,678") get a smaller font so they don't overflow.
+  const valueFontSize = value.length > 12 ? 28 : value.length > 8 ? 36 : 46;
   return (
     <div
       style={{
         display: "flex",
         flexDirection: "column",
-        flex: 1,
+        flexGrow: 1,
+        flexBasis: 0,
+        flexShrink: 1,
+        minWidth: 0,
         padding: 20,
         background: "#11111a",
         border: "1px solid #22222e",
-        borderRadius: 16
+        borderRadius: 16,
+        overflow: "hidden"
       }}
     >
       <div style={{ display: "flex", fontSize: 14, color: "#8a8a99", letterSpacing: 1.5 }}>
@@ -304,10 +313,11 @@ function Stat({
       <div
         style={{
           display: "flex",
-          fontSize: 46,
+          fontSize: valueFontSize,
           fontWeight: 700,
           marginTop: 4,
-          color: color || "#e7e7ee"
+          color: color || "#e7e7ee",
+          whiteSpace: "nowrap"
         }}
       >
         {value}
