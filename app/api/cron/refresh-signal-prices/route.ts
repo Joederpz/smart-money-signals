@@ -190,6 +190,18 @@ export async function GET(req: NextRequest) {
     }
   });
 
+  // SAFETY-NET: same fire-and-forget kick to detect-signals as pump-scan
+  // does. Two crons calling it (every 10m + every 15m) means the average
+  // gap between detect-signals runs is ~5-7 min even if Hetzner's own
+  // detect-signals cron entry is stale or missing.
+  const base = process.env.NEXT_PUBLIC_SITE_URL || `https://${process.env.VERCEL_URL || "smart-money-sol.vercel.app"}`;
+  const cronSecret = process.env.CRON_SECRET;
+  if (cronSecret) {
+    fetch(`${base}/api/cron/detect-signals`, {
+      headers: { authorization: `Bearer ${cronSecret}` }
+    }).catch((e) => console.log(`[refresh-prices] detect-signals kick failed: ${e?.message}`));
+  }
+
   return NextResponse.json({
     ok: true,
     total_signals: signals?.length || 0,

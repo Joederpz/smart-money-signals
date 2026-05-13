@@ -58,30 +58,48 @@ export async function GET(req: NextRequest) {
 
   // Run all checks in parallel where possible.
   const results = await Promise.allSettled([
-    // 1. Signal pipeline
+    // 1. Signal pipeline — split into TWO rows:
+    //    (a) detect-signals cron firing (from app_state heartbeat)
+    //    (b) signals actually persisting (from signals.detected_at)
+    //    Distinguishes "cron alive but market quiet" from "cron dead".
     (async (): Promise<Check[]> => {
       const since1h = new Date(now - 60 * 60 * 1000).toISOString();
       const since24h = new Date(now - 24 * 60 * 60 * 1000).toISOString();
       const since7d = new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString();
-      const [{ count: c1h }, { count: c24h }, { count: c7d }, { data: last }, { data: byKind }] = await Promise.all([
+      const [{ count: c1h }, { count: c24h }, { count: c7d }, { data: last }, { data: byKind }, { data: hb }] = await Promise.all([
         sb.from("signals").select("*", { count: "exact", head: true }).gte("detected_at", since1h),
         sb.from("signals").select("*", { count: "exact", head: true }).gte("detected_at", since24h),
         sb.from("signals").select("*", { count: "exact", head: true }).gte("detected_at", since7d),
         sb.from("signals").select("id, kind, token_symbol, score, detected_at").order("detected_at", { ascending: false }).limit(1),
-        sb.from("signals").select("kind").gte("detected_at", since24h)
+        sb.from("signals").select("kind").gte("detected_at", since24h),
+        sb.from("app_state").select("value").eq("key", "last_detect_signals").maybeSingle()
       ]);
       const lastAt = last?.[0]?.detected_at ? new Date(last[0].detected_at).getTime() : null;
       const lastMinAgo = lastAt ? Math.round((now - lastAt) / 60000) : null;
       const kindCounts: Record<string, number> = {};
       for (const r of byKind || []) kindCounts[(r as any).kind || "buy"] = (kindCounts[(r as any).kind || "buy"] || 0) + 1;
-      // 2h warn, 4h fail (was 6h fail historically — pull in for walk-away mode)
+
+      const hbV = (hb?.value as any) || null;
+      const hbAt = hbV?.at ? new Date(hbV.at).getTime() : null;
+      const hbMinAgo = hbAt ? Math.round((now - hbAt) / 60000) : null;
+
       return [
+        // Cron firing health — should run every 5-15 min via pump-scan + refresh-prices kicks
         {
-          name: "Signal detection",
+          name: "Detect-signals cron",
+          status: hbMinAgo == null ? "unknown" : hbMinAgo > 30 ? "fail" : hbMinAgo > 20 ? "warn" : "ok",
+          detail: hbMinAgo == null
+            ? "Heartbeat missing (cron hasn't fired since heartbeat was added — wait ~15 min)"
+            : `Last run ${fmtAge(hbMinAgo)} · ${hbV?.candidates || 0} candidates, ${hbV?.persisted || 0} persisted`,
+          meta: { last_min_ago: hbMinAgo, last_candidates: hbV?.candidates, last_persisted: hbV?.persisted }
+        },
+        // Signal output health — actual signals persisted to DB
+        {
+          name: "Signals persisted",
           status: ageStatus(lastMinAgo, 120, 240),
           detail: lastMinAgo == null
             ? "No signals on record"
-            : `Last signal ${fmtAge(lastMinAgo)} — $${last?.[0]?.token_symbol || "?"} (score ${Math.round(last?.[0]?.score || 0)})`,
+            : `Last signal ${fmtAge(lastMinAgo)} — $${last?.[0]?.token_symbol || "?"} (score ${Math.round(last?.[0]?.score || 0)}) · ${c1h || 0}/1h · ${c24h || 0}/24h · ${c7d || 0}/7d`,
           meta: { last_min_ago: lastMinAgo, signals_1h: c1h, signals_24h: c24h, signals_7d: c7d, by_kind_24h: kindCounts }
         }
       ];

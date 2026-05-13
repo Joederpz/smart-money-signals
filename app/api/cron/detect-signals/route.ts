@@ -349,6 +349,18 @@ export async function GET(req: NextRequest) {
     .select("*", { count: "exact", head: true })
     .eq("wallet", "*");
 
+  // Heartbeat so the dashboard can tell "cron fired but found 0 valid candidates"
+  // apart from "cron isn't firing at all". Without this, both states look the
+  // same in /api/debug/system-check (which only sees signals.detected_at).
+  await sb.from("app_state").upsert({
+    key: "last_detect_signals",
+    value: {
+      at: new Date().toISOString(),
+      candidates: buyCandidates.length + sellCandidates.length + stealthCandidates.length + eliteCandidates.length + graduationCandidates.length + bleedCandidates.length,
+      persisted: ids.length
+    }
+  });
+
   return NextResponse.json({
     ok: true,
     candidates: buyCandidates.length + sellCandidates.length,

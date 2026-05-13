@@ -146,6 +146,19 @@ export async function GET(req: NextRequest) {
     }
   });
 
+  // SAFETY-NET: kick detect-signals fire-and-forget. Hetzner's */2min cron
+  // entry for detect-signals went stale at some point — pump-scan IS firing
+  // reliably so we piggyback on it. This guarantees detection runs at least
+  // every 10 min regardless of Hetzner's detect-signals cron entry state.
+  // No await: we don't want pump-scan to block on detect-signals' ~45s runtime.
+  const base = process.env.NEXT_PUBLIC_SITE_URL || `https://${process.env.VERCEL_URL || "smart-money-sol.vercel.app"}`;
+  const cronSecret = process.env.CRON_SECRET;
+  if (cronSecret) {
+    fetch(`${base}/api/cron/detect-signals`, {
+      headers: { authorization: `Bearer ${cronSecret}` }
+    }).catch((e) => console.log(`[pump-scan] detect-signals kick failed: ${e?.message}`));
+  }
+
   return NextResponse.json({
     ok: true,
     txs_scanned: txs.length,
