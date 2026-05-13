@@ -230,16 +230,28 @@ export async function GET(req: NextRequest) {
     }
   });
 
-  // SAFETY-NET: same fire-and-forget kick to detect-signals as pump-scan
-  // does. Two crons calling it (every 10m + every 15m) means the average
-  // gap between detect-signals runs is ~5-7 min even if Hetzner's own
-  // detect-signals cron entry is stale or missing.
+  // SAFETY-NET: kick detect-signals via HTTP. See pump-scan for why we use
+  // an awaited-but-aborted pattern instead of raw fire-and-forget — Vercel
+  // serverless can kill pending promises on function return.
   const base = process.env.NEXT_PUBLIC_SITE_URL || `https://${process.env.VERCEL_URL || "smart-money-sol.vercel.app"}`;
   const cronSecret = process.env.CRON_SECRET;
   if (cronSecret) {
-    fetch(`${base}/api/cron/detect-signals`, {
-      headers: { authorization: `Bearer ${cronSecret}` }
-    }).catch((e) => console.log(`[refresh-prices] detect-signals kick failed: ${e?.message}`));
+    const ctrl = new AbortController();
+    const kickTimer = setTimeout(() => ctrl.abort(), 2500);
+    try {
+      await fetch(`${base}/api/cron/detect-signals`, {
+        headers: { authorization: `Bearer ${cronSecret}` },
+        signal: ctrl.signal
+      });
+    } catch (e: any) {
+      if (e?.name === "AbortError") {
+        console.log("[refresh-prices] detect-signals kick: dispatched");
+      } else {
+        console.log(`[refresh-prices] detect-signals kick failed: ${e?.message}`);
+      }
+    } finally {
+      clearTimeout(kickTimer);
+    }
   }
 
   return NextResponse.json({

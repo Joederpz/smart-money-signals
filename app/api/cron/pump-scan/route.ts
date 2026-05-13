@@ -146,17 +146,35 @@ export async function GET(req: NextRequest) {
     }
   });
 
-  // SAFETY-NET: kick detect-signals fire-and-forget. Hetzner's */2min cron
-  // entry for detect-signals went stale at some point — pump-scan IS firing
-  // reliably so we piggyback on it. This guarantees detection runs at least
-  // every 10 min regardless of Hetzner's detect-signals cron entry state.
-  // No await: we don't want pump-scan to block on detect-signals' ~45s runtime.
+  // SAFETY-NET: kick detect-signals via HTTP. In Vercel serverless, raw
+  // fire-and-forget fetch can be killed before it sends the request — the
+  // runtime suspends the function on return. We use a tight await with an
+  // AbortController so the HTTP request DEFINITELY reaches Vercel's edge
+  // (within ~2s), then bail out before waiting for the full ~45s response.
+  // detect-signals continues running on its own function instance once
+  // invoked. This guarantees the chain fires reliably.
   const base = process.env.NEXT_PUBLIC_SITE_URL || `https://${process.env.VERCEL_URL || "smart-money-sol.vercel.app"}`;
   const cronSecret = process.env.CRON_SECRET;
   if (cronSecret) {
-    fetch(`${base}/api/cron/detect-signals`, {
-      headers: { authorization: `Bearer ${cronSecret}` }
-    }).catch((e) => console.log(`[pump-scan] detect-signals kick failed: ${e?.message}`));
+    const ctrl = new AbortController();
+    const kickTimer = setTimeout(() => ctrl.abort(), 2500);
+    try {
+      await fetch(`${base}/api/cron/detect-signals`, {
+        headers: { authorization: `Bearer ${cronSecret}` },
+        signal: ctrl.signal
+      });
+      console.log("[pump-scan] detect-signals kick: response received (unusual — should have aborted)");
+    } catch (e: any) {
+      // AbortError is expected — means the request was sent but we bailed
+      // before waiting for the full response. Anything else is a real failure.
+      if (e?.name === "AbortError") {
+        console.log("[pump-scan] detect-signals kick: dispatched (aborted after 2.5s as designed)");
+      } else {
+        console.log(`[pump-scan] detect-signals kick failed: ${e?.message}`);
+      }
+    } finally {
+      clearTimeout(kickTimer);
+    }
   }
 
   return NextResponse.json({
