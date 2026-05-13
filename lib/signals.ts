@@ -982,14 +982,24 @@ export async function persistSignals(
     }
 
     // Require meta to persist — for cluster/elite/bleed signals, we need
-    // symbol+liq+mcap to verify the token isn't garbage. STEALTH is the
-    // exception: it fires on fresh pump.fun mints Birdeye doesn't index yet,
-    // and uses the symbol from our snapshot pool (Helius getAsset). The
-    // holder-growth pattern itself IS the signal.
+    // symbol+liq+mcap to verify the token isn't garbage. TWO exceptions:
+    //   1) STEALTH — it fires on fresh pump.fun mints Birdeye doesn't index
+    //      yet. Uses symbol from our snapshot pool (Helius getAsset). The
+    //      holder-growth pattern itself IS the signal.
+    //   2) CROSS-VALIDATION BUY — when stealth already fired on this token,
+    //      the same Birdeye-unindexed pump.fun mint is now seeing 2+ smart
+    //      wallets confirm. This is the textbook cross-val moment and we
+    //      explicitly want it logged. Use the candidate's symbol from the
+    //      trade row (smart-wallet trade carries the symbol).
+    //      BUG FIX 2026-05-13: cross-val buys were dropped here before the
+    //      bypass could save them, so user-visible cross-val confirmations
+    //      were not being persisted. Stealth → cluster pattern was happening
+    //      but never appearing on the site.
     if (!meta || !meta.symbol) {
-      if (side === "stealth" && c.token_symbol) {
-        // Fresh pump.fun mint without Birdeye meta — accept it. Symbol from
-        // pump-scan via Helius. We skip liq/mcap gates further down.
+      const allowFresh =
+        (side === "stealth" && c.token_symbol) ||
+        (isCrossValBuy && c.token_symbol);
+      if (allowFresh) {
         meta = { symbol: c.token_symbol, name: c.token_name, liquidity: null, marketCap: null };
       } else {
         console.log(`[persistSignals] skip ${c.token_address.slice(0,8)} — no Birdeye meta (rate limit or unindexed token)`);
@@ -1056,8 +1066,12 @@ export async function persistSignals(
       } catch {}
     }
 
-    // Rug filter: skip if top 10 wallets hold >60% of supply (high concentration = rug risk)
-    if (topHolderPct != null && topHolderPct > 60) {
+    // Rug filter: skip if top 10 wallets hold >60% of supply (high concentration = rug risk).
+    // EXCEPTION: cross-validation buys bypass this — when stealth already fired on the
+    // token, the holder concentration is offset by the smart-money endorsement (multiple
+    // top-PnL wallets confirming buy). Common for fresh pump.fun mints where launchers
+    // hold large stake by design; what matters is that smart money validated the entry.
+    if (topHolderPct != null && topHolderPct > 60 && !isCrossValBuy) {
       console.log(`[persistSignals] skip ${c.token_symbol || c.token_address.slice(0,8)} topHolderPct=${topHolderPct.toFixed(1)}% > 60% (rug risk)`);
       continue;
     }
