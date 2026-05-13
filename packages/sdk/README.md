@@ -165,6 +165,23 @@ The public API allows **60 requests/minute per IP**. The SDK does not retry on 4
 
 This SDK targets `/api/v1`. Breaking changes to the API path will be a SDK major-version bump.
 
+## Attribution requirement
+
+The Smart Money Signals API is built on top of [Birdeye Data API](https://bds.birdeye.so).
+Token metadata fields in our response (`meta.liquidity_usd`, `meta.market_cap_usd`,
+`meta.volume_24h_usd`, `meta.holder_count`) are point-in-time snapshots sourced from
+Birdeye. All other fields are SMS's own derived analytics.
+
+**If you build anything on top of this SDK** — bot, dashboard, embed, research tool —
+please display attribution prominently in your UI:
+
+```
+Powered by Smart Money Signals · Built on Birdeye Data API
+```
+
+Link back to <https://bds.birdeye.so> wherever you display Birdeye-sourced fields.
+Required if you redistribute any portion of our payload.
+
 ## License
 
 MIT — see `LICENSE`.

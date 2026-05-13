@@ -209,6 +209,38 @@ export default async function ApiDocsPage() {
         </div>
       </div>
 
+      {/* Attribution + data-source disclosure. Required if you redistribute
+          any of our response payload anywhere downstream. */}
+      <div className="rounded-2xl border border-cyan-400/30 bg-cyan-400/5 p-6">
+        <div className="text-[10px] font-bold uppercase tracking-widest text-cyan-300">
+          ✱ Attribution — please read before integrating
+        </div>
+        <h2 className="mt-2 text-lg font-semibold">Built on Birdeye Data API</h2>
+        <div className="mt-2 space-y-2 text-sm text-muted">
+          <p>
+            Smart Money Signals is built on <a className="text-cyan-300 hover:underline" href="https://bds.birdeye.so" target="_blank" rel="noopener">Birdeye Data API</a>.
+            Token metadata fields in our response (<code className="rounded bg-panel/60 px-1 text-cyan-200">meta.liquidity_usd</code>,{" "}
+            <code className="rounded bg-panel/60 px-1 text-cyan-200">meta.market_cap_usd</code>,{" "}
+            <code className="rounded bg-panel/60 px-1 text-cyan-200">meta.volume_24h_usd</code>,{" "}
+            <code className="rounded bg-panel/60 px-1 text-cyan-200">meta.holder_count</code>) are point-in-time
+            snapshots sourced from Birdeye at signal-fire. All other fields (scores, cluster detection, stealth
+            patterns, performance tracking) are Smart Money Signals' own derived analytics.
+          </p>
+          <p>
+            <strong className="text-text">If you build anything on top of this API</strong> — bot, dashboard, embed,
+            third-party SDK, research tool — please display attribution prominently in your UI:
+          </p>
+          <pre className="overflow-x-auto rounded-md bg-bg/60 p-3 text-[12px] text-cyan-200">
+{`Powered by Smart Money Signals · Built on Birdeye Data API`}
+          </pre>
+          <p>
+            And link back to <code className="rounded bg-panel/60 px-1">https://bds.birdeye.so</code> wherever
+            you display Birdeye-sourced fields. This is required if you redistribute any portion of our payload
+            and ensures we stay aligned with Birdeye's <a className="text-cyan-300 hover:underline" href="https://docs.birdeye.so/docs/terms" target="_blank" rel="noopener">Terms of Service</a> together.
+          </p>
+        </div>
+      </div>
+
       {/* Quick start */}
       <div className="glass rounded-2xl p-6">
         <h2 className="mb-3 text-lg font-semibold">Quick start</h2>

@@ -190,6 +190,15 @@ export default function SdkPage() {
         <strong>Heads up:</strong> the SDK targets <code className="rounded bg-amber-400/10 px-1">/api/v1</code>. Stay on the latest
         minor version — the API contract is stable, but bug-fixes and new endpoints land regularly.
       </div>
+
+      {/* Attribution requirement — same language as /api-docs for consistency */}
+      <div className="rounded-lg border border-cyan-400/30 bg-cyan-400/5 p-4 text-xs text-cyan-100">
+        <strong className="text-cyan-300">✱ Attribution required:</strong> if you redistribute any part of our payload,
+        display <code className="rounded bg-bg/60 px-1 text-cyan-200">Powered by Smart Money Signals · Built on Birdeye Data API</code>{" "}
+        in your app and link back to <a className="text-cyan-300 hover:underline" href="https://bds.birdeye.so" target="_blank" rel="noopener">bds.birdeye.so</a>.
+        Token meta fields are point-in-time Birdeye snapshots; everything else is SMS-derived. Keeps us all on side with{" "}
+        <a className="text-cyan-300 hover:underline" href="https://docs.birdeye.so/docs/terms" target="_blank" rel="noopener">Birdeye&apos;s ToS</a>.
+      </div>
     </div>
   );
 }
