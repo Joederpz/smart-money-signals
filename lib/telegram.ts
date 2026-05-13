@@ -99,9 +99,25 @@ export async function tgBroadcast(
     }
   }
 
+  // Channel-only CTA footer: pulls public-channel viewers into the bot's DM
+  // flow where they get every signal, not just the curated conviction-tier
+  // ones. DM subscribers already opted in — no need to nudge them again.
+  const channelFooter =
+    `\n\n━━━━━━━━━━━━━━━━\n💎 <b>Want every signal?</b> The public channel only shows conviction-tier (score ≥ ${process.env.TELEGRAM_CHANNEL_MIN_SCORE || "60"}). DM <a href="https://t.me/PhantomEdgeSmartMoneyBot">@PhantomEdgeSmartMoneyBot</a> and hit /start to receive every cluster · elite · stealth · graduation · bleed signal as it fires.`;
+  const publicChannelId = process.env.TELEGRAM_CHANNEL_ID ? String(process.env.TELEGRAM_CHANNEL_ID) : null;
+
   let ok = 0;
   for (const id of chatIds) {
-    const res = await rawSend(id, payload);
+    // Append CTA only when sending to the public channel
+    let p = payload;
+    if (publicChannelId && id === publicChannelId) {
+      if (typeof p === "string") {
+        p = p + channelFooter;
+      } else if (p && typeof p === "object" && typeof p.text === "string") {
+        p = { ...p, text: p.text + channelFooter };
+      }
+    }
+    const res = await rawSend(id, p);
     if (res.ok) ok += 1;
     // Telegram global rate limit ~30 msg/sec; stagger lightly
     await new Promise((r) => setTimeout(r, 60));
