@@ -1,6 +1,37 @@
 # Walk-away health checklist
 
-**Last full audit:** 2026-05-12 23:30 UTC
+**Last full audit:** 2026-05-12 23:59 UTC
+
+## Broadcast targets
+
+Every successful signal fans out to:
+- **9 DM subscribers** (`subscriptions` table, `wallet='*'`)
+- **`@Smart_MoneySol` channel** (`TELEGRAM_CHANNEL_ID` set)
+- **`@Smart_MoneySol` X account** if score ≥ 60 (capped 8/day)
+- **Discord webhooks** registered via `/integrations/discord` (currently 0)
+
+Ops/admin alerts (e.g. Birdeye CU exhaustion) go **only** to
+`TELEGRAM_ADMIN_CHAT_ID` — never to subscribers or channel.
+
+## Birdeye key inventory (rotate when CU exhausts)
+
+Probe any key against `https://public-api.birdeye.so/defi/price?address=So11111111111111111111111111111111111111112`
+with `x-api-key:` header — `"success":true` means it has CU.
+
+| key (first…last) | known state as of 2026-05-12 |
+|---|---|
+| `a3659850…3a4452e8` | exhausted, resets UTC midnight |
+| `b63bcce9…ff5c238f` | **active in production** |
+| `3c9d715d…b494f17c` | exhausted, resets UTC midnight |
+| `c772bdef…cdab2113` | **fresh backup — use next rotation** |
+
+Rotation command (set value, redeploy):
+```bash
+npx vercel env rm BIRDEYE_API_KEY production --yes
+npx vercel env add BIRDEYE_API_KEY production --value=<key> --yes
+npx vercel deploy --prod --yes
+```
+
 
 Smart Money Signals is built to run unattended. This doc tells you exactly what's
 self-healing, what's monitored, and what's left for you to babysit.
