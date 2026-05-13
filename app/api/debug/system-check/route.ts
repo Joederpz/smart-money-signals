@@ -199,14 +199,23 @@ export async function GET(req: NextRequest) {
         .from("subscriptions")
         .select("*", { count: "exact", head: true })
         .eq("wallet", "*");
+      const channelMin = process.env.TELEGRAM_CHANNEL_MIN_SCORE
+        ? parseFloat(process.env.TELEGRAM_CHANNEL_MIN_SCORE)
+        : null;
+      const channelOn = !!process.env.TELEGRAM_CHANNEL_ID;
+      const channelPolicy = !channelOn
+        ? "channel off"
+        : channelMin == null
+          ? "all signals"
+          : `signals score ≥ ${channelMin}`;
       return [
         {
           name: "Telegram broadcast",
           status: !tokenOk ? "fail" : (subs || 0) === 0 ? "warn" : "ok",
           detail: !tokenOk
             ? "TELEGRAM_BOT_TOKEN missing"
-            : `${subs || 0} global subscriber${subs === 1 ? "" : "s"}`,
-          meta: { subscribers: subs, channel_id_set: !!process.env.TELEGRAM_CHANNEL_ID }
+            : `${subs || 0} DM subscriber${subs === 1 ? "" : "s"} + channel (${channelPolicy})`,
+          meta: { subscribers: subs, channel_id_set: channelOn, channel_min_score: channelMin }
         },
         {
           name: "Admin alert routing",

@@ -201,7 +201,9 @@ export async function GET(req: NextRequest) {
     }
 
     const payload = await buildSignalPayloadWithAi(s as any);
-    const sent = await tgBroadcast(payload);
+    // Pass score so tgBroadcast can gate the public channel against
+    // TELEGRAM_CHANNEL_MIN_SCORE while still delivering to DM subscribers.
+    const sent = await tgBroadcast(payload, { score: (s as any).score });
     console.log(`[detect-signals] tgBroadcast ${(s as any).token_symbol || s.id} → ${sent} chats received`);
     if (sent > 0) {
       await sb.from("posts").insert({ signal_id: s.id, channel: "telegram" });

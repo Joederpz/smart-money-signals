@@ -54,8 +54,22 @@ export async function tgSend(
   return rawSend(target, payload, opts);
 }
 
-/** Fan out to every global subscriber (chat_ids with wallet="*"). Returns # delivered. */
-export async function tgBroadcast(payload: string | TgPayload): Promise<number> {
+/**
+ * Fan out to every global subscriber (chat_ids with wallet="*"). Returns # delivered.
+ *
+ * `opts.score`: when set AND `TELEGRAM_CHANNEL_MIN_SCORE` env is set AND score
+ *   is below that floor, the public channel is excluded from this fan-out.
+ *   DM subscribers always get everything regardless — they opted in. Use this
+ *   to keep the public channel curated (e.g. only score >= 60) while still
+ *   delivering every signal to opt-in subscribers.
+ *
+ *   Special-event broadcasts (digest, exit alert, stealth celebration) should
+ *   omit `score` so they always reach the channel.
+ */
+export async function tgBroadcast(
+  payload: string | TgPayload,
+  opts: { score?: number } = {}
+): Promise<number> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) return 0;
 
@@ -73,8 +87,17 @@ export async function tgBroadcast(payload: string | TgPayload): Promise<number> 
     return 0;
   }
 
-  // Also send to legacy channel if configured (transitional)
-  if (process.env.TELEGRAM_CHANNEL_ID) chatIds.push(String(process.env.TELEGRAM_CHANNEL_ID));
+  // Channel fan-out, gated by optional TELEGRAM_CHANNEL_MIN_SCORE floor.
+  const channelId = process.env.TELEGRAM_CHANNEL_ID;
+  if (channelId) {
+    const channelMinScore = parseFloat(process.env.TELEGRAM_CHANNEL_MIN_SCORE || "0");
+    const skipChannel = opts.score != null && opts.score < channelMinScore;
+    if (skipChannel) {
+      console.log(`[tgBroadcast] channel ${channelId} skipped — score ${opts.score} < TELEGRAM_CHANNEL_MIN_SCORE ${channelMinScore}`);
+    } else {
+      chatIds.push(String(channelId));
+    }
+  }
 
   let ok = 0;
   for (const id of chatIds) {
