@@ -1,8 +1,9 @@
 /**
  * Discord webhook fan-out. Users paste a webhook URL via the /discord
- * Telegram command; we mirror every signal into their server.
+ * Telegram command or /integrations/discord page; we mirror every signal
+ * into their server.
  */
-import { publicClient } from "./db";
+import { adminClient } from "./db";
 
 export function formatDiscordEmbed(s: {
   token_symbol: string | null;
@@ -47,9 +48,17 @@ export function formatDiscordEmbed(s: {
 }
 
 export async function discordBroadcast(payload: any): Promise<number> {
-  const sb = publicClient();
+  // BUG FIX 2026-05-13: was using publicClient, but discord_hooks has RLS
+  // enabled with no public-read policy — anon reads returned zero rows even
+  // when webhooks WERE registered. adminClient bypasses RLS (server-side
+  // only, never exposed to the client) and reads correctly.
+  const sb = adminClient();
   if (!sb) return 0;
-  const { data: hooks } = await sb.from("discord_hooks").select("webhook_url");
+  const { data: hooks, error } = await sb.from("discord_hooks").select("webhook_url");
+  if (error) {
+    console.error("[discordBroadcast] hooks query failed:", error.message);
+    return 0;
+  }
   if (!hooks?.length) return 0;
   let ok = 0;
   for (const h of hooks) {
@@ -60,7 +69,10 @@ export async function discordBroadcast(payload: any): Promise<number> {
         body: JSON.stringify(payload)
       });
       if (r.ok) ok += 1;
-    } catch {}
+      else console.log(`[discordBroadcast] webhook ${h.webhook_url.slice(-12)} returned ${r.status}`);
+    } catch (e: any) {
+      console.log(`[discordBroadcast] webhook ${h.webhook_url.slice(-12)} threw: ${e?.message}`);
+    }
   }
   return ok;
 }
