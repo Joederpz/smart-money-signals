@@ -20,6 +20,18 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
+  // Heartbeat written IMMEDIATELY after auth so the dashboard can prove the
+  // cron fired even when upstream API issues (Birdeye 429, DexScreener slow)
+  // cause the run to exceed maxDuration. We overwrite at the bottom with the
+  // real candidate/persisted counts — but if we never get there, at least
+  // the timestamp shows "cron is firing".
+  try {
+    await adminClient().from("app_state").upsert({
+      key: "last_detect_signals",
+      value: { at: new Date().toISOString(), status: "started" }
+    });
+  } catch {}
+
   // Cross-validation bypass: query tokens with active stealth signals (last 7d)
   // so the cluster detector can waive its volume floor on confirming buys.
   // Story: "stealth caught it, smart wallets confirmed" — true regardless of
@@ -349,13 +361,14 @@ export async function GET(req: NextRequest) {
     .select("*", { count: "exact", head: true })
     .eq("wallet", "*");
 
-  // Heartbeat so the dashboard can tell "cron fired but found 0 valid candidates"
-  // apart from "cron isn't firing at all". Without this, both states look the
-  // same in /api/debug/system-check (which only sees signals.detected_at).
+  // FINAL heartbeat overwrite — includes candidate/persisted counts so the
+  // dashboard can show "cron fired but market quiet" vs "cron not firing".
+  // The "started" heartbeat written at the top is replaced here on success.
   await sb.from("app_state").upsert({
     key: "last_detect_signals",
     value: {
       at: new Date().toISOString(),
+      status: "completed",
       candidates: buyCandidates.length + sellCandidates.length + stealthCandidates.length + eliteCandidates.length + graduationCandidates.length + bleedCandidates.length,
       persisted: ids.length
     }

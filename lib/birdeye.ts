@@ -58,10 +58,15 @@ async function get<T>(
     next: { revalidate: cacheTtl(path) }
   });
 
-  // Auto-retry on rate limit (up to 2x with exponential backoff)
-  if (res.status === 429 && attempt < 2) {
-    const wait = 2000 * Math.pow(2, attempt);
-    await sleepMs(wait);
+  // Auto-retry on rate limit — ONE attempt only with short backoff. Multiple
+  // retries with exponential backoff (the old 2x with 2s+4s waits) only
+  // helped for transient 429 spikes. In steady-state rate limiting (free-tier
+  // per-minute cap hit) the retries always fail too and cost 6+s per call,
+  // blowing detect-signals past its 90s maxDuration. One quick retry handles
+  // genuine transients; anything beyond that hands off to the caller (which
+  // for safeTokenOverview means DexScreener fallback kicks in).
+  if (res.status === 429 && attempt < 1) {
+    await sleepMs(500);
     return get<T>(path, params, attempt + 1);
   }
 
