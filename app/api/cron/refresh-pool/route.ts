@@ -212,8 +212,15 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // ─── 4. Persist holder_snapshots ─────────────────────────────────────────
-  await sb.from("app_state").upsert({ key: "holder_snapshots", value: snaps });
+  // ─── 4. Persist holder_snapshots — RACE FIX ──────────────────────────────
+  // refresh-pool has the longest read-mutate-write window (~45s for the
+  // history-refresh step). Without merge-before-write, pump-scan additions
+  // during that window get overwritten. Re-read and merge so concurrent
+  // writers' new entries survive.
+  const { data: freshSnap } = await sb.from("app_state").select("value").eq("key", "holder_snapshots").maybeSingle();
+  const liveSnaps: Record<string, any> = (freshSnap?.value as any) || {};
+  const mergedSnaps = { ...liveSnaps, ...snaps };
+  await sb.from("app_state").upsert({ key: "holder_snapshots", value: mergedSnaps });
   log.after = Object.keys(snaps).length;
   log.delta = log.after - before;
 

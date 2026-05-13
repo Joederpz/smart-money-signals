@@ -132,7 +132,18 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  await sb.from("app_state").upsert({ key: "holder_snapshots", value: snaps });
+  // RACE FIX: re-read holder_snapshots right before write and merge with
+  // our in-memory additions. Without this, when pump-scan + refresh-pool +
+  // trending-snap run concurrently, the slower writer overwrites the
+  // faster writer's additions with its stale baseline — observed dropping
+  // a 1700-entry pool to ~50 entries when refresh-pool's 60s read-mutate-
+  // write window overlapped pump-scan's quick run.
+  const { data: fresh } = await sb.from("app_state").select("value").eq("key", "holder_snapshots").maybeSingle();
+  const live: Record<string, any> = (fresh?.value as any) || {};
+  // Our writes win for tokens we just touched (newer holder counts), live
+  // wins for tokens we didn't touch (added by another concurrent writer).
+  const merged = { ...live, ...snaps };
+  await sb.from("app_state").upsert({ key: "holder_snapshots", value: merged });
 
   // Heartbeat for /api/debug/system-check observability
   await sb.from("app_state").upsert({

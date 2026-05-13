@@ -115,8 +115,13 @@ export async function GET(req: NextRequest) {
     if (sample.length < 5) sample.push({ addr: tok.address.slice(0, 12), symbol: tok.symbol, holders });
   }
 
-  // 4. Persist snapshot pool
-  await sb.from("app_state").upsert({ key: "holder_snapshots", value: snaps });
+  // 4. Persist snapshot pool — RACE FIX: re-read + merge to avoid stomping
+  // on entries added by pump-scan / refresh-pool during our run window.
+  // See pump-scan/route.ts for the full explanation.
+  const { data: fresh } = await sb.from("app_state").select("value").eq("key", "holder_snapshots").maybeSingle();
+  const live: Record<string, any> = (fresh?.value as any) || {};
+  const merged = { ...live, ...snaps };
+  await sb.from("app_state").upsert({ key: "holder_snapshots", value: merged });
 
   // Heartbeat for /api/debug/system-check
   await sb.from("app_state").upsert({
