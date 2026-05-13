@@ -12,7 +12,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { adminClient } from "@/lib/db";
-import { tokenPrice } from "@/lib/birdeye";
+import { tokenPrice, multipleTokenPrices } from "@/lib/birdeye";
 import { dexScreenerStats } from "@/lib/dexscreener";
 
 export const dynamic = "force-dynamic";
@@ -23,26 +23,47 @@ const BIRDEYE_STALE_SECONDS = 1800; // 30 min — Birdeye updates non-trending t
 
 type PriceResult = { value: number; source: "birdeye" | "dexscreener" | "stale-birdeye" };
 
-async function getCurrentPrice(address: string): Promise<PriceResult | null> {
-  // Try Birdeye first, cache the result so we don't double-call on fallback
+/**
+ * Per-signal price lookup. Accepts an OPTIONAL pre-fetched birdeye map from
+ * multi_price so we don't hit the per-token endpoint 100x per run. When
+ * the map has a fresh entry for this address, that's used directly; otherwise
+ * we fall back to single-token Birdeye → DexScreener → stale Birdeye.
+ *
+ * This collapses ~100 Birdeye calls per refresh → 1 batched call, fixing
+ * the 429 rate-limit spikes when chained crons fire close together.
+ */
+async function getCurrentPrice(
+  address: string,
+  prefetched?: Map<string, { value: number; updateUnixTime?: number }>
+): Promise<PriceResult | null> {
   let birdeyeValue: number | null = null;
   let birdeyeIsFresh = false;
-  try {
-    const p = await tokenPrice(address);
-    if (p.value && p.value > 0) {
-      birdeyeValue = p.value;
-      const ageSeconds = Date.now() / 1000 - (p.updateUnixTime || 0);
-      birdeyeIsFresh = ageSeconds < BIRDEYE_STALE_SECONDS;
+
+  // 1. Try the batched multi_price result first
+  const cached = prefetched?.get(address);
+  if (cached?.value && cached.value > 0) {
+    birdeyeValue = cached.value;
+    const ageSeconds = Date.now() / 1000 - (cached.updateUnixTime || 0);
+    birdeyeIsFresh = ageSeconds < BIRDEYE_STALE_SECONDS;
+  } else {
+    // 2. Not in batch (token wasn't returned by Birdeye) — try single-token
+    try {
+      const p = await tokenPrice(address);
+      if (p.value && p.value > 0) {
+        birdeyeValue = p.value;
+        const ageSeconds = Date.now() / 1000 - (p.updateUnixTime || 0);
+        birdeyeIsFresh = ageSeconds < BIRDEYE_STALE_SECONDS;
+      }
+    } catch {
+      // Birdeye threw — birdeyeValue stays null, try DexScreener next
     }
-  } catch {
-    // Birdeye threw — birdeyeValue stays null, try DexScreener next
   }
 
   if (birdeyeIsFresh && birdeyeValue) {
     return { value: birdeyeValue, source: "birdeye" };
   }
 
-  // DexScreener fallback for stale-Birdeye or pump.fun tokens.
+  // 3. DexScreener fallback for stale-Birdeye or pump.fun tokens.
   // Require >$100 pool liquidity — prices from dead/wash-traded pools are
   // unreliable. AICoin example: pumpswap pool shows $0.14 with $0 liquidity,
   // which inflated PnL to 214,000% in testing. Real pools have real liq.
@@ -53,7 +74,7 @@ async function getCurrentPrice(address: string): Promise<PriceResult | null> {
     }
   } catch {}
 
-  // Last resort: cached stale Birdeye value if we had one
+  // 4. Last resort: cached stale Birdeye value if we had one
   if (birdeyeValue) {
     return { value: birdeyeValue, source: "stale-birdeye" };
   }
@@ -98,8 +119,27 @@ export async function GET(req: NextRequest) {
   const priceFetchFailed: { id: number; symbol: string }[] = [];
   const sourceCounts: Record<string, number> = { birdeye: 0, dexscreener: 0, "stale-birdeye": 0 };
 
+  // BATCH 1 Birdeye call instead of N — biggest single CU + rate-limit win.
+  // multi_price accepts up to 100 addresses. We limit signals to 100 anyway,
+  // so one call covers the whole set. If the call throws (network error,
+  // CU exhaustion, 429), getCurrentPrice falls back to per-token Birdeye
+  // then DexScreener as before.
+  const prefetched = new Map<string, { value: number; updateUnixTime?: number }>();
+  const addresses = (signals || []).map((s: any) => s.token_address);
+  if (addresses.length > 0) {
+    try {
+      const batch = await multipleTokenPrices(addresses);
+      for (const [addr, v] of Object.entries(batch || {})) {
+        if (v?.value) prefetched.set(addr, { value: v.value, updateUnixTime: v.updateUnixTime });
+      }
+      console.log(`[refresh-prices] multi_price batched ${prefetched.size}/${addresses.length} tokens`);
+    } catch (e: any) {
+      console.log(`[refresh-prices] multi_price failed (will fall back per-token): ${e?.message?.slice(0, 120)}`);
+    }
+  }
+
   for (const s of signals || []) {
-    const priceResult = await getCurrentPrice(s.token_address);
+    const priceResult = await getCurrentPrice(s.token_address, prefetched);
     if (!priceResult) {
       priceFetchFailed.push({ id: s.id, symbol: s.token_symbol });
       continue;
