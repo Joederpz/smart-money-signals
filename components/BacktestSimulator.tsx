@@ -22,6 +22,16 @@ export function BacktestSimulator({ signals }: { signals: SimSig[] }) {
   const [stopLoss, setStopLoss] = useState(20);
   const [size, setSize] = useState(100);
 
+  // TP slider max scales with actual data. Hard-cap at 2000 hid every
+  // moonshot (e.g. $ALIEN BOY peaked +29,118% — unreachable on a 2k slider).
+  // Now: round bestPeak UP to nearest 1000 (so slider tops just past actual max).
+  // Step stays at 10 so the default value=50 keeps lining up on the grid and
+  // fine control is preserved at the low end (where most TP decisions live).
+  const tpMax = useMemo(() => {
+    const m = Math.max(...signals.map((s) => s.pnl || 0), 100);
+    return Math.max(2000, Math.ceil(m / 1000) * 1000);
+  }, [signals]);
+
   const result = useMemo(() => {
     const filtered = signals.filter(
       (s) => s.score >= minScore && s.buyers >= minBuyers && (s.kind === "buy" || s.kind === "stealth" || !s.kind)
@@ -107,17 +117,34 @@ export function BacktestSimulator({ signals }: { signals: SimSig[] }) {
         </div>
         <div>
           <label className="text-[10px] uppercase tracking-wider text-green">
-            Take profit: <span className="font-mono">+{takeProfit}%</span>
+            Take profit: <span className="font-mono">+{takeProfit.toLocaleString()}%</span>
+            <span className="ml-2 text-muted">max +{tpMax.toLocaleString()}%</span>
           </label>
           <input
             type="range"
             min="10"
-            max="2000"
+            max={tpMax}
             step="10"
             value={takeProfit}
             onChange={(e) => setTakeProfit(Number(e.target.value))}
             className="mt-1 w-full accent-green"
           />
+          {/* Quick-jump presets for the common TP targets — keeps fine control
+              available on the slider while making big values reachable in 1 click. */}
+          <div className="mt-1 flex flex-wrap gap-1 text-[10px]">
+            {[50, 100, 200, 500, 1000, 2000, 5000, 10000, tpMax].filter((v, i, arr) => v <= tpMax && arr.indexOf(v) === i).map((v) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => setTakeProfit(v)}
+                className={`rounded px-1.5 py-0.5 font-mono transition ${
+                  takeProfit === v ? "bg-green/30 text-green" : "bg-panel2 text-muted hover:text-green"
+                }`}
+              >
+                +{v >= 1000 ? `${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k` : v}%
+              </button>
+            ))}
+          </div>
         </div>
         <div>
           <label className="text-[10px] uppercase tracking-wider text-red">
