@@ -443,7 +443,10 @@ export default async function TrackRecordPage({
           What % of {withPeak.length} signals reached each return threshold at peak.
           Earlier exits are more likely to fill — peak is the upper bound.
         </p>
-        <div className="grid grid-cols-4 gap-2 md:grid-cols-8">
+        {/* 10 cols on md+ keeps the table to 2 rows even after the dynamic
+            top-end buckets (15k/20k/25k) extend the bucket count to 19.
+            Mobile stays 4 cols for legibility — accepts more rows on small screens. */}
+        <div className="grid grid-cols-4 gap-2 md:grid-cols-10">
           {tpTable.map(({ tp, reached, pct }) => (
             <div
               key={tp}
