@@ -57,13 +57,37 @@ export async function GET(req: NextRequest) {
   const snaps: Record<string, any> = (existing?.value as any) || {};
   const before = Object.keys(snaps).length;
 
-  // 1. Pull recent pump.fun program transactions via Helius enhanced API
+  // 1. Pull recent pump.fun program transactions via Helius enhanced API.
+  // Soft-fail on rate-limit / monthly-cap so the cron stays healthy (returns
+  // 200 + skipped:true) instead of dying with 500 and starving the heartbeat.
+  // Existing snapshot pool keeps stealth/bleed detectors fed.
   let txs: any[] = [];
   try {
     const enhUrl = `https://api.helius.xyz/v0/addresses/${PUMP_FUN_PROGRAM}/transactions?api-key=${heliusKey}&limit=100`;
     const r = await fetch(enhUrl);
     if (!r.ok) {
       const err = await r.text();
+      // 429 = rate limited (per-minute or monthly-cap). Both recover on their
+      // own; no point hard-failing and spamming logs with 500s every 10 min.
+      if (r.status === 429 || err.includes("max usage reached") || err.includes("Too many requests")) {
+        // Still write the heartbeat so dashboard knows we tried.
+        await sb.from("app_state").upsert({
+          key: "last_pump_scan",
+          value: {
+            at: new Date().toISOString(),
+            skipped: true,
+            reason: "helius_rate_limit_or_monthly_cap",
+            pool_size: 0 // unknown without reading; fine for skipped run
+          }
+        });
+        return NextResponse.json({
+          ok: true,
+          skipped: true,
+          reason: "helius_rate_limit_or_monthly_cap",
+          detail: err.slice(0, 120),
+          note: "Non-blocking: existing snapshot pool keeps stealth/bleed detection running."
+        });
+      }
       return NextResponse.json({ error: `helius enhanced ${r.status}`, detail: err.slice(0, 200) }, { status: 500 });
     }
     txs = await r.json();

@@ -57,17 +57,20 @@ export async function GET(req: NextRequest) {
       if (!page?.length || page.length < pageSize) break;
     }
   } catch (e: any) {
-    // Soft-fail on CU exhaustion: this is a non-critical pool-growth cron.
-    // Returning 500 fills Hetzner cron logs with errors and flags the
-    // system-check dashboard red. Return 200 with a skipped flag so the
-    // schedule keeps running and self-heals when Birdeye CU resets.
-    const isCuExhausted = String(e?.message || "").includes("Compute units usage limit exceeded");
-    if (isCuExhausted) {
+    // Soft-fail on rate-limit / CU exhaustion. Birdeye returns:
+    //   "Compute units usage limit exceeded"  → monthly cap on this key
+    //   "Too many requests" (HTTP 429)        → per-minute throttle
+    // Both recover on their own. Returning 500 fills logs and flags
+    // dashboard red. Return 200 + skipped so cron keeps cycling.
+    const msg = String(e?.message || "");
+    const isCuExhausted = msg.includes("Compute units usage limit exceeded");
+    const isRateLimited = msg.includes("429") || msg.includes("Too many requests");
+    if (isCuExhausted || isRateLimited) {
       return NextResponse.json({
         ok: true,
         skipped: true,
-        reason: "birdeye_cu_exhausted",
-        note: "Non-blocking: trending pool growth paused until CU resets. Existing snapshots and signal flow are unaffected."
+        reason: isCuExhausted ? "birdeye_cu_exhausted" : "birdeye_rate_limited",
+        note: "Non-blocking: trending pool growth paused. Existing snapshots and signal flow are unaffected."
       });
     }
     return NextResponse.json({ ok: false, error: "trending fetch failed", detail: e?.message }, { status: 500 });
