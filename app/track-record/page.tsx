@@ -206,15 +206,16 @@ export default async function TrackRecordPage({
   // Dynamic top buckets so the table actually shows the best calls. $ALIEN BOY
   // hit +29,118% and $ALPHA +10,602% — capping at 10000 hid both behind a
   // single "+10000%" card and the user couldn't see how far past the limit
-  // they went. Now: base buckets up to 10000, then auto-extended in
-  // 5000-step increments up to ceil(bestPeak / 5000) * 5000 so the topmost
-  // card always reflects something at-or-near the actual peak.
+  // they went. Base 16 buckets + dynamic extension at 5000-step increments
+  // using CEIL so the topmost bucket sits just past the max — "0 reached" on
+  // that card is informative ("nobody hit +30k yet") and the count completes
+  // a clean 2-row layout on a 10-col grid.
   const baseThresholds = [10, 20, 30, 50, 75, 100, 150, 200, 300, 500, 750, 1000, 1500, 2000, 5000, 10000];
   const extraThresholds: number[] = [];
   if (bestPeak != null && bestPeak > 10000) {
-    // Round bestPeak DOWN to nearest 5000 (so the top card is always >0 reached).
-    // e.g. 29118 → 25000, 10602 → 10000 (no extra), 15500 → 15000.
-    const topBucket = Math.floor(bestPeak / 5000) * 5000;
+    // Round bestPeak UP to nearest 5000 so we always have one ceiling bucket
+    // past the actual max. e.g. 29118 → 30000, 10602 → 15000, 15000 → 15000.
+    const topBucket = Math.ceil(bestPeak / 5000) * 5000;
     for (let v = 15000; v <= topBucket; v += 5000) extraThresholds.push(v);
   }
   const thresholds = [...baseThresholds, ...extraThresholds];
