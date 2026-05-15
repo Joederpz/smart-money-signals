@@ -145,6 +145,24 @@ export async function GET(req: NextRequest) {
       continue;
     }
     const currentPrice = priceResult.value;
+
+    // SANITY GUARD: reject prices that imply a >1000× move from price_at_signal.
+    // Real memecoin pumps can be 100× (and our biggest is $ALIEN BOY at ~291×).
+    // Anything beyond 1000× is mathematically a unit error, dead-pool wash trade,
+    // or decimal-mismatch garbage from a corner-case DEX pair. Skipping the
+    // update preserves the last valid price.
+    // BUG FIX 2026-05-14: $SLOPDOME signal #604 got peak_pct = 1,021,219,196%
+    // because a DEX pool returned price = $4966 vs entry $0.0004863 (10M× spike).
+    // Average peak return on the homepage was reading +3,404,296%.
+    if (s.price_at_signal && s.price_at_signal > 0) {
+      const ratio = currentPrice / s.price_at_signal;
+      if (ratio > 1000 || ratio < 0.000001) {
+        priceFetchFailed.push({ id: s.id, symbol: s.token_symbol });
+        console.log(`[refresh-prices] reject implausible price for ${s.token_symbol || s.id}: ${ratio.toExponential(2)}× move (entry $${s.price_at_signal} → fetched $${currentPrice})`);
+        continue;
+      }
+    }
+
     sourceCounts[priceResult.source] = (sourceCounts[priceResult.source] || 0) + 1;
 
     const priceAtSignal = s.price_at_signal ?? currentPrice;
