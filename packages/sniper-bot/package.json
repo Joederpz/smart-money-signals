@@ -1,0 +1,51 @@
+{
+  "name": "@smartmoney/sniper-bot",
+  "version": "0.1.0",
+  "description": "Reference sniper bot that copies Smart Money Signals with disciplined TP/SL exits. Simulation mode by default.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "sms-sniper": "./dist/index.js"
+  },
+  "main": "./dist/index.js",
+  "files": ["dist", "README.md", ".env.example", "LICENSE"],
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --target node20 --clean",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "solana",
+    "memecoin",
+    "smart-money",
+    "sniper-bot",
+    "copy-trade",
+    "birdeye",
+    "jupiter"
+  ],
+  "homepage": "https://smart-money-sol.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Joederpz/smart-money-signals",
+    "directory": "packages/sniper-bot"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@smartmoney/sdk": "^0.1.0"
+  },
+  "optionalDependencies": {
+    "@solana/web3.js": "^1.95.0"
+  },
+  "devDependencies": {
+    "tsup": "^8.0.0",
+    "tsx": "^4.7.0",
+    "typescript": "^5.0.0",
+    "@types/node": "^20.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
