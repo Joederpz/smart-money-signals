@@ -45,7 +45,12 @@ const cfg = {
   walletSecret: process.env.WALLET_SECRET_KEY ?? "",
   rpcUrl: process.env.SOLANA_RPC_URL ?? "https://api.mainnet-beta.solana.com",
   dataDir: process.env.DATA_DIR ?? "./data",
-  apiUrl: process.env.SMS_API_URL ?? "https://smart-money-sol.vercel.app"
+  apiUrl: process.env.SMS_API_URL ?? "https://smart-money-sol.vercel.app",
+  // Optional: your own dedicated Birdeye key for the bot's price polling.
+  // When set, Birdeye is tried first; DexScreener stays as fallback. Recommended
+  // for live mode — DexScreener can return stale or null prices, especially
+  // on pump.fun pre-graduation tokens.
+  birdeyeApiKey: process.env.BIRDEYE_API_KEY ?? ""
 };
 
 if (cfg.live && cfg.strategy === "both") {
@@ -90,9 +95,32 @@ async function savePositions(): Promise<void> {
   await fs.writeFile(positionsFile, JSON.stringify(positions, null, 2)).catch(() => {});
 }
 
-// ─── price (DexScreener — free, no key, liquidity-filtered) ──────────────────
+// ─── price ───────────────────────────────────────────────────────────────────
+// Birdeye is primary when BIRDEYE_API_KEY is set (more reliable for pump.fun
+// pre-graduation tokens). DexScreener is fallback when Birdeye fails/null/no
+// key. Both apply a liquidity floor so dead pools don't poison prices.
 
-async function fetchPrice(tokenAddress: string): Promise<number | null> {
+async function fetchPriceBirdeye(tokenAddress: string): Promise<number | null> {
+  if (!cfg.birdeyeApiKey) return null;
+  try {
+    const r = await fetch(`https://public-api.birdeye.so/defi/price?address=${tokenAddress}`, {
+      headers: { "x-api-key": cfg.birdeyeApiKey, "x-chain": "solana" }
+    });
+    if (!r.ok) return null;
+    const j = (await r.json()) as { success?: boolean; data?: { value?: number; updateUnixTime?: number } };
+    if (!j.success) return null;
+    const v = j.data?.value;
+    if (!v || v <= 0) return null;
+    // Treat anything older than 30 min as stale — fall through to DexScreener
+    const ageSeconds = Date.now() / 1000 - (j.data?.updateUnixTime || 0);
+    if (ageSeconds > 1800) return null;
+    return v;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchPriceDexScreener(tokenAddress: string): Promise<number | null> {
   try {
     const r = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${tokenAddress}`);
     if (!r.ok) return null;
@@ -104,6 +132,12 @@ async function fetchPrice(tokenAddress: string): Promise<number | null> {
   } catch {
     return null;
   }
+}
+
+async function fetchPrice(tokenAddress: string): Promise<number | null> {
+  const fromBirdeye = await fetchPriceBirdeye(tokenAddress);
+  if (fromBirdeye != null) return fromBirdeye;
+  return fetchPriceDexScreener(tokenAddress);
 }
 
 // ─── exit decision per strategy ──────────────────────────────────────────────
@@ -314,6 +348,9 @@ async function main(): Promise<void> {
   console.log("  https://smart-money-sol.vercel.app\n");
   log.info(
     `config: strategy=${cfg.strategy}  TP +${cfg.tpPct}%  SL -${cfg.slPct}%  trail ${cfg.trailPct}% after +${cfg.tpTrailAfter}%  hold ${cfg.maxHoldMin}m  stake $${cfg.stakeUsd}  minScore ${cfg.minScore}  kinds [${cfg.copyKinds.join(",")}]  poll ${cfg.pollIntervalSec}s`
+  );
+  log.info(
+    `price source: ${cfg.birdeyeApiKey ? "Birdeye (primary) + DexScreener (fallback)" : "DexScreener only — set BIRDEYE_API_KEY for better accuracy"}`
   );
 
   await initAudit(cfg.dataDir);
