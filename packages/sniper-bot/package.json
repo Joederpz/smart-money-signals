@@ -13,6 +13,7 @@
     "build": "tsup src/index.ts --format esm --target node20 --clean",
     "start": "node dist/index.js",
     "dev": "tsx src/index.ts",
+    "status": "tsx src/status.ts",
     "prepublishOnly": "npm run build"
   },
   "keywords": [
@@ -34,7 +35,8 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@smartmoney/sdk": "^0.1.0"
+    "@smartmoney/sdk": "^0.1.0",
+    "dotenv": "^16.4.0"
   },
   "optionalDependencies": {
     "@solana/web3.js": "^1.95.0"

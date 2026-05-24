@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import "dotenv/config";
 /**
  * @smartmoney/sniper-bot — copies Smart Money Signals with disciplined exits.
  *

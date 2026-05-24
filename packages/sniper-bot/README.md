@@ -23,6 +23,9 @@ This is the *exact* strategy the `/track-record` page is reporting receipts on. 
 npm install -g @smartmoney/sniper-bot   # or: git clone the repo and use locally
 cp .env.example .env                     # edit if you want to tune anything
 sms-sniper                               # starts in simulation mode
+
+# in another shell, at any time:
+npm run status                           # one-shot dashboard of open positions + P&L
 ```
 
 You'll see live log lines like:

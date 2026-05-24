@@ -12,6 +12,8 @@ declare module "bs58" {
   export default bs58;
 }
 
+declare module "dotenv/config" {}
+
 // @smartmoney/sdk is a workspace sibling — resolved at install time via the
 // `dependencies` declaration in package.json. This shim keeps TS happy when
 // typechecking inside the monorepo before the SDK is built/linked.
