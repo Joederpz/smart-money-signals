@@ -48,6 +48,12 @@ export function formatDiscordEmbed(s: {
 }
 
 export async function discordBroadcast(payload: any): Promise<number> {
+  // KILL SWITCH: when BROADCASTS_PAUSED=true, Discord fan-out is suppressed.
+  // Symmetric to the tgBroadcast pause. Reverse by clearing the env var.
+  if (process.env.BROADCASTS_PAUSED === "true") {
+    console.log("[discordBroadcast] skipped — BROADCASTS_PAUSED=true");
+    return 0;
+  }
   // BUG FIX 2026-05-13: was using publicClient, but discord_hooks has RLS
   // enabled with no public-read policy — anon reads returned zero rows even
   // when webhooks WERE registered. adminClient bypasses RLS (server-side

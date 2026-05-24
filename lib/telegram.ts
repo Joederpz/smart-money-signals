@@ -70,6 +70,13 @@ export async function tgBroadcast(
   payload: string | TgPayload,
   opts: { score?: number } = {}
 ): Promise<number> {
+  // KILL SWITCH: when BROADCASTS_PAUSED=true, public fan-out is suppressed.
+  // Admin alerts via tgSend(adminChatId) are unaffected (they bypass this fn).
+  // Reverse by removing the env var or setting it to anything other than "true".
+  if (process.env.BROADCASTS_PAUSED === "true") {
+    console.log("[tgBroadcast] skipped — BROADCASTS_PAUSED=true (admin-only mode)");
+    return 0;
+  }
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) return 0;
 

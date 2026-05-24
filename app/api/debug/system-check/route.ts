@@ -209,6 +209,20 @@ export async function GET(req: NextRequest) {
       ];
     })(),
 
+    // 7a. BROADCASTS_PAUSED kill-switch state (admin-only mode indicator)
+    (async (): Promise<Check[]> => {
+      const paused = process.env.BROADCASTS_PAUSED === "true";
+      return [
+        {
+          name: "Public broadcast paths",
+          status: paused ? "warn" : "ok",
+          detail: paused
+            ? "🔇 PAUSED — DM subs, channel, Discord, X auto-post all suppressed. Admin alerts + manual /api/debug/post-tweet still fire. Unset BROADCASTS_PAUSED to resume."
+            : "Live — DM subs + channel + Discord + X auto-post all fanning out normally"
+        }
+      ];
+    })(),
+
     // 7. Telegram integration — TELEGRAM_BOT_TOKEN env + subscriptions table (wallet='*')
     (async (): Promise<Check[]> => {
       const tokenOk = !!process.env.TELEGRAM_BOT_TOKEN;

@@ -56,7 +56,9 @@ async function handle(req: NextRequest) {
     return NextResponse.json({ ok: true, dry: true, length: text.length, text, reply_to: replyTo });
   }
 
-  const result = await xPost(text, replyTo ? { replyToId: replyTo } : undefined);
+  // bypassPause=true so admin-triggered manual posts still fire even when
+  // BROADCASTS_PAUSED=true is gating the auto fan-out.
+  const result = await xPost(text, { ...(replyTo ? { replyToId: replyTo } : {}), bypassPause: true });
   return NextResponse.json({
     ok: result.ok,
     id: result.id,

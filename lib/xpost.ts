@@ -68,8 +68,16 @@ async function refreshTokens(refresh_token: string): Promise<TokenPair | null> {
 
 export async function xPost(
   text: string,
-  opts: { replyToId?: string } = {}
+  opts: { replyToId?: string; bypassPause?: boolean } = {}
 ): Promise<{ ok: boolean; skipped?: boolean; id?: string; error?: string }> {
+  // KILL SWITCH: when BROADCASTS_PAUSED=true, X auto-posts are suppressed
+  // UNLESS the caller explicitly passes bypassPause=true. Admin-triggered
+  // manual posts via /api/debug/post-tweet set bypassPause so we can still
+  // fire launch tweets / ad-hoc announcements while the auto fan-out is off.
+  if (process.env.BROADCASTS_PAUSED === "true" && !opts.bypassPause) {
+    console.log("[xPost] skipped — BROADCASTS_PAUSED=true (no bypass)");
+    return { ok: true, skipped: true };
+  }
   let tokens = await getStoredTokens();
   if (!tokens) return { ok: false, skipped: true };
 
