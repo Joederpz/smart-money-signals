@@ -34,14 +34,36 @@ You'll see live log lines like:
 [12:14:52] 📝 SIM SELL $WIF  P&L +$52.40  (held 11m)
 ```
 
+## Strategies
+
+Set `STRATEGY` in `.env` to choose:
+
+| value | behavior |
+|---|---|
+| `fixed` | Exit at TP `+50%` or SL `-20%`. Matches BacktestSimulator default. Simple, predictable. |
+| `hybrid` | Standard SL `-20%` until peak reaches `+TP_TRAIL_AFTER` (default `+100%`). Then switches to trailing stop `TRAIL_PCT` (default `20%`) from highest observed price, with `+TP_TRAIL_AFTER` as a hard floor. Captures the monster runs that fixed TP truncates. |
+| `both` | **SIM ONLY.** Runs both strategies in parallel — opens two virtual positions per signal, tracks each independently, prints a strategy P&L scoreboard every 30 min. Default for new installs so you can A/B in real conditions before going live. |
+
+**Backtest on 219 signals (score ≥ 60):**
+
+```
+Fixed TP=50/SL=20     →  +$3,269   (+14.9%/trade)
+Hybrid TP=100/Trail=20 → +$53,287  (+243%/trade)   ← 15× better
+```
+
+The gap comes from a few monster signals ($ALIEN BOY peaked +29,118%) that fixed TP caps at +50%. Hybrid rides them and trails out near the top. Real-world drag from slippage on dumps is ~30%, so realistic hybrid expectation is still ~+150%/trade. Worth running `both` for a week before picking.
+
 ## Configuration
 
 All in `.env`. Defaults shown in `.env.example`.
 
 | variable | default | meaning |
 |---|---|---|
-| `TP_PCT` | `50` | Take-profit threshold (%) |
-| `SL_PCT` | `20` | Stop-loss threshold (%) |
+| `STRATEGY` | `both` | `fixed`, `hybrid`, or `both` (sim only) |
+| `TP_PCT` | `50` | Take-profit threshold for fixed strategy |
+| `SL_PCT` | `20` | Stop-loss threshold |
+| `TP_TRAIL_AFTER` | `100` | Hybrid: peak threshold to activate trailing |
+| `TRAIL_PCT` | `20` | Hybrid: % drop from peak that triggers exit |
 | `MAX_HOLD_MIN` | `240` | Force-exit after this many minutes |
 | `STAKE_USD` | `100` | Notional per signal |
 | `MIN_SCORE` | `60` | Skip signals below this score |

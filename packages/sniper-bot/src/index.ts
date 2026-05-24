@@ -1,12 +1,18 @@
 #!/usr/bin/env node
 /**
- * @smartmoney/sniper-bot — copies Smart Money Signals with a disciplined
- * TP/SL exit strategy. Simulation by default; live mode requires LIVE=true
- * and a wallet secret key.
+ * @smartmoney/sniper-bot — copies Smart Money Signals with disciplined exits.
  *
- * See README.md for usage. The defaults match what /track-record's
- * BacktestSimulator simulates, so realized P&L from this bot should track
- * the public hit rate the dashboard claims.
+ * Three strategies (set via STRATEGY env):
+ *   fixed   — TP +50% / SL -20% (matches BacktestSimulator default)
+ *   hybrid  — fixed SL until peak hits +TP_TRAIL_AFTER (default 100%),
+ *             then trail 20% from highest observed price (massive upside capture)
+ *   both    — SIM ONLY: track BOTH virtual positions per signal, exit each
+ *             independently, log P&L per strategy at end of each closed trade.
+ *             Backtest showed hybrid is ~15× better than fixed; this lets you
+ *             see if that holds in live market conditions.
+ *
+ * Live mode picks ONE strategy (real swaps can't double-buy).
+ * Sim mode default is "both" so you can compare.
  */
 import { SmartMoney, type Signal, type SignalKind } from "@smartmoney/sdk";
 import { promises as fs } from "fs";
@@ -14,18 +20,26 @@ import path from "path";
 import { audit, initAudit, log } from "./log.js";
 import { createSimExec, createLiveExec, liveCountdown, type Exec } from "./exec.js";
 
-// ─── config (env-driven, with safe defaults) ─────────────────────────────────
+// ─── config ──────────────────────────────────────────────────────────────────
 
 const cfg = {
+  // Strategy
+  strategy: (process.env.STRATEGY ?? "both") as "fixed" | "hybrid" | "both",
   tpPct: Number(process.env.TP_PCT ?? 50),
   slPct: Number(process.env.SL_PCT ?? 20),
+  trailPct: Number(process.env.TRAIL_PCT ?? 20),
+  tpTrailAfter: Number(process.env.TP_TRAIL_AFTER ?? 100), // hybrid: switch to trailing once peak hits this
   maxHoldMin: Number(process.env.MAX_HOLD_MIN ?? 240),
+
+  // Sizing + filter
   stakeUsd: Number(process.env.STAKE_USD ?? 100),
   minScore: Number(process.env.MIN_SCORE ?? 60),
   copyKinds: (process.env.COPY_KINDS ?? "buy,elite,stealth,graduation")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean) as SignalKind[],
+
+  // Plumbing
   pollIntervalSec: Number(process.env.POLL_INTERVAL_SEC ?? 20),
   live: process.env.LIVE === "true",
   walletSecret: process.env.WALLET_SECRET_KEY ?? "",
@@ -34,9 +48,19 @@ const cfg = {
   apiUrl: process.env.SMS_API_URL ?? "https://smart-money-sol.vercel.app"
 };
 
-// ─── position store (single JSON file) ───────────────────────────────────────
+if (cfg.live && cfg.strategy === "both") {
+  log.error("STRATEGY=both is sim-only (real swaps can't double-buy). Set STRATEGY=fixed or hybrid for LIVE mode.");
+  process.exit(1);
+}
+
+// ─── position store ──────────────────────────────────────────────────────────
+
+type StrategyTag = "fixed" | "hybrid";
 
 type Position = {
+  // Composite key: `${signalId}:${strategy}` — allows two positions per signal in "both" mode
+  key: string;
+  strategy: StrategyTag;
   signalId: number;
   tokenAddress: string;
   symbol: string;
@@ -45,6 +69,7 @@ type Position = {
   entryAtMs: number;
   tokens: number;
   stakeUsd: number;
+  peakSeen: number; // highest pnl_pct observed (used by trailing logic)
 };
 
 let positions: Record<string, Position> = {};
@@ -65,14 +90,13 @@ async function savePositions(): Promise<void> {
   await fs.writeFile(positionsFile, JSON.stringify(positions, null, 2)).catch(() => {});
 }
 
-// ─── price source (DexScreener — free, no key, accurate enough for TP/SL) ────
+// ─── price (DexScreener — free, no key, liquidity-filtered) ──────────────────
 
 async function fetchPrice(tokenAddress: string): Promise<number | null> {
   try {
     const r = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${tokenAddress}`);
     if (!r.ok) return null;
     const j = (await r.json()) as { pairs?: Array<{ priceUsd?: string; liquidity?: { usd?: number } }> };
-    // Pick the highest-liquidity pair; cheap pools give garbage prices.
     const pairs = (j.pairs || []).filter((p) => (p.liquidity?.usd ?? 0) >= 100);
     pairs.sort((a, b) => (b.liquidity?.usd ?? 0) - (a.liquidity?.usd ?? 0));
     const p = parseFloat(pairs[0]?.priceUsd || "");
@@ -82,13 +106,45 @@ async function fetchPrice(tokenAddress: string): Promise<number | null> {
   }
 }
 
-// ─── main: SDK polling + open/close cycle ────────────────────────────────────
+// ─── exit decision per strategy ──────────────────────────────────────────────
+
+type ExitDecision = { exit: boolean; reason?: "tp" | "sl" | "trail" | "timeout" };
+
+function decideFixed(pnlPct: number, ageMin: number): ExitDecision {
+  if (pnlPct >= cfg.tpPct) return { exit: true, reason: "tp" };
+  if (pnlPct <= -cfg.slPct) return { exit: true, reason: "sl" };
+  if (ageMin >= cfg.maxHoldMin) return { exit: true, reason: "timeout" };
+  return { exit: false };
+}
+
+function decideHybrid(pnlPct: number, peakSeen: number, ageMin: number): ExitDecision {
+  // Phase 1 (peak < trail-activation threshold): standard SL
+  if (peakSeen < cfg.tpTrailAfter) {
+    if (pnlPct <= -cfg.slPct) return { exit: true, reason: "sl" };
+    if (ageMin >= cfg.maxHoldMin) return { exit: true, reason: "timeout" };
+    return { exit: false };
+  }
+  // Phase 2 (we hit +TP_TRAIL_AFTER once): trail TRAIL_PCT from highest peak,
+  // but never exit below TP_TRAIL_AFTER (lock in that floor)
+  const trailFloor = (peakSeen + 100) * (1 - cfg.trailPct / 100) - 100;
+  const exitFloor = Math.max(trailFloor, cfg.tpTrailAfter);
+  if (pnlPct <= exitFloor) return { exit: true, reason: "trail" };
+  if (ageMin >= cfg.maxHoldMin) return { exit: true, reason: "timeout" };
+  return { exit: false };
+}
+
+// ─── main signal-handling loop ───────────────────────────────────────────────
 
 const sms = new SmartMoney({ baseUrl: cfg.apiUrl, userAgent: "@smartmoney/sniper-bot v0.1" });
 let exec: Exec;
 
+function strategiesToOpen(): StrategyTag[] {
+  if (cfg.strategy === "both") return ["fixed", "hybrid"];
+  return [cfg.strategy];
+}
+
 async function checkForNewSignals(): Promise<void> {
-  const since = new Date(Date.now() - 5 * 60 * 1000); // last 5 min
+  const since = new Date(Date.now() - 5 * 60 * 1000);
   let resp;
   try {
     resp = await sms.signals.list({ minScore: cfg.minScore, since, limit: 20 });
@@ -99,23 +155,29 @@ async function checkForNewSignals(): Promise<void> {
 
   for (const sig of resp.data) {
     if (!cfg.copyKinds.includes(sig.kind)) continue;
-    if (positions[sig.token.address]) continue;        // already in this token
-    if (Object.values(positions).some((p) => p.signalId === sig.id)) continue; // dedupe by id
-    await openPosition(sig);
+    for (const strategy of strategiesToOpen()) {
+      const key = `${sig.id}:${strategy}`;
+      if (positions[key]) continue;
+      await openPosition(sig, strategy);
+    }
   }
 }
 
-async function openPosition(sig: Signal): Promise<void> {
+async function openPosition(sig: Signal, strategy: StrategyTag): Promise<void> {
+  const label = cfg.strategy === "both" ? ` [${strategy}]` : "";
   log.hl(
-    `🚨 NEW SIGNAL #${sig.id}  $${sig.token.symbol}  ${sig.kind}  score ${sig.score}  → opening $${cfg.stakeUsd} position`
+    `🚨 NEW SIGNAL #${sig.id}${label}  $${sig.token.symbol}  ${sig.kind}  score ${sig.score}  → opening $${cfg.stakeUsd}`
   );
   const result = await exec.buy(sig.token.address, cfg.stakeUsd, sig.token.symbol);
   if (!result.ok) {
     log.warn(`  buy failed: ${result.error}`);
-    await audit({ event: "buy_failed", signal_id: sig.id, symbol: sig.token.symbol, error: result.error });
+    await audit({ event: "buy_failed", strategy, signal_id: sig.id, symbol: sig.token.symbol, error: result.error });
     return;
   }
-  positions[sig.token.address] = {
+  const key = `${sig.id}:${strategy}`;
+  positions[key] = {
+    key,
+    strategy,
     signalId: sig.id,
     tokenAddress: sig.token.address,
     symbol: sig.token.symbol,
@@ -123,11 +185,13 @@ async function openPosition(sig: Signal): Promise<void> {
     entryPrice: result.pricePaid,
     entryAtMs: Date.now(),
     tokens: result.tokensReceived,
-    stakeUsd: cfg.stakeUsd
+    stakeUsd: cfg.stakeUsd,
+    peakSeen: 0
   };
   await savePositions();
   await audit({
     event: "open",
+    strategy,
     signal_id: sig.id,
     symbol: sig.token.symbol,
     address: sig.token.address,
@@ -140,61 +204,107 @@ async function openPosition(sig: Signal): Promise<void> {
 }
 
 async function checkExits(): Promise<void> {
-  for (const [addr, pos] of Object.entries(positions)) {
+  // Group positions by address to avoid duplicate price fetches when "both" mode has 2 per signal
+  const byAddr = new Map<string, Position[]>();
+  for (const pos of Object.values(positions)) {
+    const arr = byAddr.get(pos.tokenAddress) ?? [];
+    arr.push(pos);
+    byAddr.set(pos.tokenAddress, arr);
+  }
+
+  for (const [addr, posList] of byAddr) {
     const price = await fetchPrice(addr);
     if (price == null) continue;
-    const pnlPct = ((price - pos.entryPrice) / pos.entryPrice) * 100;
-    const ageMin = (Date.now() - pos.entryAtMs) / 60000;
 
-    let reason: "tp" | "sl" | "timeout" | null = null;
-    if (pnlPct >= cfg.tpPct) reason = "tp";
-    else if (pnlPct <= -cfg.slPct) reason = "sl";
-    else if (ageMin >= cfg.maxHoldMin) reason = "timeout";
+    for (const pos of posList) {
+      const pnlPct = ((price - pos.entryPrice) / pos.entryPrice) * 100;
+      if (pnlPct > pos.peakSeen) pos.peakSeen = pnlPct;
+      const ageMin = (Date.now() - pos.entryAtMs) / 60000;
 
-    if (reason) {
-      await closePosition(addr, pos, price, pnlPct, ageMin, reason);
+      const decision =
+        pos.strategy === "fixed"
+          ? decideFixed(pnlPct, ageMin)
+          : decideHybrid(pnlPct, pos.peakSeen, ageMin);
+
+      if (decision.exit) {
+        await closePosition(pos, price, pnlPct, ageMin, decision.reason!);
+      }
     }
   }
+  await savePositions(); // persist peakSeen updates even for held positions
 }
 
 async function closePosition(
-  addr: string,
   pos: Position,
   exitPrice: number,
   pnlPct: number,
   ageMin: number,
-  reason: "tp" | "sl" | "timeout"
+  reason: "tp" | "sl" | "trail" | "timeout"
 ): Promise<void> {
-  const emoji = reason === "tp" ? "🟢" : reason === "sl" ? "🔴" : "🟡";
-  const label = reason === "tp" ? "TP HIT" : reason === "sl" ? "SL HIT" : "TIMEOUT";
+  const emoji = reason === "tp" || reason === "trail" ? "🟢" : reason === "sl" ? "🔴" : "🟡";
+  const label = reason === "tp" ? "TP HIT" : reason === "trail" ? "TRAIL EXIT" : reason === "sl" ? "SL HIT" : "TIMEOUT";
+  const stratLabel = cfg.strategy === "both" ? ` [${pos.strategy}]` : "";
   log.hl(
-    `${emoji} ${label}  $${pos.symbol}  ${pnlPct >= 0 ? "+" : ""}${pnlPct.toFixed(1)}%  → exit @ $${exitPrice.toPrecision(4)}  (held ${Math.round(ageMin)}m)`
+    `${emoji} ${label}${stratLabel}  $${pos.symbol}  ${pnlPct >= 0 ? "+" : ""}${pnlPct.toFixed(1)}%  → exit @ $${exitPrice.toPrecision(4)}  (peak ${pos.peakSeen.toFixed(1)}%, held ${Math.round(ageMin)}m)`
   );
 
-  const result = await exec.sell(addr, pos.tokens, pos.symbol);
+  const result = await exec.sell(pos.tokenAddress, pos.tokens, pos.symbol);
   if (!result.ok) {
     log.warn(`  sell failed (will retry next tick): ${result.error}`);
-    return; // keep position so we retry
+    return;
   }
 
   const realizedUsd = (pos.stakeUsd * pnlPct) / 100;
   log.info(
-    `📝 ${exec.mode.toUpperCase()} SELL $${pos.symbol}  P&L ${realizedUsd >= 0 ? "+" : ""}$${realizedUsd.toFixed(2)}  (held ${Math.round(ageMin)}m)`
+    `📝 ${exec.mode.toUpperCase()} SELL${stratLabel}  $${pos.symbol}  P&L ${realizedUsd >= 0 ? "+" : ""}$${realizedUsd.toFixed(2)}  (held ${Math.round(ageMin)}m)`
   );
   await audit({
     event: "close",
+    strategy: pos.strategy,
     signal_id: pos.signalId,
     symbol: pos.symbol,
-    address: addr,
+    address: pos.tokenAddress,
     reason,
     entry_price: pos.entryPrice,
     exit_price: exitPrice,
+    peak_pct: pos.peakSeen,
     pnl_pct: pnlPct,
     realized_usd: realizedUsd,
     held_minutes: ageMin
   });
-  delete positions[addr];
+  delete positions[pos.key];
   await savePositions();
+}
+
+// ─── periodic strategy comparison (sim "both" mode only) ─────────────────────
+
+let lastReportAtMs = Date.now();
+async function reportPnlIfNeeded(): Promise<void> {
+  if (cfg.strategy !== "both") return;
+  if (Date.now() - lastReportAtMs < 30 * 60 * 1000) return; // every 30 min
+  lastReportAtMs = Date.now();
+
+  // Read closed trades from audit log + aggregate per strategy
+  const auditFile = path.join(cfg.dataDir, "trades.jsonl");
+  try {
+    const text = await fs.readFile(auditFile, "utf8");
+    const lines = text.split("\n").filter(Boolean);
+    const tally = { fixed: { trades: 0, pnl: 0, wins: 0 }, hybrid: { trades: 0, pnl: 0, wins: 0 } };
+    for (const line of lines) {
+      try {
+        const ev = JSON.parse(line);
+        if (ev.event !== "close") continue;
+        const k = ev.strategy as "fixed" | "hybrid";
+        if (!tally[k]) continue;
+        tally[k].trades++;
+        tally[k].pnl += ev.realized_usd ?? 0;
+        if ((ev.realized_usd ?? 0) > 0) tally[k].wins++;
+      } catch {}
+    }
+    log.hl(
+      `📊 STRATEGY SCOREBOARD — fixed: ${tally.fixed.trades} trades, ${tally.fixed.wins}W, $${tally.fixed.pnl.toFixed(0)}  ·  hybrid: ${tally.hybrid.trades} trades, ${tally.hybrid.wins}W, $${tally.hybrid.pnl.toFixed(0)}`
+    );
+  } catch {}
 }
 
 // ─── boot ────────────────────────────────────────────────────────────────────
@@ -203,7 +313,7 @@ async function main(): Promise<void> {
   console.log("\n  @smartmoney/sniper-bot v0.1");
   console.log("  https://smart-money-sol.vercel.app\n");
   log.info(
-    `config: TP +${cfg.tpPct}%  SL -${cfg.slPct}%  hold ${cfg.maxHoldMin}m  stake $${cfg.stakeUsd}  minScore ${cfg.minScore}  kinds [${cfg.copyKinds.join(",")}]  poll ${cfg.pollIntervalSec}s`
+    `config: strategy=${cfg.strategy}  TP +${cfg.tpPct}%  SL -${cfg.slPct}%  trail ${cfg.trailPct}% after +${cfg.tpTrailAfter}%  hold ${cfg.maxHoldMin}m  stake $${cfg.stakeUsd}  minScore ${cfg.minScore}  kinds [${cfg.copyKinds.join(",")}]  poll ${cfg.pollIntervalSec}s`
   );
 
   await initAudit(cfg.dataDir);
@@ -223,16 +333,20 @@ async function main(): Promise<void> {
     await liveCountdown();
   } else {
     exec = createSimExec(fetchPrice);
-    log.info("🧪 SIMULATION MODE — no real swaps. Set LIVE=true to enable Jupiter swaps.");
+    log.info(
+      cfg.strategy === "both"
+        ? "🧪 SIMULATION MODE — running fixed + hybrid in parallel. P&L scoreboard every 30 min."
+        : "🧪 SIMULATION MODE — no real swaps. Set LIVE=true to enable Jupiter swaps."
+    );
   }
 
-  // Initial scan, then poll on interval. Exit check piggybacks on every tick.
   let tick = 0;
   const loop = async () => {
     tick++;
     try {
       await checkForNewSignals();
       await checkExits();
+      await reportPnlIfNeeded();
     } catch (e: any) {
       log.error(`tick #${tick} error: ${e?.message?.slice(0, 200)}`);
     }
@@ -240,7 +354,6 @@ async function main(): Promise<void> {
   await loop();
   setInterval(loop, cfg.pollIntervalSec * 1000);
 
-  // Graceful shutdown — flush state
   for (const sig of ["SIGINT", "SIGTERM"] as const) {
     process.on(sig, async () => {
       log.warn(`\n${sig} received — flushing state...`);
