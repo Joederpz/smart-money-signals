@@ -23,6 +23,7 @@ import { createSimExec, createLiveExec, liveCountdown, type Exec } from "./exec.
 import { loadWallets, type Wallet } from "./wallets.js";
 import { pollBatch, bufferStats } from "./poll.js";
 import { detectSignals as detectLocal, type LocalSignal } from "./detect.js";
+import { sampleAndDetectStealth, stealthStats } from "./stealth.js";
 
 // ─── config ──────────────────────────────────────────────────────────────────
 
@@ -60,7 +61,10 @@ const cfg = {
   // the site's pipeline is dead and you don't want to share the bot's CU.
   standalone: process.env.STANDALONE_MODE === "true",
   walletTopN: Number(process.env.WALLET_TOP_N ?? 100),
-  walletPollBatch: Number(process.env.WALLET_POLL_BATCH ?? 10)
+  walletPollBatch: Number(process.env.WALLET_POLL_BATCH ?? 10),
+  // Stealth detection (standalone-mode only — needs token_overview samples).
+  // STEALTH_SAMPLE_BATCH=0 disables it; lower if hitting 429s on Birdeye.
+  stealthSampleBatch: Number(process.env.STEALTH_SAMPLE_BATCH ?? 5)
 };
 
 if (cfg.live && cfg.strategy === "both") {
@@ -234,8 +238,26 @@ async function checkForNewSignalsStandalone(): Promise<void> {
     lastBufferReportMs = Date.now();
   }
 
-  // 2. Run detection
+  // 2. Run cluster + elite detection on the trade buffer
   const detected = detectLocal();
+
+  // 2b. Sample holder counts for stealth detection (uses extra Birdeye CU)
+  if (cfg.stealthSampleBatch > 0) {
+    try {
+      const stealth = await sampleAndDetectStealth({
+        apiKey: cfg.birdeyeApiKey,
+        batchSize: cfg.stealthSampleBatch
+      });
+      if (stealth.signals.length > 0) {
+        const s = stealthStats();
+        log.info(`🦅 stealth: ${stealth.signals.length} new, ${s.tracked} tokens tracked`);
+        detected.push(...stealth.signals);
+      }
+    } catch (e: any) {
+      log.warn(`stealth sampler error: ${e?.message?.slice(0, 100)}`);
+    }
+  }
+
   for (const sig of detected) {
     if (sig.score < cfg.minScore) continue;
     // Map our local signal to the openPosition() interface (which expects a site Signal)
