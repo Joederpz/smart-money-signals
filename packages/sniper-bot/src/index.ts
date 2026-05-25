@@ -20,6 +20,9 @@ import { promises as fs } from "fs";
 import path from "path";
 import { audit, initAudit, log } from "./log.js";
 import { createSimExec, createLiveExec, liveCountdown, type Exec } from "./exec.js";
+import { loadWallets, type Wallet } from "./wallets.js";
+import { pollBatch, bufferStats } from "./poll.js";
+import { detectSignals as detectLocal, type LocalSignal } from "./detect.js";
 
 // ─── config ──────────────────────────────────────────────────────────────────
 
@@ -51,7 +54,13 @@ const cfg = {
   // When set, Birdeye is tried first; DexScreener stays as fallback. Recommended
   // for live mode — DexScreener can return stale or null prices, especially
   // on pump.fun pre-graduation tokens.
-  birdeyeApiKey: process.env.BIRDEYE_API_KEY ?? ""
+  birdeyeApiKey: process.env.BIRDEYE_API_KEY ?? "",
+  // STANDALONE MODE: bot does its own wallet polling + signal detection using
+  // its Birdeye key. Doesn't depend on the site's signal API. Use this when
+  // the site's pipeline is dead and you don't want to share the bot's CU.
+  standalone: process.env.STANDALONE_MODE === "true",
+  walletTopN: Number(process.env.WALLET_TOP_N ?? 100),
+  walletPollBatch: Number(process.env.WALLET_POLL_BATCH ?? 10)
 };
 
 if (cfg.live && cfg.strategy === "both") {
@@ -172,13 +181,15 @@ function decideHybrid(pnlPct: number, peakSeen: number, ageMin: number): ExitDec
 
 const sms = new SmartMoney({ baseUrl: cfg.apiUrl, userAgent: "@smartmoney/sniper-bot v0.1" });
 let exec: Exec;
+let standaloneWallets: Wallet[] = []; // populated in main() when standalone=true
 
 function strategiesToOpen(): StrategyTag[] {
   if (cfg.strategy === "both") return ["fixed", "hybrid"];
   return [cfg.strategy];
 }
 
-async function checkForNewSignals(): Promise<void> {
+// --- mode A: pull signals from site API (default) ---
+async function checkForNewSignalsViaSDK(): Promise<void> {
   const since = new Date(Date.now() - 5 * 60 * 1000);
   let resp;
   try {
@@ -196,6 +207,67 @@ async function checkForNewSignals(): Promise<void> {
       await openPosition(sig, strategy);
     }
   }
+}
+
+// --- mode B: standalone — bot polls wallets + detects signals itself ---
+let lastBufferReportMs = Date.now();
+async function checkForNewSignalsStandalone(): Promise<void> {
+  if (!cfg.birdeyeApiKey) {
+    log.warn("standalone mode requires BIRDEYE_API_KEY — switching to SDK mode for this tick");
+    return checkForNewSignalsViaSDK();
+  }
+  // 1. Poll a batch of wallets
+  const r = await pollBatch({
+    wallets: standaloneWallets,
+    apiKey: cfg.birdeyeApiKey,
+    batchSize: cfg.walletPollBatch
+  });
+  if (r.errors > 0 || r.newTrades > 0) {
+    log.info(
+      `🛰  poll: ${r.polled} wallets, +${r.newTrades} trades, ${r.errors} errs${r.rateLimited > 0 ? ` (${r.rateLimited} 429s)` : ""}`
+    );
+  }
+  // Periodic buffer status (every 5 min)
+  if (Date.now() - lastBufferReportMs > 5 * 60 * 1000) {
+    const bs = bufferStats();
+    log.info(`📦 buffer: ${bs.size} trades, ${bs.wallets_tracked} wallets ingested so far`);
+    lastBufferReportMs = Date.now();
+  }
+
+  // 2. Run detection
+  const detected = detectLocal();
+  for (const sig of detected) {
+    if (sig.score < cfg.minScore) continue;
+    // Map our local signal to the openPosition() interface (which expects a site Signal)
+    const synthetic: Signal = {
+      id: hashStringToInt(sig.id),
+      token: { symbol: sig.tokenSymbol || sig.tokenAddress.slice(0, 6), name: null, address: sig.tokenAddress },
+      kind: sig.kind as SignalKind,
+      score: sig.score,
+      detected_at: new Date(sig.detectedAtMs).toISOString(),
+      cluster: { buyer_count: sig.buyerCount, combined_volume_usd: sig.combinedVolumeUsd },
+      price: { at_signal: sig.priceAtSignal, now: sig.priceAtSignal },
+      performance: { pnl_now_pct: null, pnl_1h_pct: null, pnl_6h_pct: null, pnl_24h_pct: null, peak_pct: null },
+      meta: { standalone_detected: true, top_buyer_rank: sig.topBuyerRank },
+      url: ""
+    };
+    if (!cfg.copyKinds.includes(synthetic.kind)) continue;
+    for (const strategy of strategiesToOpen()) {
+      const key = `${synthetic.id}:${strategy}`;
+      if (positions[key]) continue;
+      await openPosition(synthetic, strategy);
+    }
+  }
+}
+
+function hashStringToInt(s: string): number {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+  return Math.abs(h);
+}
+
+async function checkForNewSignals(): Promise<void> {
+  return cfg.standalone ? checkForNewSignalsStandalone() : checkForNewSignalsViaSDK();
 }
 
 async function openPosition(sig: Signal, strategy: StrategyTag): Promise<void> {
@@ -353,9 +425,32 @@ async function main(): Promise<void> {
   log.info(
     `price source: ${cfg.birdeyeApiKey ? "Birdeye (primary) + DexScreener (fallback)" : "DexScreener only — set BIRDEYE_API_KEY for better accuracy"}`
   );
+  log.info(
+    cfg.standalone
+      ? `🔄 STANDALONE MODE — polling wallets directly via bot's Birdeye key. Site API unused for signal sourcing.`
+      : `📡 SDK MODE — pulling signals from site API at ${cfg.apiUrl}`
+  );
 
   await initAudit(cfg.dataDir);
   await loadPositions();
+
+  if (cfg.standalone) {
+    if (!cfg.birdeyeApiKey) {
+      log.error("STANDALONE_MODE=true requires BIRDEYE_API_KEY — refusing to start.");
+      process.exit(1);
+    }
+    try {
+      standaloneWallets = await loadWallets({
+        dataDir: cfg.dataDir,
+        apiUrl: cfg.apiUrl,
+        topN: cfg.walletTopN
+      });
+    } catch (e: any) {
+      log.error(`Wallet universe load failed: ${e?.message}`);
+      log.warn("Falling back to SDK mode for this session — fix the site API or grab a cached wallets.json");
+      cfg.standalone = false;
+    }
+  }
 
   if (cfg.live) {
     if (!cfg.walletSecret) {
