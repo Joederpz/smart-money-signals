@@ -9,6 +9,7 @@
 import { promises as fs } from "fs";
 import path from "path";
 import { log } from "./log.js";
+import { fetchWithTimeout } from "./http.js";
 
 export type Wallet = {
   address: string;
@@ -46,7 +47,7 @@ export async function loadWallets(opts: {
   log.info(`🌐 fetching wallet universe from ${opts.apiUrl}/api/wallets ...`);
   let resp: Response;
   try {
-    resp = await fetch(`${opts.apiUrl}/api/wallets?limit=${opts.topN}`);
+    resp = await fetchWithTimeout(`${opts.apiUrl}/api/wallets?limit=${opts.topN}`);
   } catch (e: any) {
     throw new Error(`wallet universe fetch failed: ${e?.message}`);
   }

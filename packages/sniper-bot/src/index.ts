@@ -19,7 +19,8 @@ import { SmartMoney, type Signal, type SignalKind } from "@smartmoney/sdk";
 import { promises as fs } from "fs";
 import path from "path";
 import { audit, initAudit, log } from "./log.js";
-import { createSimExec, createLiveExec, liveCountdown, type Exec } from "./exec.js";
+import { createSimExec, createLiveExec, liveCountdown, type Exec, type PriorityLevel } from "./exec.js";
+import { fetchWithTimeout } from "./http.js";
 import { loadWallets, type Wallet } from "./wallets.js";
 import { pollBatch, bufferStats } from "./poll.js";
 import { detectSignals as detectLocal, type LocalSignal } from "./detect.js";
@@ -64,8 +65,42 @@ const cfg = {
   walletPollBatch: Number(process.env.WALLET_POLL_BATCH ?? 10),
   // Stealth detection (standalone-mode only — needs token_overview samples).
   // STEALTH_SAMPLE_BATCH=0 disables it; lower if hitting 429s on Birdeye.
-  stealthSampleBatch: Number(process.env.STEALTH_SAMPLE_BATCH ?? 5)
+  stealthSampleBatch: Number(process.env.STEALTH_SAMPLE_BATCH ?? 5),
+
+  // Live execution tuning. Slippage is in basis points (100 = 1%).
+  // Memecoins move fast: 1% (the old hard-coded value) made stop-loss sells
+  // fail exactly when they mattered most. Sells now start at SELL_SLIPPAGE_BPS
+  // and double on every failed attempt, up to SELL_SLIPPAGE_MAX_BPS.
+  buySlippageBps: Number(process.env.BUY_SLIPPAGE_BPS ?? 300),
+  sellSlippageBps: Number(process.env.SELL_SLIPPAGE_BPS ?? 500),
+  sellSlippageMaxBps: Number(process.env.SELL_SLIPPAGE_MAX_BPS ?? 2500),
+  priorityLevel: (process.env.PRIORITY_LEVEL ?? "high") as PriorityLevel,
+  priorityMaxLamports: Number(process.env.PRIORITY_MAX_LAMPORTS ?? 1_000_000),
+  // Jupiter API key from portal.jup.ag. Jupiter has deprecated the keyless
+  // lite-api.jup.ag; with a key the bot uses api.jup.ag instead.
+  jupiterApiKey: process.env.JUPITER_API_KEY ?? ""
 };
+
+function validateConfig(): string[] {
+  const problems: string[] = [];
+  const bps = (name: string, v: number) => {
+    if (!Number.isInteger(v) || v < 1 || v > 5000) problems.push(`${name} must be a whole number from 1 to 5000 (got ${v})`);
+  };
+  bps("BUY_SLIPPAGE_BPS", cfg.buySlippageBps);
+  bps("SELL_SLIPPAGE_BPS", cfg.sellSlippageBps);
+  bps("SELL_SLIPPAGE_MAX_BPS", cfg.sellSlippageMaxBps);
+  if (cfg.sellSlippageMaxBps < cfg.sellSlippageBps) problems.push("SELL_SLIPPAGE_MAX_BPS must be at least SELL_SLIPPAGE_BPS");
+  if (!["medium", "high", "veryHigh"].includes(cfg.priorityLevel)) problems.push(`PRIORITY_LEVEL must be medium, high or veryHigh (got ${cfg.priorityLevel})`);
+  if (!Number.isInteger(cfg.priorityMaxLamports) || cfg.priorityMaxLamports < 0) problems.push("PRIORITY_MAX_LAMPORTS must be a whole number ≥ 0");
+  if (!(cfg.pollIntervalSec > 0)) problems.push("POLL_INTERVAL_SEC must be greater than 0");
+  return problems;
+}
+
+const configProblems = validateConfig();
+if (configProblems.length) {
+  for (const p of configProblems) log.error(`config: ${p}`);
+  process.exit(1);
+}
 
 if (cfg.live && cfg.strategy === "both") {
   log.error("STRATEGY=both is sim-only (real swaps can't double-buy). Set STRATEGY=fixed or hybrid for LIVE mode.");
@@ -89,6 +124,13 @@ type Position = {
   tokens: number;
   stakeUsd: number;
   peakSeen: number; // highest pnl_pct observed (used by trailing logic)
+  // Live only: exact raw token amount received and the mint's decimals.
+  // Positions saved by older versions won't have these; sell() then converts
+  // `tokens` using the mint's real decimals.
+  atomicAmount?: string;
+  decimals?: number;
+  // Failed sell attempts so far. Each failure doubles the next sell's slippage.
+  sellAttempts?: number;
 };
 
 let positions: Record<string, Position> = {};
@@ -117,7 +159,7 @@ async function savePositions(): Promise<void> {
 async function fetchPriceBirdeye(tokenAddress: string): Promise<number | null> {
   if (!cfg.birdeyeApiKey) return null;
   try {
-    const r = await fetch(`https://public-api.birdeye.so/defi/price?address=${tokenAddress}`, {
+    const r = await fetchWithTimeout(`https://public-api.birdeye.so/defi/price?address=${tokenAddress}`, {
       headers: { "x-api-key": cfg.birdeyeApiKey, "x-chain": "solana" }
     });
     if (!r.ok) return null;
@@ -136,7 +178,7 @@ async function fetchPriceBirdeye(tokenAddress: string): Promise<number | null> {
 
 async function fetchPriceDexScreener(tokenAddress: string): Promise<number | null> {
   try {
-    const r = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${tokenAddress}`);
+    const r = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/tokens/${tokenAddress}`);
     if (!r.ok) return null;
     const j = (await r.json()) as { pairs?: Array<{ priceUsd?: string; liquidity?: { usd?: number } }> };
     const pairs = (j.pairs || []).filter((p) => (p.liquidity?.usd ?? 0) >= 100);
@@ -183,7 +225,11 @@ function decideHybrid(pnlPct: number, peakSeen: number, ageMin: number): ExitDec
 
 // ─── main signal-handling loop ───────────────────────────────────────────────
 
-const sms = new SmartMoney({ baseUrl: cfg.apiUrl, userAgent: "@smartmoney/sniper-bot v0.1" });
+const sms = new SmartMoney({
+  baseUrl: cfg.apiUrl,
+  userAgent: "@smartmoney/sniper-bot v0.1",
+  fetch: fetchWithTimeout as typeof fetch
+});
 let exec: Exec;
 let standaloneWallets: Wallet[] = []; // populated in main() when standalone=true
 
@@ -315,7 +361,10 @@ async function openPosition(sig: Signal, strategy: StrategyTag): Promise<void> {
     entryAtMs: Date.now(),
     tokens: result.tokensReceived,
     stakeUsd: cfg.stakeUsd,
-    peakSeen: 0
+    peakSeen: 0,
+    atomicAmount: result.atomicAmount,
+    decimals: result.decimals,
+    sellAttempts: 0
   };
   await savePositions();
   await audit({
@@ -328,6 +377,10 @@ async function openPosition(sig: Signal, strategy: StrategyTag): Promise<void> {
     score: sig.score,
     entry_price: result.pricePaid,
     tokens: result.tokensReceived,
+    atomic_amount: result.atomicAmount,
+    decimals: result.decimals,
+    tx: result.txSig,
+    note: result.note,
     stake_usd: cfg.stakeUsd
   });
 }
@@ -377,9 +430,29 @@ async function closePosition(
     `${emoji} ${label}${stratLabel}  $${pos.symbol}  ${pnlPct >= 0 ? "+" : ""}${pnlPct.toFixed(1)}%  → exit @ $${exitPrice.toPrecision(4)}  (peak ${pos.peakSeen.toFixed(1)}%, held ${Math.round(ageMin)}m)`
   );
 
-  const result = await exec.sell(pos.tokenAddress, pos.tokens, pos.symbol);
+  // Escalating slippage: start at SELL_SLIPPAGE_BPS and double on each failed
+  // attempt, capped at SELL_SLIPPAGE_MAX_BPS. A stop-loss that can't fill
+  // because slippage is too tight is worse than one that fills a bit lower.
+  const attempts = pos.sellAttempts ?? 0;
+  const slippageBps = Math.min(cfg.sellSlippageBps * 2 ** attempts, cfg.sellSlippageMaxBps);
+  const result = await exec.sell(pos.tokenAddress, pos.tokens, pos.symbol, {
+    atomicAmount: pos.atomicAmount,
+    slippageBps
+  });
   if (!result.ok) {
-    log.warn(`  sell failed (will retry next tick): ${result.error}`);
+    pos.sellAttempts = attempts + 1;
+    const nextBps = Math.min(cfg.sellSlippageBps * 2 ** pos.sellAttempts, cfg.sellSlippageMaxBps);
+    log.warn(`  sell failed (attempt ${pos.sellAttempts}, will retry next tick at ${nextBps} bps): ${result.error}`);
+    await audit({
+      event: "sell_failed",
+      strategy: pos.strategy,
+      signal_id: pos.signalId,
+      symbol: pos.symbol,
+      attempt: pos.sellAttempts,
+      slippage_bps: slippageBps,
+      error: result.error
+    });
+    await savePositions();
     return;
   }
 
@@ -399,7 +472,11 @@ async function closePosition(
     peak_pct: pos.peakSeen,
     pnl_pct: pnlPct,
     realized_usd: realizedUsd,
-    held_minutes: ageMin
+    held_minutes: ageMin,
+    sell_attempts: attempts + 1,
+    slippage_bps: exec.mode === "live" ? slippageBps : undefined,
+    tx: result.txSig,
+    note: result.note
   });
   delete positions[pos.key];
   await savePositions();
@@ -480,7 +557,16 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     try {
-      exec = await createLiveExec(cfg.walletSecret, cfg.rpcUrl);
+      if (!cfg.jupiterApiKey) {
+        log.warn("⚠️  JUPITER_API_KEY is not set. Jupiter has deprecated the keyless lite API this falls back to; swaps may stop working. Get a free key at portal.jup.ag.");
+      }
+      exec = await createLiveExec(cfg.walletSecret, cfg.rpcUrl, {
+        buySlippageBps: cfg.buySlippageBps,
+        sellSlippageBps: cfg.sellSlippageBps,
+        priorityLevel: cfg.priorityLevel,
+        priorityMaxLamports: cfg.priorityMaxLamports,
+        jupiterApiKey: cfg.jupiterApiKey
+      });
     } catch (e: any) {
       log.error(`Live mode init failed: ${e?.message}`);
       process.exit(1);
@@ -495,9 +581,17 @@ async function main(): Promise<void> {
     );
   }
 
+  // Ticks run one after another, never on top of each other. The old
+  // setInterval loop started a new tick every POLL_INTERVAL_SEC even if the last
+  // one was still waiting on a swap, which could buy or sell the same token twice.
   let tick = 0;
+  let stopping = false;
+  let currentTick: Promise<void> | null = null;
+  let nextTimer: NodeJS.Timeout | null = null;
+
   const loop = async () => {
     tick++;
+    const startedAt = Date.now();
     try {
       await checkForNewSignals();
       await checkExits();
@@ -505,17 +599,45 @@ async function main(): Promise<void> {
     } catch (e: any) {
       log.error(`tick #${tick} error: ${e?.message?.slice(0, 200)}`);
     }
+    const tookSec = (Date.now() - startedAt) / 1000;
+    if (tookSec > cfg.pollIntervalSec && !stopping) {
+      log.warn(`tick #${tick} took ${tookSec.toFixed(1)}s (longer than POLL_INTERVAL_SEC=${cfg.pollIntervalSec}); next tick starts right after`);
+    }
   };
-  await loop();
-  setInterval(loop, cfg.pollIntervalSec * 1000);
 
+  const runTick = async (): Promise<void> => {
+    if (stopping) return;
+    const startedAt = Date.now();
+    currentTick = loop();
+    await currentTick;
+    currentTick = null;
+    if (stopping) return;
+    const waitMs = Math.max(0, cfg.pollIntervalSec * 1000 - (Date.now() - startedAt));
+    nextTimer = setTimeout(runTick, waitMs);
+  };
+
+  // Graceful shutdown: let an in-flight tick (possibly mid-swap) finish before
+  // saving and exiting, so a landed swap isn't lost from positions.json.
+  // A second Ctrl-C exits immediately.
   for (const sig of ["SIGINT", "SIGTERM"] as const) {
     process.on(sig, async () => {
-      log.warn(`\n${sig} received — flushing state...`);
+      if (stopping) {
+        log.warn(`${sig} again — exiting now without waiting.`);
+        await savePositions();
+        process.exit(1);
+      }
+      stopping = true;
+      if (nextTimer) clearTimeout(nextTimer);
+      log.warn(`\n${sig} received — finishing the current tick, then saving state... (Ctrl-C again to force)`);
+      if (currentTick) {
+        await Promise.race([currentTick, new Promise((r) => setTimeout(r, 60_000))]);
+      }
       await savePositions();
       process.exit(0);
     });
   }
+
+  await runTick();
 }
 
 main().catch((e) => {

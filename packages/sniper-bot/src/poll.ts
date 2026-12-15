@@ -8,6 +8,7 @@
  * CU/hr just for polling — about 4 days of free-tier monthly budget per key.
  */
 import { log } from "./log.js";
+import { fetchWithTimeout } from "./http.js";
 import type { Wallet } from "./wallets.js";
 
 export type Trade = {
@@ -108,7 +109,7 @@ export async function pollBatch(opts: {
 async function fetchWalletTrades(w: Wallet, apiKey: string, sinceSec: number): Promise<Trade[]> {
   const beforeTime = Math.floor(Date.now() / 1000);
   const url = `https://public-api.birdeye.so/trader/txs/seek_by_time?address=${w.address}&limit=100&offset=0&before_time=${beforeTime}`;
-  const r = await fetch(url, {
+  const r = await fetchWithTimeout(url, {
     headers: { "x-api-key": apiKey, "x-chain": "solana" }
   });
   if (!r.ok) {
