@@ -20,6 +20,7 @@
  */
 import { buffer } from "./poll.js";
 import type { LocalSignal } from "./detect.js";
+import { fetchWithTimeout } from "./http.js";
 
 type Snapshot = { ts: number; holders: number; price: number | null; symbol: string | null };
 
@@ -72,7 +73,7 @@ function selectSampleBatch(batchSize: number): string[] {
 
 async function sampleToken(addr: string, apiKey: string): Promise<Snapshot | null> {
   try {
-    const r = await fetch(`https://public-api.birdeye.so/defi/token_overview?address=${addr}`, {
+    const r = await fetchWithTimeout(`https://public-api.birdeye.so/defi/token_overview?address=${addr}`, {
       headers: { "x-api-key": apiKey, "x-chain": "solana" }
     });
     if (!r.ok) return null;

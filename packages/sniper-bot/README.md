@@ -75,6 +75,13 @@ All in `.env`. Defaults shown in `.env.example`.
 | `LIVE` | `false` | **Must be `true` for real swaps** |
 | `WALLET_SECRET_KEY` | _(empty)_ | Base58 secret key, required when `LIVE=true` |
 | `SOLANA_RPC_URL` | mainnet-beta | RPC endpoint |
+| `JUPITER_API_KEY` | _(empty)_ | Key from portal.jup.ag. Uses api.jup.ag when set; falls back to the deprecated lite API otherwise |
+| `BUY_SLIPPAGE_BPS` | `300` | Live buy slippage (100 = 1%) |
+| `SELL_SLIPPAGE_BPS` | `500` | Live sell slippage on the first attempt; doubles after each failed attempt |
+| `SELL_SLIPPAGE_MAX_BPS` | `2500` | Cap for escalating sell slippage |
+| `PRIORITY_LEVEL` | `high` | Jupiter priority fee level: `medium`, `high` or `veryHigh` |
+| `PRIORITY_MAX_LAMPORTS` | `1000000` | Max priority fee per swap (lamports) |
+| `HTTP_TIMEOUT_MS` | `10000` | Timeout for every outbound HTTP request |
 
 ## Simulation mode (default)
 
@@ -107,13 +114,19 @@ Live mode swaps via [Jupiter](https://jup.ag) aggregator. To enable:
 4. **Re-read this README. Especially this section.**
 5. Run it. The first line of every session is a 3-second countdown for you to ctrl-C if you didn't mean to start live.
 
+### How live mode keeps its books straight
+
+- **One tick at a time.** A tick never starts while the previous one is still running, so a slow swap can't cause the same token to be bought or sold twice. Ctrl-C waits for the current tick to finish before saving; press it twice to force-quit.
+- **Real token amounts.** After each buy the bot reads the mint's actual decimals and how many tokens actually arrived in the wallet, and stores that exact amount for the sell. It never assumes 6 decimals, and it refuses to buy a token whose decimals it can't read.
+- **Swaps that land late.** If a confirmation times out but the tokens did arrive (or did leave), the bot records the buy (or closes the sell) instead of losing track of it. If the wallet already holds none of a token it's trying to sell, it closes the position rather than retrying forever.
+
 The bot will refuse to start if `LIVE=true` and `WALLET_SECRET_KEY` is missing or malformed.
 
 ## What it does NOT do
 
 - **No DEX picking.** Uses Jupiter's aggregator — Jupiter routes to whichever pool has best execution.
 - **No MEV protection.** For that, use [Jito bundles](https://docs.jito.wtf/) (paid).
-- **No retries on failed swaps.** If a swap fails, it's logged and skipped — your config stake doesn't get deployed for that signal.
+- **No retries on failed buys.** If a buy fails, it's logged and skipped — your config stake doesn't get deployed for that signal. Failed **sells** are retried on the next tick with doubled slippage (up to `SELL_SLIPPAGE_MAX_BPS`).
 - **No portfolio caps.** A user with 10 signals/day at $100 stake should expect up to $1000 deployed simultaneously. Manage your wallet size accordingly.
 - **No reentry on stop-out.** Once a signal exits via SL, it stays out — same address won't re-buy even if a new signal fires later.
 
