@@ -23,7 +23,8 @@
     "sniper-bot",
     "copy-trade",
     "birdeye",
-    "jupiter"
+    "jupiter",
+    "yellowstone-grpc"
   ],
   "homepage": "https://smart-money-sol.vercel.app",
   "repository": {
@@ -39,7 +40,8 @@
     "dotenv": "^16.4.0"
   },
   "optionalDependencies": {
-    "@solana/web3.js": "^1.95.0"
+    "@solana/web3.js": "^1.95.0",
+    "@triton-one/yellowstone-grpc": "^10.1.0"
   },
   "devDependencies": {
     "tsup": "^8.0.0",

@@ -82,6 +82,9 @@ All in `.env`. Defaults shown in `.env.example`.
 | `PRIORITY_LEVEL` | `high` | Jupiter priority fee level: `medium`, `high` or `veryHigh` |
 | `PRIORITY_MAX_LAMPORTS` | `1000000` | Max priority fee per swap (lamports) |
 | `HTTP_TIMEOUT_MS` | `10000` | Timeout for every outbound HTTP request |
+| `GRPC_ENDPOINT` | _(empty)_ | Standalone mode: Yellowstone gRPC URL. Streams the tracked wallets' trades instead of polling Birdeye |
+| `GRPC_X_TOKEN` | _(empty)_ | Access token for `GRPC_ENDPOINT`, if your provider uses one |
+| `WALLETS_FILE` | _(empty)_ | Standalone mode: local JSON list of wallets to track instead of the site's list |
 
 ## Simulation mode (default)
 
@@ -121,6 +124,18 @@ Live mode swaps via [Jupiter](https://jup.ag) aggregator. To enable:
 - **Swaps that land late.** If a confirmation times out but the tokens did arrive (or did leave), the bot records the buy (or closes the sell) instead of losing track of it. If the wallet already holds none of a token it's trying to sell, it closes the position rather than retrying forever.
 
 The bot will refuse to start if `LIVE=true` and `WALLET_SECRET_KEY` is missing or malformed.
+
+### Streaming wallet trades (`GRPC_ENDPOINT`)
+
+In standalone mode the bot normally polls Birdeye for 10 wallets per tick, so with 100 wallets a buy can go unseen for over three minutes, and every poll spends Birdeye credits. With a Yellowstone gRPC endpoint it instead opens one subscription for every confirmed, successful transaction that touches a tracked wallet, and reads the trade straight from the balance changes:
+
+- A trade is one token going in while SOL, wSOL, USDC or USDT goes out (a buy), or the reverse (a sell). Transfers, airdrops, multi-token swaps and trades under $1 are ignored.
+- SOL-quoted trades are valued at the SOL/USD price, refreshed every minute. The network fee isn't counted, but rent for a new token account is, so a first buy reads about $0.40 larger than it was.
+- Trades go into the same buffer the poller fills, so cluster and elite detection work exactly as before. Token symbols aren't on-chain, so signals from the stream show a shortened address instead.
+- The client reconnects by itself and starts again from the live tip (a trade missed during an outage is too old to copy). If the stream stays quiet for 30 seconds and `BIRDEYE_API_KEY` is set, the bot polls Birdeye until it's back.
+- Every 5 minutes the log shows how many transactions the stream saw, how many were trades and why the rest were skipped.
+
+Setup: `npm install @triton-one/yellowstone-grpc` (it ships a native binary for Linux, macOS and Windows), then set `STANDALONE_MODE=true`, `GRPC_ENDPOINT` and `GRPC_X_TOKEN`. Some providers cap how many addresses one subscription can watch; keep `WALLET_TOP_N` within your plan's limit.
 
 ## What it does NOT do
 
