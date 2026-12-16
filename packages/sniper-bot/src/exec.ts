@@ -393,7 +393,7 @@ function fmtTokens(n: number): string {
  * SOL/USD from DexScreener. Uses the deepest SOL pair quoted in USDC or USDT,
  * rather than whichever pair happens to come first in the response.
  */
-async function fetchSolPrice(): Promise<number | null> {
+export async function fetchSolPrice(): Promise<number | null> {
   try {
     const r = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/tokens/${SOL_MINT}`);
     if (!r.ok) return null;
