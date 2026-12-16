@@ -83,9 +83,57 @@ export function base58(bytes: Uint8Array): string {
 
 // ─── parser ──────────────────────────────────────────────────────────────────
 
+/** One transaction in the shape the parser needs, whichever feed it came from. */
+export type NormalizedTx = {
+  signature: string;
+  failed: boolean;
+  /** Static keys, then loaded writable, then loaded readonly (the order balances use). */
+  accountKeys: string[];
+  fee: string | number;
+  preBalances: Array<string | number>;
+  postBalances: Array<string | number>;
+  preTokenBalances: TokenBalanceLike[];
+  postTokenBalances: TokenBalanceLike[];
+};
+
+/** Yellowstone update → NormalizedTx (null if it carries no transaction). */
+export function fromGrpc(update: TxUpdateLike): NormalizedTx | null {
+  const info = update.transaction;
+  const meta = info?.meta;
+  const message = info?.transaction?.message;
+  if (!info || !meta || !message) return null;
+  return {
+    signature: base58(info.signature),
+    failed: !!meta.err,
+    accountKeys: [
+      ...message.accountKeys,
+      ...(meta.loadedWritableAddresses ?? []),
+      ...(meta.loadedReadonlyAddresses ?? [])
+    ].map(base58),
+    fee: meta.fee,
+    preBalances: meta.preBalances,
+    postBalances: meta.postBalances,
+    preTokenBalances: meta.preTokenBalances,
+    postTokenBalances: meta.postTokenBalances
+  };
+}
+
 export type ParseResult =
   | { kind: "trade"; trade: Trade }
   | { kind: "skip"; reason: "failed" | "no_wallet" | "no_swap" | "multi_token" | "direction" | "no_sol_price" | "dust" };
+
+/** gRPC entry point, kept for callers and tests. */
+export function parseTransaction(
+  update: TxUpdateLike,
+  tracked: Map<string, Wallet>,
+  solPriceUsd: number | null,
+  receivedAtMs: number = Date.now(),
+  minUsd = 1
+): ParseResult[] {
+  const tx = fromGrpc(update);
+  if (!tx) return [{ kind: "skip", reason: "no_swap" }];
+  return parseNormalized(tx, tracked, solPriceUsd, receivedAtMs, minUsd);
+}
 
 /**
  * Turn one transaction into at most one Trade per tracked wallet it touches.
@@ -98,34 +146,23 @@ export type ParseResult =
  * added back. Rent for a new token account and priority tips still count
  * toward the quote side, which slightly overstates a first buy's size.
  */
-export function parseTransaction(
-  update: TxUpdateLike,
+export function parseNormalized(
+  tx: NormalizedTx,
   tracked: Map<string, Wallet>,
   solPriceUsd: number | null,
   receivedAtMs: number = Date.now(),
   minUsd = 1
 ): ParseResult[] {
-  const info = update.transaction;
-  const meta = info?.meta;
-  const message = info?.transaction?.message;
-  if (!info || !meta || !message) return [{ kind: "skip", reason: "no_swap" }];
-  if (meta.err) return [{ kind: "skip", reason: "failed" }];
-
-  // Account order for balances: static keys, then loaded writable, then loaded readonly.
-  const keys = [
-    ...message.accountKeys,
-    ...(meta.loadedWritableAddresses ?? []),
-    ...(meta.loadedReadonlyAddresses ?? [])
-  ].map(base58);
+  if (tx.failed) return [{ kind: "skip", reason: "failed" }];
+  const keys = tx.accountKeys;
 
   const walletsInTx = [...new Set(keys)].filter((k) => tracked.has(k));
   // Token balance owners can include a tracked wallet whose own address isn't in the keys.
-  for (const tb of [...meta.preTokenBalances, ...meta.postTokenBalances]) {
+  for (const tb of [...tx.preTokenBalances, ...tx.postTokenBalances]) {
     if (tracked.has(tb.owner) && !walletsInTx.includes(tb.owner)) walletsInTx.push(tb.owner);
   }
   if (!walletsInTx.length) return [{ kind: "skip", reason: "no_wallet" }];
 
-  const signature = base58(info.signature);
   const results: ParseResult[] = [];
 
   for (const wallet of walletsInTx) {
@@ -137,15 +174,15 @@ export function parseTransaction(
       cur.atomic += sign * BigInt(tb.uiTokenAmount.amount);
       deltas.set(tb.mint, cur);
     };
-    for (const tb of meta.preTokenBalances) add(tb, -1n);
-    for (const tb of meta.postTokenBalances) add(tb, 1n);
+    for (const tb of tx.preTokenBalances) add(tb, -1n);
+    for (const tb of tx.postTokenBalances) add(tb, 1n);
 
     // Native SOL change, fee added back for the fee payer (index 0).
     let lamports = 0n;
     const idx = keys.indexOf(wallet);
-    if (idx >= 0 && meta.preBalances[idx] !== undefined && meta.postBalances[idx] !== undefined) {
-      lamports = BigInt(meta.postBalances[idx]!) - BigInt(meta.preBalances[idx]!);
-      if (idx === 0) lamports += BigInt(meta.fee);
+    if (idx >= 0 && tx.preBalances[idx] !== undefined && tx.postBalances[idx] !== undefined) {
+      lamports = BigInt(tx.postBalances[idx]!) - BigInt(tx.preBalances[idx]!);
+      if (idx === 0) lamports += BigInt(tx.fee);
     }
     const wsol = deltas.get(SOL_MINT)?.atomic ?? 0n;
     const solChange = Number(lamports + wsol) / 1e9;
@@ -199,7 +236,7 @@ export function parseTransaction(
         priceUsd: volumeUsd / Math.abs(tokenUi),
         volumeUsd,
         blockTimeMs: receivedAtMs,
-        txHash: signature
+        txHash: tx.signature
       }
     });
   }

@@ -82,6 +82,9 @@ All in `.env`. Defaults shown in `.env.example`.
 | `PRIORITY_LEVEL` | `high` | Jupiter priority fee level: `medium`, `high` or `veryHigh` |
 | `PRIORITY_MAX_LAMPORTS` | `1000000` | Max priority fee per swap (lamports) |
 | `HTTP_TIMEOUT_MS` | `10000` | Timeout for every outbound HTTP request |
+| `WALLET_FEED` | `auto` | Standalone mode trade feed: `rpc` (free websocket), `grpc`, `birdeye`, or `auto` |
+| `RPC_WS_URL` | _(from `SOLANA_RPC_URL`)_ | Websocket URL for the free feed |
+| `RPC_MAX_RPS` | `3` | Free feed: most `getTransaction` calls per second |
 | `GRPC_ENDPOINT` | _(empty)_ | Standalone mode: Yellowstone gRPC URL. Streams the tracked wallets' trades instead of polling Birdeye |
 | `GRPC_X_TOKEN` | _(empty)_ | Access token for `GRPC_ENDPOINT`, if your provider uses one |
 | `WALLETS_FILE` | _(empty)_ | Standalone mode: local JSON list of wallets to track instead of the site's list |
@@ -125,7 +128,23 @@ Live mode swaps via [Jupiter](https://jup.ag) aggregator. To enable:
 
 The bot will refuse to start if `LIVE=true` and `WALLET_SECRET_KEY` is missing or malformed.
 
-### Streaming wallet trades (`GRPC_ENDPOINT`)
+### Running for free
+
+Standalone mode needs no paid API. With nothing but a wallet list, the bot watches the wallets over the standard Solana websocket (`WALLET_FEED=rpc`, the default when no gRPC endpoint or Birdeye key is set), prices tokens with DexScreener, and runs detection locally:
+
+```
+STANDALONE_MODE=true
+WALLETS_FILE=./my-wallets.json        # ["addr1", "addr2", ...] best first
+SOLANA_RPC_URL=https://mainnet.helius-rpc.com/?api-key=YOUR_FREE_KEY
+```
+
+- **RPC:** the public `api.mainnet-beta.solana.com` works for trying it out, but Solana says it isn't meant for production and it allows about 4 `getTransaction` calls a second. A free Helius key gives 10 requests a second and 1M credits a month. Each trade the wallets make costs one RPC request plus a little websocket data.
+- **How it works:** one `logsSubscribe` per wallet tells the bot when a transaction mentioning it confirms, then one `getTransaction` reads its balance changes through the same parser the gRPC stream uses. It's a little slower than gRPC because of the extra request.
+- **Websocket:** built into Node 22+. On Node 20, `npm install ws`.
+- **What you give up without Birdeye:** stealth detection, and the polling fallback when the feed drops (the feed reconnects on its own).
+- **Live mode** still pays Solana network and priority fees on every swap. A Jupiter key from portal.jup.ag is free.
+
+### Streaming wallet trades over gRPC (`GRPC_ENDPOINT`)
 
 In standalone mode the bot normally polls Birdeye for 10 wallets per tick, so with 100 wallets a buy can go unseen for over three minutes, and every poll spends Birdeye credits. With a Yellowstone gRPC endpoint it instead opens one subscription for every confirmed, successful transaction that touches a tracked wallet, and reads the trade straight from the balance changes:
 
