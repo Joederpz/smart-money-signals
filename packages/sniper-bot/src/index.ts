@@ -28,7 +28,7 @@ import { startRpcFeed } from "./rpcfeed.js";
 import { detectSignals as detectLocal, configureScoring, type LocalSignal } from "./detect.js";
 import { createWalletStats, type WalletStats } from "./walletstats.js";
 import { createSafetyChecker, type SafetyChecker } from "./safety.js";
-import { stakeFor, runUpPct, soldFraction, DailyPnl } from "./trade.js";
+import { stakeFor, runUpPct, soldFraction, DailyPnl, parseLadder, ladderDue, sliceAtomic, type Rung } from "./trade.js";
 import { sampleAndDetectStealth, stealthStats } from "./stealth.js";
 
 // ─── config ──────────────────────────────────────────────────────────────────
@@ -132,8 +132,17 @@ const cfg = {
   stakeMaxMult: Number(process.env.STAKE_MAX_MULT ?? 1.5),
   // Risk caps, per strategy. 0 = no cap.
   maxOpenPositions: Number(process.env.MAX_OPEN_POSITIONS ?? 10),
-  dailyLossLimitUsd: Number(process.env.DAILY_LOSS_LIMIT_USD ?? 5 * Number(process.env.STAKE_USD ?? 100))
+  dailyLossLimitUsd: Number(process.env.DAILY_LOSS_LIMIT_USD ?? 5 * Number(process.env.STAKE_USD ?? 100)),
+
+  // Partial profit-taking. "gain:percent" steps: "50:25,100:25" sells 25% of
+  // the original position at +50% and another 25% at +100%; the rest rides on
+  // the strategy's own exits. "off" turns it off.
+  takeProfitLadder: process.env.TAKE_PROFIT_LADDER ?? "50:25,100:25",
+  // Once any part has been sold, sell the rest if the price falls back to the entry.
+  breakevenAfterPartial: process.env.BREAKEVEN_AFTER_PARTIAL !== "false"
 };
+
+let ladder: Rung[] = [];
 
 function validateConfig(): string[] {
   const problems: string[] = [];
@@ -162,7 +171,12 @@ function validateConfig(): string[] {
   if (!(cfg.stakeMinMult > 0 && cfg.stakeMaxMult >= cfg.stakeMinMult && cfg.stakeMaxMult <= 5)) problems.push("STAKE_MIN_MULT must be above 0, and STAKE_MAX_MULT from STAKE_MIN_MULT up to 5");
   if (!(Number.isInteger(cfg.maxOpenPositions) && cfg.maxOpenPositions >= 0)) problems.push("MAX_OPEN_POSITIONS must be a whole number, 0 or more");
   if (!(cfg.dailyLossLimitUsd >= 0)) problems.push("DAILY_LOSS_LIMIT_USD must be 0 or more");
-  for (const name of ["SAFETY_CHECKS", "WALLET_LEARNING", "ALLOW_MINT_AUTHORITY", "ALLOW_FREEZE_AUTHORITY", "FOLLOW_SMART_EXITS", "STAKE_SCALING"]) {
+  try {
+    ladder = parseLadder(cfg.takeProfitLadder);
+  } catch (e: any) {
+    problems.push(`TAKE_PROFIT_LADDER: ${e?.message ?? e}`);
+  }
+  for (const name of ["SAFETY_CHECKS", "WALLET_LEARNING", "ALLOW_MINT_AUTHORITY", "ALLOW_FREEZE_AUTHORITY", "FOLLOW_SMART_EXITS", "STAKE_SCALING", "BREAKEVEN_AFTER_PARTIAL"]) {
     const v = process.env[name];
     if (v !== undefined && v !== "" && v !== "true" && v !== "false") problems.push(`${name} must be true or false (got ${v})`);
   }
@@ -209,6 +223,11 @@ type Position = {
   // of them bought. When enough of them sell, the bot sells too.
   followWallets?: string[];
   followSinceMs?: number;
+  // Partial profit-taking: how many ladder steps have sold, what percent of the
+  // original position that was, and the dollars those sells realized.
+  rungsDone?: number;
+  soldPct?: number;
+  partialUsd?: number;
 };
 
 let positions: Record<string, Position> = {};
@@ -276,7 +295,7 @@ async function fetchPrice(tokenAddress: string): Promise<number | null> {
 
 // ─── exit decision per strategy ──────────────────────────────────────────────
 
-type ExitReason = "tp" | "sl" | "trail" | "timeout" | "smart_exit";
+type ExitReason = "tp" | "sl" | "trail" | "timeout" | "smart_exit" | "breakeven";
 type ExitDecision = { exit: boolean; reason?: ExitReason };
 
 function decideFixed(pnlPct: number, ageMin: number): ExitDecision {
@@ -639,12 +658,113 @@ async function checkExits(): Promise<void> {
         }
       }
 
+      // After a partial sell, don't let the rest turn into a loss
+      if (!decision.exit && cfg.breakevenAfterPartial && (pos.rungsDone ?? 0) > 0 && pnlPct <= 0) {
+        log.info(`↩️  $${pos.symbol} fell back to its entry after a partial sell; selling the rest`);
+        decision = { exit: true, reason: "breakeven" };
+      }
+
       if (decision.exit) {
         await closePosition(pos, price, pnlPct, ageMin, decision.reason!);
+      } else if (ladder.length) {
+        const due = ladderDue(ladder, pos.rungsDone ?? 0, pnlPct);
+        if (due.count > 0) await takePartial(pos, price, pnlPct, due);
       }
     }
   }
   await savePositions(); // persist peakSeen updates even for held positions
+}
+
+async function takePartial(pos: Position, price: number, pnlPct: number, due: { count: number; fraction: number }): Promise<void> {
+  const stratLabel = cfg.strategy === "both" ? ` [${pos.strategy}]` : "";
+  const remaining = 1 - (pos.soldPct ?? 0) / 100;
+  // Share of what's held now: 25% of the original is a third of a 75% holding
+  const share = Math.min(1, due.fraction / remaining);
+  const tokensToSell = pos.tokens * share;
+  const atomic = pos.atomicAmount ? sliceAtomic(pos.atomicAmount, share) : undefined;
+  if (atomic === "0" || !(tokensToSell > 0)) {
+    // Too small to sell: count the steps as done and keep the rest riding
+    pos.rungsDone = (pos.rungsDone ?? 0) + due.count;
+    return;
+  }
+
+  const attempts = pos.sellAttempts ?? 0;
+  const slippageBps = Math.min(cfg.sellSlippageBps * 2 ** attempts, cfg.sellSlippageMaxBps);
+  const result = await exec.sell(pos.tokenAddress, tokensToSell, pos.symbol, { atomicAmount: atomic, slippageBps });
+  if (!result.ok) {
+    pos.sellAttempts = attempts + 1;
+    log.warn(`  partial sell failed (attempt ${pos.sellAttempts}, will retry next tick): ${result.error}`);
+    await audit({
+      event: "partial_failed",
+      strategy: pos.strategy,
+      signal_id: pos.signalId,
+      symbol: pos.symbol,
+      attempt: pos.sellAttempts,
+      slippage_bps: slippageBps,
+      error: result.error
+    });
+    return;
+  }
+
+  if (exec.mode === "live" && result.atomicAmount === "0") {
+    // The wallet no longer holds this token: nothing is left to manage
+    log.warn(`  $${pos.symbol}: wallet holds none of it any more; closing the position`);
+    await audit({
+      event: "close",
+      strategy: pos.strategy,
+      signal_id: pos.signalId,
+      symbol: pos.symbol,
+      address: pos.tokenAddress,
+      reason: "empty",
+      entry_price: pos.entryPrice,
+      exit_price: price,
+      peak_pct: pos.peakSeen,
+      pnl_pct: pnlPct,
+      realized_usd: pos.partialUsd ?? 0,
+      final_leg_usd: 0,
+      held_minutes: (Date.now() - pos.entryAtMs) / 60000,
+      note: result.note
+    });
+    delete positions[pos.key];
+    return;
+  }
+
+  const legUsd = (pos.stakeUsd * due.fraction * pnlPct) / 100;
+  const soldAtomic = result.atomicAmount ?? atomic;
+  pos.tokens = Math.max(0, pos.tokens - tokensToSell);
+  if (pos.atomicAmount && soldAtomic) {
+    const left = BigInt(pos.atomicAmount) - BigInt(soldAtomic);
+    pos.atomicAmount = (left > 0n ? left : 0n).toString();
+  }
+  pos.rungsDone = (pos.rungsDone ?? 0) + due.count;
+  pos.soldPct = (pos.soldPct ?? 0) + due.fraction * 100;
+  pos.partialUsd = (pos.partialUsd ?? 0) + legUsd;
+  pos.sellAttempts = 0;
+  dailyPnl.add(pos.strategy, legUsd);
+
+  log.hl(
+    `💰 PARTIAL TP${stratLabel}  $${pos.symbol}  +${pnlPct.toFixed(1)}%  → sold ${Math.round(due.fraction * 100)}% of the position (${legUsd >= 0 ? "+" : ""}$${legUsd.toFixed(2)}), ${Math.round(100 - pos.soldPct)}% still riding`
+  );
+  await audit({
+    event: "partial",
+    strategy: pos.strategy,
+    signal_id: pos.signalId,
+    symbol: pos.symbol,
+    address: pos.tokenAddress,
+    steps: due.count,
+    sold_pct_of_original: due.fraction * 100,
+    sold_pct_total: pos.soldPct,
+    entry_price: pos.entryPrice,
+    exit_price: price,
+    pnl_pct: pnlPct,
+    realized_usd: legUsd,
+    tokens_sold: tokensToSell,
+    atomic_sold: exec.mode === "live" ? soldAtomic : undefined,
+    slippage_bps: exec.mode === "live" ? slippageBps : undefined,
+    tx: result.txSig,
+    note: result.note
+  });
+  await savePositions();
 }
 
 async function closePosition(
@@ -654,9 +774,19 @@ async function closePosition(
   ageMin: number,
   reason: ExitReason
 ): Promise<void> {
-  const emoji = reason === "tp" || reason === "trail" ? "🟢" : reason === "sl" ? "🔴" : reason === "smart_exit" ? "👣" : "🟡";
+  const emoji = reason === "tp" || reason === "trail" ? "🟢" : reason === "sl" ? "🔴" : reason === "smart_exit" ? "👣" : reason === "breakeven" ? "↩️" : "🟡";
   const label =
-    reason === "tp" ? "TP HIT" : reason === "trail" ? "TRAIL EXIT" : reason === "sl" ? "SL HIT" : reason === "smart_exit" ? "SMART EXIT" : "TIMEOUT";
+    reason === "tp"
+      ? "TP HIT"
+      : reason === "trail"
+        ? "TRAIL EXIT"
+        : reason === "sl"
+          ? "SL HIT"
+          : reason === "smart_exit"
+            ? "SMART EXIT"
+            : reason === "breakeven"
+              ? "BREAKEVEN STOP"
+              : "TIMEOUT";
   const stratLabel = cfg.strategy === "both" ? ` [${pos.strategy}]` : "";
   log.hl(
     `${emoji} ${label}${stratLabel}  $${pos.symbol}  ${pnlPct >= 0 ? "+" : ""}${pnlPct.toFixed(1)}%  → exit @ $${exitPrice.toPrecision(4)}  (peak ${pos.peakSeen.toFixed(1)}%, held ${Math.round(ageMin)}m)`
@@ -688,8 +818,11 @@ async function closePosition(
     return;
   }
 
-  const realizedUsd = (pos.stakeUsd * pnlPct) / 100;
-  dailyPnl.add(pos.strategy, realizedUsd);
+  // Only the part still held is sold here; earlier partial sells already counted
+  const remaining = 1 - (pos.soldPct ?? 0) / 100;
+  const finalLegUsd = (pos.stakeUsd * remaining * pnlPct) / 100;
+  const realizedUsd = finalLegUsd + (pos.partialUsd ?? 0);
+  dailyPnl.add(pos.strategy, finalLegUsd);
   log.info(
     `📝 ${exec.mode.toUpperCase()} SELL${stratLabel}  $${pos.symbol}  P&L ${realizedUsd >= 0 ? "+" : ""}$${realizedUsd.toFixed(2)}  (held ${Math.round(ageMin)}m)`
   );
@@ -705,6 +838,8 @@ async function closePosition(
     peak_pct: pos.peakSeen,
     pnl_pct: pnlPct,
     realized_usd: realizedUsd,
+    final_leg_usd: pos.soldPct ? finalLegUsd : undefined,
+    sold_before_pct: pos.soldPct || undefined,
     held_minutes: ageMin,
     sell_attempts: attempts + 1,
     slippage_bps: exec.mode === "live" ? slippageBps : undefined,
@@ -780,6 +915,8 @@ async function main(): Promise<void> {
       `${cfg.followSmartExits ? `, sell when ${Math.round(cfg.smartExitFraction * 100)}% of the smart wallets sell` : ""}` +
       `${cfg.maxOpenPositions > 0 ? `, max ${cfg.maxOpenPositions} open` : ""}` +
       `${cfg.dailyLossLimitUsd > 0 ? `, stop for the day at -$${cfg.dailyLossLimitUsd}` : ""}` +
+      `${ladder.length ? `, take profits ${ladder.map((r) => `${r.sellPct}% at +${r.gainPct}%`).join(", ")}` : ""}` +
+      `${ladder.length && cfg.breakevenAfterPartial ? ", then stop the rest at entry" : ""}` +
       ` (per strategy)`
   );
 

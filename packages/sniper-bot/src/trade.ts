@@ -75,18 +75,83 @@ export class DailyPnl {
     return this.byKey.get(`${utcDay(nowMs)}:${strategy}`) ?? 0;
   }
 
-  /** Rebuild from the audit log's close events (trades.jsonl lines). */
+  /**
+   * Rebuild from the audit log (trades.jsonl lines). A partial sell counts on
+   * the day it happened; a close counts only its last leg (final_leg_usd),
+   * because its realized_usd also includes the partial sells before it.
+   */
   loadFromAudit(text: string): void {
     for (const line of text.split("\n")) {
       if (!line) continue;
       try {
         const ev = JSON.parse(line);
-        if (ev.event !== "close" || typeof ev.strategy !== "string") continue;
+        if ((ev.event !== "close" && ev.event !== "partial") || typeof ev.strategy !== "string") continue;
         const at = Date.parse(ev.at);
-        if (Number.isFinite(at)) this.add(ev.strategy, Number(ev.realized_usd), at);
+        const usd = ev.event === "close" && ev.final_leg_usd != null ? Number(ev.final_leg_usd) : Number(ev.realized_usd);
+        if (Number.isFinite(at)) this.add(ev.strategy, usd, at);
       } catch {
         // skip a torn line
       }
     }
   }
+}
+
+// ─── partial profit-taking ───────────────────────────────────────────────────
+
+/** One step of the take-profit ladder: at +gainPct, sell sellPct of the original position. */
+export type Rung = { gainPct: number; sellPct: number };
+
+/**
+ * Parse a ladder like "50:25,100:25" (sell 25% of the original position at
+ * +50%, another 25% at +100%). An empty string, "off" or "none" turns it off.
+ * Throws with a plain message when the text can't be used.
+ */
+export function parseLadder(text: string): Rung[] {
+  const t = text.trim().toLowerCase();
+  if (!t || t === "off" || t === "none" || t === "0") return [];
+  const rungs: Rung[] = [];
+  for (const part of t.split(",")) {
+    const m = part.trim().match(/^(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)$/);
+    if (!m) throw new Error(`"${part.trim()}" should look like gain:percent, for example 50:25`);
+    const gainPct = Number(m[1]);
+    const sellPct = Number(m[2]);
+    if (!(gainPct > 0)) throw new Error(`gain in "${part.trim()}" must be above 0`);
+    if (!(sellPct > 0 && sellPct < 100)) throw new Error(`percent in "${part.trim()}" must be above 0 and below 100`);
+    rungs.push({ gainPct, sellPct });
+  }
+  rungs.sort((a, b) => a.gainPct - b.gainPct);
+  for (let i = 1; i < rungs.length; i++) {
+    if (rungs[i].gainPct === rungs[i - 1].gainPct) throw new Error(`gain +${rungs[i].gainPct}% appears twice`);
+  }
+  const total = rungs.reduce((s, r) => s + r.sellPct, 0);
+  if (total >= 100) throw new Error(`the percents add up to ${total}%; keep them under 100% so part of the position rides`);
+  return rungs;
+}
+
+/**
+ * Which rungs are due now. `done` is how many rungs this position already
+ * sold. Returns how many more to sell and what share of the ORIGINAL position
+ * that is (0..1). Several rungs fire together when the price jumps past them.
+ */
+export function ladderDue(rungs: Rung[], done: number, pnlPct: number): { count: number; fraction: number } {
+  let count = 0;
+  let pct = 0;
+  for (let i = done; i < rungs.length; i++) {
+    if (pnlPct < rungs[i].gainPct) break;
+    count++;
+    pct += rungs[i].sellPct;
+  }
+  return { count, fraction: pct / 100 };
+}
+
+/**
+ * Raw token amount for a slice of what's held. `share` is the part of the
+ * CURRENT holding to sell (0..1]. Uses integers so nothing is lost to floats.
+ */
+export function sliceAtomic(atomic: string, share: number): string {
+  const total = BigInt(atomic);
+  if (share >= 1) return total.toString();
+  if (!(share > 0)) return "0";
+  const ppm = BigInt(Math.round(share * 1_000_000));
+  return ((total * ppm) / 1_000_000n).toString();
 }
