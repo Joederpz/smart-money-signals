@@ -30,6 +30,7 @@ import { createWalletStats, type WalletStats } from "./walletstats.js";
 import { createSafetyChecker, type SafetyChecker } from "./safety.js";
 import { stakeFor, runUpPct, soldFraction, DailyPnl, parseLadder, ladderDue, sliceAtomic, type Rung } from "./trade.js";
 import { sampleAndDetectStealth, stealthStats } from "./stealth.js";
+import { createVolLookup, volStops } from "./volatility.js";
 
 // ─── config ──────────────────────────────────────────────────────────────────
 
@@ -139,7 +140,19 @@ const cfg = {
   // the strategy's own exits. "off" turns it off.
   takeProfitLadder: process.env.TAKE_PROFIT_LADDER ?? "50:25,100:25",
   // Once any part has been sold, sell the rest if the price falls back to the entry.
-  breakevenAfterPartial: process.env.BREAKEVEN_AFTER_PARTIAL !== "false"
+  breakevenAfterPartial: process.env.BREAKEVEN_AFTER_PARTIAL !== "false",
+
+  // Volatility-scaled stops (volatility.ts). Off by default: the bot still
+  // logs and audits the stops it would have used, so you can compare in sim.
+  // Stop-loss = VOL_SL_MULT × the token's typical hourly move, kept within
+  // SL_MIN_PCT..SL_MAX_PCT; the trailing stop the same with the TRAIL_ values.
+  volStops: process.env.VOL_STOPS === "true",
+  volSlMult: Number(process.env.VOL_SL_MULT ?? 0.5),
+  slMinPct: Number(process.env.SL_MIN_PCT ?? 10),
+  slMaxPct: Number(process.env.SL_MAX_PCT ?? 40),
+  volTrailMult: Number(process.env.VOL_TRAIL_MULT ?? 0.5),
+  trailMinPct: Number(process.env.TRAIL_MIN_PCT ?? 10),
+  trailMaxPct: Number(process.env.TRAIL_MAX_PCT ?? 40)
 };
 
 let ladder: Rung[] = [];
@@ -171,12 +184,15 @@ function validateConfig(): string[] {
   if (!(cfg.stakeMinMult > 0 && cfg.stakeMaxMult >= cfg.stakeMinMult && cfg.stakeMaxMult <= 5)) problems.push("STAKE_MIN_MULT must be above 0, and STAKE_MAX_MULT from STAKE_MIN_MULT up to 5");
   if (!(Number.isInteger(cfg.maxOpenPositions) && cfg.maxOpenPositions >= 0)) problems.push("MAX_OPEN_POSITIONS must be a whole number, 0 or more");
   if (!(cfg.dailyLossLimitUsd >= 0)) problems.push("DAILY_LOSS_LIMIT_USD must be 0 or more");
+  if (!(cfg.volSlMult > 0 && cfg.volTrailMult > 0)) problems.push("VOL_SL_MULT and VOL_TRAIL_MULT must be above 0");
+  if (!(cfg.slMinPct > 0 && cfg.slMaxPct >= cfg.slMinPct && cfg.slMaxPct < 100)) problems.push("SL_MIN_PCT must be above 0, and SL_MAX_PCT from SL_MIN_PCT up to below 100");
+  if (!(cfg.trailMinPct > 0 && cfg.trailMaxPct >= cfg.trailMinPct && cfg.trailMaxPct < 100)) problems.push("TRAIL_MIN_PCT must be above 0, and TRAIL_MAX_PCT from TRAIL_MIN_PCT up to below 100");
   try {
     ladder = parseLadder(cfg.takeProfitLadder);
   } catch (e: any) {
     problems.push(`TAKE_PROFIT_LADDER: ${e?.message ?? e}`);
   }
-  for (const name of ["SAFETY_CHECKS", "WALLET_LEARNING", "ALLOW_MINT_AUTHORITY", "ALLOW_FREEZE_AUTHORITY", "FOLLOW_SMART_EXITS", "STAKE_SCALING", "BREAKEVEN_AFTER_PARTIAL"]) {
+  for (const name of ["SAFETY_CHECKS", "WALLET_LEARNING", "ALLOW_MINT_AUTHORITY", "ALLOW_FREEZE_AUTHORITY", "FOLLOW_SMART_EXITS", "STAKE_SCALING", "BREAKEVEN_AFTER_PARTIAL", "VOL_STOPS"]) {
     const v = process.env[name];
     if (v !== undefined && v !== "" && v !== "true" && v !== "false") problems.push(`${name} must be true or false (got ${v})`);
   }
@@ -228,6 +244,10 @@ type Position = {
   rungsDone?: number;
   soldPct?: number;
   partialUsd?: number;
+  // Volatility-scaled stops chosen at entry (VOL_STOPS=true). Without them the
+  // position uses SL_PCT and TRAIL_PCT.
+  slPct?: number;
+  trailPct?: number;
 };
 
 let positions: Record<string, Position> = {};
@@ -298,23 +318,23 @@ async function fetchPrice(tokenAddress: string): Promise<number | null> {
 type ExitReason = "tp" | "sl" | "trail" | "timeout" | "smart_exit" | "breakeven";
 type ExitDecision = { exit: boolean; reason?: ExitReason };
 
-function decideFixed(pnlPct: number, ageMin: number): ExitDecision {
+function decideFixed(pnlPct: number, ageMin: number, slPct = cfg.slPct): ExitDecision {
   if (pnlPct >= cfg.tpPct) return { exit: true, reason: "tp" };
-  if (pnlPct <= -cfg.slPct) return { exit: true, reason: "sl" };
+  if (pnlPct <= -slPct) return { exit: true, reason: "sl" };
   if (ageMin >= cfg.maxHoldMin) return { exit: true, reason: "timeout" };
   return { exit: false };
 }
 
-function decideHybrid(pnlPct: number, peakSeen: number, ageMin: number): ExitDecision {
+function decideHybrid(pnlPct: number, peakSeen: number, ageMin: number, slPct = cfg.slPct, trailPct = cfg.trailPct): ExitDecision {
   // Phase 1 (peak < trail-activation threshold): standard SL
   if (peakSeen < cfg.tpTrailAfter) {
-    if (pnlPct <= -cfg.slPct) return { exit: true, reason: "sl" };
+    if (pnlPct <= -slPct) return { exit: true, reason: "sl" };
     if (ageMin >= cfg.maxHoldMin) return { exit: true, reason: "timeout" };
     return { exit: false };
   }
   // Phase 2 (we hit +TP_TRAIL_AFTER once): trail TRAIL_PCT from highest peak,
   // but never exit below TP_TRAIL_AFTER (lock in that floor)
-  const trailFloor = (peakSeen + 100) * (1 - cfg.trailPct / 100) - 100;
+  const trailFloor = (peakSeen + 100) * (1 - trailPct / 100) - 100;
   const exitFloor = Math.max(trailFloor, cfg.tpTrailAfter);
   if (pnlPct <= exitFloor) return { exit: true, reason: "trail" };
   if (ageMin >= cfg.maxHoldMin) return { exit: true, reason: "timeout" };
@@ -501,6 +521,7 @@ let safety: SafetyChecker | null = null;
 let walletStats: WalletStats | null = null;
 
 const dailyPnl = new DailyPnl();
+const volLookup = createVolLookup();
 const dailyStopWarned = new Set<string>();
 
 type SignalExtra = { buyers: string[]; avgEntryUsd: number | null; firstBuyMs: number };
@@ -578,8 +599,28 @@ async function openPosition(sig: Signal, strategy: StrategyTag, extra?: SignalEx
     minMult: cfg.stakeMinMult,
     maxMult: cfg.stakeMaxMult
   });
+  // Size the stops to this token's own price swings (or just record them when off)
+  const volPct = await volLookup(sig.token.address);
+  const vs =
+    volPct == null
+      ? null
+      : volStops(volPct, {
+          slMult: cfg.volSlMult,
+          slMin: cfg.slMinPct,
+          slMax: cfg.slMaxPct,
+          trailMult: cfg.volTrailMult,
+          trailMin: cfg.trailMinPct,
+          trailMax: cfg.trailMaxPct
+        });
+  const useVol = cfg.volStops && vs != null;
+  const stopNote =
+    vs == null
+      ? ""
+      : useVol
+        ? `  stops: SL -${vs.slPct}%, trail ${vs.trailPct}% (moves ~${volPct!.toFixed(0)}%/h)`
+        : `  (vol stops would be SL -${vs.slPct}%, trail ${vs.trailPct}%; moves ~${volPct!.toFixed(0)}%/h)`;
   log.hl(
-    `🚨 NEW SIGNAL #${sig.id}${label}  $${sig.token.symbol}  ${sig.kind}  score ${Math.round(sig.score)}  → opening $${stake}`
+    `🚨 NEW SIGNAL #${sig.id}${label}  $${sig.token.symbol}  ${sig.kind}  score ${Math.round(sig.score)}  → opening $${stake}${stopNote}`
   );
   const result = await exec.buy(sig.token.address, stake, sig.token.symbol);
   if (!result.ok) {
@@ -604,7 +645,9 @@ async function openPosition(sig: Signal, strategy: StrategyTag, extra?: SignalEx
     decimals: result.decimals,
     sellAttempts: 0,
     followWallets: extra?.buyers.length ? extra.buyers : undefined,
-    followSinceMs: extra?.buyers.length ? extra.firstBuyMs : undefined
+    followSinceMs: extra?.buyers.length ? extra.firstBuyMs : undefined,
+    slPct: useVol ? vs!.slPct : undefined,
+    trailPct: useVol ? vs!.trailPct : undefined
   };
   await savePositions();
   await audit({
@@ -621,7 +664,13 @@ async function openPosition(sig: Signal, strategy: StrategyTag, extra?: SignalEx
     decimals: result.decimals,
     tx: result.txSig,
     note: result.note,
-    stake_usd: stake
+    stake_usd: stake,
+    vol_1h_pct: volPct ?? undefined,
+    sl_pct: useVol ? vs!.slPct : cfg.slPct,
+    trail_pct: useVol ? vs!.trailPct : cfg.trailPct,
+    vol_stops: cfg.volStops,
+    vol_sl_pct: vs?.slPct,
+    vol_trail_pct: vs?.trailPct
   });
 }
 
@@ -645,8 +694,8 @@ async function checkExits(): Promise<void> {
 
       let decision: ExitDecision =
         pos.strategy === "fixed"
-          ? decideFixed(pnlPct, ageMin)
-          : decideHybrid(pnlPct, pos.peakSeen, ageMin);
+          ? decideFixed(pnlPct, ageMin, pos.slPct)
+          : decideHybrid(pnlPct, pos.peakSeen, ageMin, pos.slPct, pos.trailPct);
 
       // Follow the smart wallets out once enough of them have sold
       if (!decision.exit && cfg.followSmartExits && pos.followWallets?.length) {
@@ -917,6 +966,7 @@ async function main(): Promise<void> {
       `${cfg.dailyLossLimitUsd > 0 ? `, stop for the day at -$${cfg.dailyLossLimitUsd}` : ""}` +
       `${ladder.length ? `, take profits ${ladder.map((r) => `${r.sellPct}% at +${r.gainPct}%`).join(", ")}` : ""}` +
       `${ladder.length && cfg.breakevenAfterPartial ? ", then stop the rest at entry" : ""}` +
+      `${cfg.volStops ? `, stops sized to each token's swings (SL ${cfg.slMinPct}-${cfg.slMaxPct}%, trail ${cfg.trailMinPct}-${cfg.trailMaxPct}%)` : ""}` +
       ` (per strategy)`
   );
 
