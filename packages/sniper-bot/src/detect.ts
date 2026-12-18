@@ -8,6 +8,7 @@
  * API, separate rate-limited budget). Not worth the complexity for v1.
  */
 import { buffer, type Trade } from "./poll.js";
+import { avgEntryUsd } from "./trade.js";
 
 export type LocalSignal = {
   id: string; // synthetic — uses tokenAddress + firstBuyMs
@@ -21,6 +22,10 @@ export type LocalSignal = {
   buyers: string[];
   topBuyerRank: number; // lowest rank number = most elite wallet involved
   priceAtSignal: number | null;
+  // Volume-weighted price the smart wallets paid, and when the first of them
+  // bought. Used to avoid chasing and to follow them out (trade.ts).
+  avgEntryUsd?: number | null;
+  firstBuyMs?: number;
 };
 
 // Track which signals we've already emitted so we don't re-fire on every tick
@@ -111,7 +116,9 @@ export function detectSignals(): LocalSignal[] {
         combinedVolumeUsd: combinedVol,
         buyers: [...uniqueBuyers],
         topBuyerRank: minRank,
-        priceAtSignal
+        priceAtSignal,
+        avgEntryUsd: avgEntryUsd(trades),
+        firstBuyMs
       });
       emittedSignals.add(tokenAddr);
       seenTimestamps.set(tokenAddr, now);
@@ -132,7 +139,9 @@ export function detectSignals(): LocalSignal[] {
         combinedVolumeUsd: combinedVol,
         buyers: [...uniqueBuyers],
         topBuyerRank: minRank,
-        priceAtSignal
+        priceAtSignal,
+        avgEntryUsd: avgEntryUsd(trades),
+        firstBuyMs
       });
       emittedSignals.add(tokenAddr);
       seenTimestamps.set(tokenAddr, now);

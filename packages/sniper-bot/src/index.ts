@@ -28,6 +28,7 @@ import { startRpcFeed } from "./rpcfeed.js";
 import { detectSignals as detectLocal, configureScoring, type LocalSignal } from "./detect.js";
 import { createWalletStats, type WalletStats } from "./walletstats.js";
 import { createSafetyChecker, type SafetyChecker } from "./safety.js";
+import { stakeFor, runUpPct, soldFraction, DailyPnl } from "./trade.js";
 import { sampleAndDetectStealth, stealthStats } from "./stealth.js";
 
 // ─── config ──────────────────────────────────────────────────────────────────
@@ -116,7 +117,22 @@ const cfg = {
   walletWinPct: Number(process.env.WALLET_WIN_PCT ?? 10),
   // A buy this many minutes old counts half as much in a signal's score.
   // 0 turns the decay off.
-  scoreHalfLifeMin: Number(process.env.SCORE_HALF_LIFE_MIN ?? 30)
+  scoreHalfLifeMin: Number(process.env.SCORE_HALF_LIFE_MIN ?? 30),
+
+  // Trade management (trade.ts).
+  // Skip a signal when the price is already this % above what the smart
+  // wallets paid (0 = off).
+  maxChasePct: Number(process.env.MAX_CHASE_PCT ?? 40),
+  // Sell once this share of the wallets that triggered a buy have sold it.
+  followSmartExits: process.env.FOLLOW_SMART_EXITS !== "false",
+  smartExitFraction: Number(process.env.SMART_EXIT_FRACTION ?? 0.5),
+  // Stake scales from STAKE_MIN_MULT x STAKE_USD at MIN_SCORE to STAKE_MAX_MULT x at 100.
+  stakeScaling: process.env.STAKE_SCALING !== "false",
+  stakeMinMult: Number(process.env.STAKE_MIN_MULT ?? 0.5),
+  stakeMaxMult: Number(process.env.STAKE_MAX_MULT ?? 1.5),
+  // Risk caps, per strategy. 0 = no cap.
+  maxOpenPositions: Number(process.env.MAX_OPEN_POSITIONS ?? 10),
+  dailyLossLimitUsd: Number(process.env.DAILY_LOSS_LIMIT_USD ?? 5 * Number(process.env.STAKE_USD ?? 100))
 };
 
 function validateConfig(): string[] {
@@ -141,7 +157,12 @@ function validateConfig(): string[] {
   if (!(cfg.walletScoreHorizonMin >= 5 && cfg.walletScoreHorizonMin <= 1440)) problems.push("WALLET_SCORE_HORIZON_MIN must be from 5 to 1440");
   if (!(cfg.walletWinPct >= 0 && cfg.walletWinPct <= 1000)) problems.push("WALLET_WIN_PCT must be from 0 to 1000");
   if (!(cfg.scoreHalfLifeMin >= 0)) problems.push("SCORE_HALF_LIFE_MIN must be 0 or more");
-  for (const name of ["SAFETY_CHECKS", "WALLET_LEARNING", "ALLOW_MINT_AUTHORITY", "ALLOW_FREEZE_AUTHORITY"]) {
+  if (!(cfg.maxChasePct >= 0)) problems.push("MAX_CHASE_PCT must be 0 or more");
+  if (!(cfg.smartExitFraction > 0 && cfg.smartExitFraction <= 1)) problems.push("SMART_EXIT_FRACTION must be above 0 and at most 1");
+  if (!(cfg.stakeMinMult > 0 && cfg.stakeMaxMult >= cfg.stakeMinMult && cfg.stakeMaxMult <= 5)) problems.push("STAKE_MIN_MULT must be above 0, and STAKE_MAX_MULT from STAKE_MIN_MULT up to 5");
+  if (!(Number.isInteger(cfg.maxOpenPositions) && cfg.maxOpenPositions >= 0)) problems.push("MAX_OPEN_POSITIONS must be a whole number, 0 or more");
+  if (!(cfg.dailyLossLimitUsd >= 0)) problems.push("DAILY_LOSS_LIMIT_USD must be 0 or more");
+  for (const name of ["SAFETY_CHECKS", "WALLET_LEARNING", "ALLOW_MINT_AUTHORITY", "ALLOW_FREEZE_AUTHORITY", "FOLLOW_SMART_EXITS", "STAKE_SCALING"]) {
     const v = process.env[name];
     if (v !== undefined && v !== "" && v !== "true" && v !== "false") problems.push(`${name} must be true or false (got ${v})`);
   }
@@ -184,6 +205,10 @@ type Position = {
   decimals?: number;
   // Failed sell attempts so far. Each failure doubles the next sell's slippage.
   sellAttempts?: number;
+  // Standalone signals: the wallets that triggered the buy, and when the first
+  // of them bought. When enough of them sell, the bot sells too.
+  followWallets?: string[];
+  followSinceMs?: number;
 };
 
 let positions: Record<string, Position> = {};
@@ -251,7 +276,8 @@ async function fetchPrice(tokenAddress: string): Promise<number | null> {
 
 // ─── exit decision per strategy ──────────────────────────────────────────────
 
-type ExitDecision = { exit: boolean; reason?: "tp" | "sl" | "trail" | "timeout" };
+type ExitReason = "tp" | "sl" | "trail" | "timeout" | "smart_exit";
+type ExitDecision = { exit: boolean; reason?: ExitReason };
 
 function decideFixed(pnlPct: number, ageMin: number): ExitDecision {
   if (pnlPct >= cfg.tpPct) return { exit: true, reason: "tp" };
@@ -433,7 +459,11 @@ async function checkForNewSignalsStandalone(): Promise<void> {
     for (const strategy of strategiesToOpen()) {
       const key = `${synthetic.id}:${strategy}`;
       if (positions[key]) continue;
-      await openPosition(synthetic, strategy);
+      await openPosition(synthetic, strategy, {
+        buyers: sig.buyers,
+        avgEntryUsd: sig.avgEntryUsd ?? null,
+        firstBuyMs: sig.firstBuyMs ?? sig.detectedAtMs
+      });
     }
   }
 }
@@ -451,8 +481,60 @@ async function checkForNewSignals(): Promise<void> {
 let safety: SafetyChecker | null = null;
 let walletStats: WalletStats | null = null;
 
-async function openPosition(sig: Signal, strategy: StrategyTag): Promise<void> {
+const dailyPnl = new DailyPnl();
+const dailyStopWarned = new Set<string>();
+
+type SignalExtra = { buyers: string[]; avgEntryUsd: number | null; firstBuyMs: number };
+
+async function skip(event: string, sig: Signal, strategy: StrategyTag, why: string, fields: Record<string, unknown> = {}) {
   const label = cfg.strategy === "both" ? ` [${strategy}]` : "";
+  log.warn(`⏭  skipping #${sig.id}${label} $${sig.token.symbol}: ${why}`);
+  await audit({ event, strategy, signal_id: sig.id, symbol: sig.token.symbol, address: sig.token.address, score: sig.score, ...fields });
+}
+
+async function openPosition(sig: Signal, strategy: StrategyTag, extra?: SignalExtra): Promise<void> {
+  const label = cfg.strategy === "both" ? ` [${strategy}]` : "";
+
+  // Risk caps first: they cost nothing to check
+  if (cfg.maxOpenPositions > 0) {
+    const open = Object.values(positions).filter((p) => p.strategy === strategy).length;
+    if (open >= cfg.maxOpenPositions) {
+      return skip("skipped_cap", sig, strategy, `already at MAX_OPEN_POSITIONS=${cfg.maxOpenPositions}`, { open });
+    }
+  }
+  if (cfg.dailyLossLimitUsd > 0) {
+    const today = dailyPnl.today(strategy);
+    if (today <= -cfg.dailyLossLimitUsd) {
+      const k = `${new Date().toISOString().slice(0, 10)}:${strategy}`;
+      if (!dailyStopWarned.has(k)) {
+        dailyStopWarned.add(k);
+        log.warn(`🛑 ${strategy}: down $${(-today).toFixed(2)} today, at DAILY_LOSS_LIMIT_USD=${cfg.dailyLossLimitUsd}. No new buys until 00:00 UTC.`);
+      }
+      return skip("skipped_daily_loss", sig, strategy, "daily loss limit reached", { realized_today_usd: today });
+    }
+  }
+
+  // Have the smart wallets already left?
+  if (cfg.followSmartExits && extra && extra.buyers.length) {
+    const s = soldFraction(buffer.recent(extra.firstBuyMs), extra.buyers, sig.token.address, extra.firstBuyMs);
+    if (s.fraction >= cfg.smartExitFraction) {
+      return skip("skipped_smart_sold", sig, strategy, `${s.sold} of ${s.of} smart wallets already sold`, { sold: s.sold, of: s.of });
+    }
+  }
+
+  // Don't chase: compare today's price with what the smart wallets paid
+  if (cfg.maxChasePct > 0) {
+    const ref = extra?.avgEntryUsd ?? sig.price?.at_signal ?? null;
+    if (ref) {
+      const runUp = runUpPct(await fetchPrice(sig.token.address), ref);
+      if (runUp != null && runUp > cfg.maxChasePct) {
+        return skip("skipped_chase", sig, strategy, `already up ${runUp.toFixed(0)}% from the smart wallets' entry (MAX_CHASE_PCT=${cfg.maxChasePct})`, {
+          run_up_pct: runUp
+        });
+      }
+    }
+  }
+
   if (safety) {
     const verdict = await safety.check(sig.token.address);
     if (!verdict.ok) {
@@ -470,10 +552,17 @@ async function openPosition(sig: Signal, strategy: StrategyTag): Promise<void> {
       return;
     }
   }
+  const stake = stakeFor(sig.score, {
+    stakeUsd: cfg.stakeUsd,
+    minScore: cfg.minScore,
+    scaling: cfg.stakeScaling,
+    minMult: cfg.stakeMinMult,
+    maxMult: cfg.stakeMaxMult
+  });
   log.hl(
-    `🚨 NEW SIGNAL #${sig.id}${label}  $${sig.token.symbol}  ${sig.kind}  score ${sig.score}  → opening $${cfg.stakeUsd}`
+    `🚨 NEW SIGNAL #${sig.id}${label}  $${sig.token.symbol}  ${sig.kind}  score ${Math.round(sig.score)}  → opening $${stake}`
   );
-  const result = await exec.buy(sig.token.address, cfg.stakeUsd, sig.token.symbol);
+  const result = await exec.buy(sig.token.address, stake, sig.token.symbol);
   if (!result.ok) {
     log.warn(`  buy failed: ${result.error}`);
     await audit({ event: "buy_failed", strategy, signal_id: sig.id, symbol: sig.token.symbol, error: result.error });
@@ -490,11 +579,13 @@ async function openPosition(sig: Signal, strategy: StrategyTag): Promise<void> {
     entryPrice: result.pricePaid,
     entryAtMs: Date.now(),
     tokens: result.tokensReceived,
-    stakeUsd: cfg.stakeUsd,
+    stakeUsd: stake,
     peakSeen: 0,
     atomicAmount: result.atomicAmount,
     decimals: result.decimals,
-    sellAttempts: 0
+    sellAttempts: 0,
+    followWallets: extra?.buyers.length ? extra.buyers : undefined,
+    followSinceMs: extra?.buyers.length ? extra.firstBuyMs : undefined
   };
   await savePositions();
   await audit({
@@ -511,7 +602,7 @@ async function openPosition(sig: Signal, strategy: StrategyTag): Promise<void> {
     decimals: result.decimals,
     tx: result.txSig,
     note: result.note,
-    stake_usd: cfg.stakeUsd
+    stake_usd: stake
   });
 }
 
@@ -533,10 +624,20 @@ async function checkExits(): Promise<void> {
       if (pnlPct > pos.peakSeen) pos.peakSeen = pnlPct;
       const ageMin = (Date.now() - pos.entryAtMs) / 60000;
 
-      const decision =
+      let decision: ExitDecision =
         pos.strategy === "fixed"
           ? decideFixed(pnlPct, ageMin)
           : decideHybrid(pnlPct, pos.peakSeen, ageMin);
+
+      // Follow the smart wallets out once enough of them have sold
+      if (!decision.exit && cfg.followSmartExits && pos.followWallets?.length) {
+        const since = pos.followSinceMs ?? pos.entryAtMs;
+        const s = soldFraction(buffer.recent(since), pos.followWallets, pos.tokenAddress, since);
+        if (s.fraction >= cfg.smartExitFraction) {
+          log.info(`👣 ${s.sold} of ${s.of} smart wallets sold $${pos.symbol}; following them out`);
+          decision = { exit: true, reason: "smart_exit" };
+        }
+      }
 
       if (decision.exit) {
         await closePosition(pos, price, pnlPct, ageMin, decision.reason!);
@@ -551,10 +652,11 @@ async function closePosition(
   exitPrice: number,
   pnlPct: number,
   ageMin: number,
-  reason: "tp" | "sl" | "trail" | "timeout"
+  reason: ExitReason
 ): Promise<void> {
-  const emoji = reason === "tp" || reason === "trail" ? "🟢" : reason === "sl" ? "🔴" : "🟡";
-  const label = reason === "tp" ? "TP HIT" : reason === "trail" ? "TRAIL EXIT" : reason === "sl" ? "SL HIT" : "TIMEOUT";
+  const emoji = reason === "tp" || reason === "trail" ? "🟢" : reason === "sl" ? "🔴" : reason === "smart_exit" ? "👣" : "🟡";
+  const label =
+    reason === "tp" ? "TP HIT" : reason === "trail" ? "TRAIL EXIT" : reason === "sl" ? "SL HIT" : reason === "smart_exit" ? "SMART EXIT" : "TIMEOUT";
   const stratLabel = cfg.strategy === "both" ? ` [${pos.strategy}]` : "";
   log.hl(
     `${emoji} ${label}${stratLabel}  $${pos.symbol}  ${pnlPct >= 0 ? "+" : ""}${pnlPct.toFixed(1)}%  → exit @ $${exitPrice.toPrecision(4)}  (peak ${pos.peakSeen.toFixed(1)}%, held ${Math.round(ageMin)}m)`
@@ -587,6 +689,7 @@ async function closePosition(
   }
 
   const realizedUsd = (pos.stakeUsd * pnlPct) / 100;
+  dailyPnl.add(pos.strategy, realizedUsd);
   log.info(
     `📝 ${exec.mode.toUpperCase()} SELL${stratLabel}  $${pos.symbol}  P&L ${realizedUsd >= 0 ? "+" : ""}$${realizedUsd.toFixed(2)}  (held ${Math.round(ageMin)}m)`
   );
@@ -666,6 +769,19 @@ async function main(): Promise<void> {
 
   await initAudit(cfg.dataDir);
   await loadPositions();
+  try {
+    dailyPnl.loadFromAudit(await fs.readFile(path.join(cfg.dataDir, "trades.jsonl"), "utf8"));
+  } catch {
+    // no trade log yet
+  }
+  log.info(
+    `📐 trade management: ${cfg.stakeScaling ? `stake $${(cfg.stakeUsd * cfg.stakeMinMult).toFixed(0)}-$${(cfg.stakeUsd * cfg.stakeMaxMult).toFixed(0)} by score` : `stake $${cfg.stakeUsd}`}` +
+      `${cfg.maxChasePct > 0 ? `, skip if up >${cfg.maxChasePct}% from smart entry` : ""}` +
+      `${cfg.followSmartExits ? `, sell when ${Math.round(cfg.smartExitFraction * 100)}% of the smart wallets sell` : ""}` +
+      `${cfg.maxOpenPositions > 0 ? `, max ${cfg.maxOpenPositions} open` : ""}` +
+      `${cfg.dailyLossLimitUsd > 0 ? `, stop for the day at -$${cfg.dailyLossLimitUsd}` : ""}` +
+      ` (per strategy)`
+  );
 
   if (cfg.safetyChecks) {
     safety = createSafetyChecker({
