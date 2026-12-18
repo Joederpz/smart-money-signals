@@ -108,6 +108,10 @@ All in `.env`. Defaults shown in `.env.example`.
 | `VOL_STOPS` | `false` | Size each position's stop-loss and trailing stop to the token's typical hourly move |
 | `VOL_SL_MULT` / `SL_MIN_PCT` / `SL_MAX_PCT` | `0.5` / `10` / `40` | Stop-loss = multiplier × hourly move, kept within the bounds |
 | `VOL_TRAIL_MULT` / `TRAIL_MIN_PCT` / `TRAIL_MAX_PCT` | `0.5` / `10` / `40` | Trailing stop, the same way |
+| `RECORD` | `true` | Save signals, smart-wallet trades and price samples to `DATA_DIR/record/` for `npm run replay` |
+| `RECORD_SAMPLE_SEC` | `60` | Seconds between price samples per watched token (5 or more) |
+| `RECORD_WATCH_MIN` | `MAX_HOLD_MIN` | Minutes to keep sampling a token after its signal |
+| `RECORD_MAX_WATCH` | `50` | Most tokens sampled at once; when full, new signals are recorded but not sampled |
 
 ## Simulation mode (default)
 
@@ -196,6 +200,20 @@ These catch the usual rug setups, not all of them: the bot doesn't check how con
 
   With the default `fixed` exit at +50%, only steps below +50% ever fire, because the whole position is sold there. Example from an offline sim run with a $150 stake on a token that went to +60%, +110% and back to +50%: hybrid without the ladder made $75; with it, $101.25. When the same token went to +60% and then fell to -10%, hybrid with the ladder closed at +$11.25 instead of still holding at a loss.
 - **Stops sized to the token** (`VOL_STOPS=true`). A 20% stop is noise for a token that swings 80% an hour and loose for one that swings 10%. Before each buy the bot reads the most liquid pool's 5-minute, 1-hour and 6-hour price changes from DexScreener, scales each to one hour (5m × √12, 6h ÷ √6) and takes the largest as the token's typical hourly move. The stop-loss is `VOL_SL_MULT` × that move, kept between `SL_MIN_PCT` and `SL_MAX_PCT`; the hybrid trailing stop works the same with the `TRAIL_` settings. The stops are fixed at entry and saved with the position. If DexScreener has no data, the position uses `SL_PCT` and `TRAIL_PCT`. It's off by default because it hasn't been backtested; with it off, the `open` line in the log and `trades.jsonl` (`vol_sl_pct`, `vol_trail_pct`, `vol_1h_pct`) still show what it would have used, so a sim run shows how often it would have changed the outcome.
+
+### Replay: tune the settings on what the bot saw
+
+Every run records what it sees to `DATA_DIR/record/` (one JSON line per signal, smart-wallet trade and price sample, a file per UTC day). Nothing leaves your machine and nothing is traded. After a few days of sim or live running, replay those days against other settings:
+
+```bash
+npm run replay                                   # your current settings
+npm run replay -- --tp 50,80,120 --sl 15,20,30   # every combination
+npm run replay -- --strategy fixed,hybrid --ladder "off;50:25,100:25;30:30" --top 10
+```
+
+Each flag takes a comma list of values to try (`--ladder` alternatives are separated by `;`): `--strategy`, `--min-score`, `--tp`, `--sl`, `--trail`, `--trail-after`, `--max-hold`, `--ladder`, `--breakeven`, `--chase`, `--smart-exit`, `--vol-stops`. `--cost 1` (the default) charges 1% slippage and fees each way, `--include-unsafe` also trades signals the rug check flagged, and a path argument replays other files. The table shows trades, win rate, total and percent return, the worst trade and the deepest drawdown for each combination, best first, with your current settings marked. The exit rules are the same code the bot runs, so a replay of your current settings at `--cost 0` matches what the sim did.
+
+Read the results with care: price samples are a minute apart by default, so a replay sees a stop or target a little late; a small sample flatters whatever fits it; and picking the best of many combinations on the same days overfits. Prefer settings that do well across several separate days to the single best row.
 
 ## What it does NOT do
 
