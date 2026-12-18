@@ -25,7 +25,9 @@ import { loadWallets, type Wallet } from "./wallets.js";
 import { pollBatch, bufferStats, buffer } from "./poll.js";
 import { startWalletStream, type WalletStream } from "./stream.js";
 import { startRpcFeed } from "./rpcfeed.js";
-import { detectSignals as detectLocal, type LocalSignal } from "./detect.js";
+import { detectSignals as detectLocal, configureScoring, type LocalSignal } from "./detect.js";
+import { createWalletStats, type WalletStats } from "./walletstats.js";
+import { createSafetyChecker, type SafetyChecker } from "./safety.js";
 import { sampleAndDetectStealth, stealthStats } from "./stealth.js";
 
 // ─── config ──────────────────────────────────────────────────────────────────
@@ -98,7 +100,23 @@ const cfg = {
   priorityMaxLamports: Number(process.env.PRIORITY_MAX_LAMPORTS ?? 1_000_000),
   // Jupiter API key from portal.jup.ag. Jupiter has deprecated the keyless
   // lite-api.jup.ag; with a key the bot uses api.jup.ag instead.
-  jupiterApiKey: process.env.JUPITER_API_KEY ?? ""
+  jupiterApiKey: process.env.JUPITER_API_KEY ?? "",
+
+  // Free rug checks before every buy (safety.ts). On by default.
+  safetyChecks: process.env.SAFETY_CHECKS !== "false",
+  minLiquidityUsd: Number(process.env.MIN_LIQUIDITY_USD ?? 5000),
+  allowMintAuthority: process.env.ALLOW_MINT_AUTHORITY === "true",
+  allowFreezeAuthority: process.env.ALLOW_FREEZE_AUTHORITY === "true",
+
+  // Smarter scoring (standalone mode). WALLET_LEARNING scores each tracked
+  // wallet by how often its buys were up WALLET_WIN_PCT after
+  // WALLET_SCORE_HORIZON_MIN, and weights signals by it (walletstats.ts).
+  walletLearning: process.env.WALLET_LEARNING !== "false",
+  walletScoreHorizonMin: Number(process.env.WALLET_SCORE_HORIZON_MIN ?? 60),
+  walletWinPct: Number(process.env.WALLET_WIN_PCT ?? 10),
+  // A buy this many minutes old counts half as much in a signal's score.
+  // 0 turns the decay off.
+  scoreHalfLifeMin: Number(process.env.SCORE_HALF_LIFE_MIN ?? 30)
 };
 
 function validateConfig(): string[] {
@@ -119,6 +137,15 @@ function validateConfig(): string[] {
   if (!(cfg.rpcMaxRps > 0)) problems.push("RPC_MAX_RPS must be greater than 0");
   if (cfg.rpcWsUrl && !/^wss?:\/\/[^\s]+$/.test(cfg.rpcWsUrl)) problems.push("RPC_WS_URL must start with wss:// (or ws://)");
   if (cfg.grpcEndpoint && !/^https?:\/\/[^\s]+$/.test(cfg.grpcEndpoint)) problems.push("GRPC_ENDPOINT must be a full URL starting with https:// (or http://)");
+  if (!(cfg.minLiquidityUsd >= 0)) problems.push("MIN_LIQUIDITY_USD must be 0 or more");
+  if (!(cfg.walletScoreHorizonMin >= 5 && cfg.walletScoreHorizonMin <= 1440)) problems.push("WALLET_SCORE_HORIZON_MIN must be from 5 to 1440");
+  if (!(cfg.walletWinPct >= 0 && cfg.walletWinPct <= 1000)) problems.push("WALLET_WIN_PCT must be from 0 to 1000");
+  if (!(cfg.scoreHalfLifeMin >= 0)) problems.push("SCORE_HALF_LIFE_MIN must be 0 or more");
+  for (const name of ["SAFETY_CHECKS", "WALLET_LEARNING", "ALLOW_MINT_AUTHORITY", "ALLOW_FREEZE_AUTHORITY"]) {
+    const v = process.env[name];
+    if (v !== undefined && v !== "" && v !== "true" && v !== "false") problems.push(`${name} must be true or false (got ${v})`);
+  }
+  if (cfg.live && !cfg.safetyChecks) problems.push("SAFETY_CHECKS=false is sim-only; live mode always checks tokens before buying");
   return problems;
 }
 
@@ -340,6 +367,13 @@ async function checkForNewSignalsStandalone(): Promise<void> {
   }
   buffer.prune();
 
+  // Check buys that are now WALLET_SCORE_HORIZON_MIN old and update the
+  // wallets' track records (a few price lookups per tick).
+  if (walletStats) {
+    await walletStats.evaluate(fetchPrice);
+    await walletStats.save();
+  }
+
   // Periodic buffer status (every 5 min)
   if (Date.now() - lastBufferReportMs > 5 * 60 * 1000) {
     const bs = bufferStats();
@@ -351,6 +385,11 @@ async function checkForNewSignalsStandalone(): Promise<void> {
       );
     } else {
       log.info(`📦 buffer: ${bs.size} trades, ${bs.wallets_tracked} wallets ingested so far`);
+    }
+    if (walletStats) {
+      const ws = walletStats.summary();
+      const best = ws.best.map((b) => `${b.wallet.slice(0, 4)}… ${Math.round(b.winRate * 100)}% of ${b.checked}`).join(", ");
+      log.info(`🧠 track records: ${ws.scored} wallets with 3+ checked buys, ${ws.pending} buys waiting to be checked${best ? ` | best: ${best}` : ""}`);
     }
     lastBufferReportMs = Date.now();
   }
@@ -409,8 +448,28 @@ async function checkForNewSignals(): Promise<void> {
   return cfg.standalone ? checkForNewSignalsStandalone() : checkForNewSignalsViaSDK();
 }
 
+let safety: SafetyChecker | null = null;
+let walletStats: WalletStats | null = null;
+
 async function openPosition(sig: Signal, strategy: StrategyTag): Promise<void> {
   const label = cfg.strategy === "both" ? ` [${strategy}]` : "";
+  if (safety) {
+    const verdict = await safety.check(sig.token.address);
+    if (!verdict.ok) {
+      log.warn(`⛔ skipping #${sig.id}${label} $${sig.token.symbol}: ${verdict.reasons.join("; ")}`);
+      await audit({
+        event: "skipped_unsafe",
+        strategy,
+        signal_id: sig.id,
+        symbol: sig.token.symbol,
+        address: sig.token.address,
+        score: sig.score,
+        reasons: verdict.reasons,
+        liquidity_usd: verdict.liquidityUsd
+      });
+      return;
+    }
+  }
   log.hl(
     `🚨 NEW SIGNAL #${sig.id}${label}  $${sig.token.symbol}  ${sig.kind}  score ${sig.score}  → opening $${cfg.stakeUsd}`
   );
@@ -608,6 +667,21 @@ async function main(): Promise<void> {
   await initAudit(cfg.dataDir);
   await loadPositions();
 
+  if (cfg.safetyChecks) {
+    safety = createSafetyChecker({
+      rpcUrl: cfg.rpcUrl,
+      minLiquidityUsd: cfg.minLiquidityUsd,
+      allowMintAuthority: cfg.allowMintAuthority,
+      allowFreezeAuthority: cfg.allowFreezeAuthority
+    });
+    log.info(
+      `🛡  rug checks on: freeze/mint authority, Token-2022 traps${cfg.minLiquidityUsd > 0 ? `, liquidity ≥ $${cfg.minLiquidityUsd}` : ""}`
+    );
+  } else {
+    log.warn("SAFETY_CHECKS=false: buying tokens without rug checks (sim only)");
+  }
+  configureScoring({ halfLifeMin: cfg.scoreHalfLifeMin > 0 ? cfg.scoreHalfLifeMin : Infinity });
+
   if (cfg.standalone) {
     if (!cfg.birdeyeApiKey) {
       log.info("No BIRDEYE_API_KEY: stealth detection is off and there is no polling fallback if the wallet feed drops.");
@@ -624,6 +698,21 @@ async function main(): Promise<void> {
       log.warn("Falling back to SDK mode for this session — fix the site API, set WALLETS_FILE, or grab a cached wallets.json");
       cfg.standalone = false;
     }
+  }
+
+  if (cfg.standalone && cfg.walletLearning) {
+    walletStats = createWalletStats({
+      file: path.join(cfg.dataDir, "wallet-stats.json"),
+      horizonMs: cfg.walletScoreHorizonMin * 60_000,
+      winPct: cfg.walletWinPct
+    });
+    await walletStats.load();
+    const ws = walletStats;
+    buffer.onTrade((t) => ws.observe(t));
+    configureScoring({ walletWeight: (w) => ws.weight(w) });
+    log.info(
+      `🧠 wallet learning on: a buy counts as a win if it's up ${cfg.walletWinPct}% after ${cfg.walletScoreHorizonMin}m (${ws.summary().wallets} wallets with history)`
+    );
   }
 
   const feed = resolvedFeed();
@@ -739,6 +828,7 @@ async function main(): Promise<void> {
         await Promise.race([currentTick, new Promise((r) => setTimeout(r, 60_000))]);
       }
       await savePositions();
+      await walletStats?.save();
       process.exit(0);
     });
   }

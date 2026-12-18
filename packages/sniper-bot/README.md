@@ -88,6 +88,14 @@ All in `.env`. Defaults shown in `.env.example`.
 | `GRPC_ENDPOINT` | _(empty)_ | Standalone mode: Yellowstone gRPC URL. Streams the tracked wallets' trades instead of polling Birdeye |
 | `GRPC_X_TOKEN` | _(empty)_ | Access token for `GRPC_ENDPOINT`, if your provider uses one |
 | `WALLETS_FILE` | _(empty)_ | Standalone mode: local JSON list of wallets to track instead of the site's list |
+| `SAFETY_CHECKS` | `true` | Free rug checks before every buy. `false` is sim-only |
+| `MIN_LIQUIDITY_USD` | `5000` | Skip tokens whose biggest pool holds less than this. `0` turns the liquidity check off |
+| `ALLOW_MINT_AUTHORITY` | `false` | Buy tokens whose creator can still mint more |
+| `ALLOW_FREEZE_AUTHORITY` | `false` | Buy tokens whose creator can freeze holders (or pause transfers) |
+| `WALLET_LEARNING` | `true` | Standalone mode: weight signals by each wallet's track record |
+| `WALLET_SCORE_HORIZON_MIN` | `60` | How long after a buy it's checked |
+| `WALLET_WIN_PCT` | `10` | A checked buy is a win if the price is up at least this much |
+| `SCORE_HALF_LIFE_MIN` | `30` | A buy this many minutes old counts half as much in the score. `0` = no decay |
 
 ## Simulation mode (default)
 
@@ -155,6 +163,16 @@ In standalone mode the bot normally polls Birdeye for 10 wallets per tick, so wi
 - Every 5 minutes the log shows how many transactions the stream saw, how many were trades and why the rest were skipped.
 
 Setup: `npm install @triton-one/yellowstone-grpc` (it ships a native binary for Linux, macOS and Windows), then set `STANDALONE_MODE=true`, `GRPC_ENDPOINT` and `GRPC_X_TOKEN`. Some providers cap how many addresses one subscription can watch; keep `WALLET_TOP_N` within your plan's limit.
+
+### Smarter guesses: track records, recency and rug checks
+
+The score used to be a fixed formula: almost any two tracked wallets buying the same token within an hour scored over 60, however old the buys were and however those wallets had done before. Three free changes make it an educated guess instead:
+
+- **Track records** (standalone mode, `WALLET_LEARNING`). Every buy a tracked wallet makes is checked again `WALLET_SCORE_HORIZON_MIN` later (default 60 minutes). If the token is up at least `WALLET_WIN_PCT` (default 10%), it's a win for that wallet. The win rate is smoothed as `(wins + 1) / (checked + 2)` so a few lucky or unlucky trades don't swing it, then turned into a weight from 0.5 to 1.5 that multiplies the signal's score. A wallet with no history counts as 1.0, so nothing changes until the bot has learned something. It checks every buy, not only the ones it copied, so a wallet that's been marked down can earn its way back. The record lives in `DATA_DIR/wallet-stats.json`, survives restarts and works in sim mode, so a week of paper trading builds it up before you go live. Every 5 minutes the log shows how many wallets have a record and the best ones. A token with no price left at check time is dropped rather than counted as a loss, because the bot can't tell a rug from a token DexScreener never listed.
+- **Recency.** A cluster's score now fades with the age of its first buy: half at `SCORE_HALF_LIFE_MIN` (30 minutes), a quarter at 60. A lone elite buy keeps 75% of its score at one half-life. Fresh signals score as before.
+- **Rug checks** (every mode, `SAFETY_CHECKS`). Before every buy the bot reads the token's mint with one `getAccountInfo` call and its pools with one DexScreener call, and skips the token if the creator can freeze holders or mint more, if it's a Token-2022 token with a permanent delegate, a transfer hook, a transfer fee (or an authority that can add one), non-transferable tokens, accounts frozen by default or a pause switch, or if its biggest pool holds less than `MIN_LIQUIDITY_USD`. A token DexScreener has no pool for is skipped too, because the bot couldn't price it to manage the exit. If the RPC can't be reached, the token is skipped: "couldn't check" isn't "safe". Skips show in the log and as `skipped_unsafe` in `trades.jsonl`.
+
+These catch the usual rug setups, not all of them: the bot doesn't check how concentrated the supply is, whether the pool's liquidity is locked, or who's behind the token. Each check costs one RPC request per signal, well within a free plan.
 
 ## What it does NOT do
 
