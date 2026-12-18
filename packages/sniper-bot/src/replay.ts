@@ -15,7 +15,7 @@ import { promises as fs } from "fs";
 import path from "path";
 import { pathToFileURL } from "url";
 import { nextAction, type ExitParams } from "./exits.js";
-import { parseLadder, runUpPct, soldFraction, stakeFor, type Rung } from "./trade.js";
+import { parseLadder, runUpPct, soldFraction, stakeCeiling, stakeFor, volSizedStake, type Rung } from "./trade.js";
 import { sellSharePct, volStops, type TxnCounts } from "./volatility.js";
 import type { Trade } from "./poll.js";
 
@@ -101,6 +101,8 @@ export type ReplaySettings = ExitParams & {
   includeUnsafe: boolean;
   stake: { stakeUsd: number; minScore: number; scaling: boolean; minMult: number; maxMult: number };
   volStops: { on: boolean; slMult: number; slMin: number; slMax: number; trailMult: number; trailMin: number; trailMax: number };
+  /** Volatility sizing: scale each stake by slPct over the token's vol stop. */
+  volSizing: { on: boolean; minMult: number };
   /** Order-flow filter: skip when sellers' share of recent trades is above maxSellShare. */
   flow: { on: boolean; maxSellShare: number; minTxns: number };
   /** Cost of each swap in percent of its value (fees, slippage, price impact). */
@@ -176,8 +178,13 @@ export function replay(rec: Records, s: ReplaySettings): ReplayResult {
       }
     }
 
-    const stake = stakeFor(sig.score, s.stake);
-    const vs = s.volStops.on && sig.vol != null ? volStops(sig.vol, s.volStops) : null;
+    const baseStake = stakeFor(sig.score, s.stake);
+    const tokenStops = sig.vol != null ? volStops(sig.vol, s.volStops) : null;
+    const vs = s.volStops.on ? tokenStops : null;
+    const stake =
+      s.volSizing.on && tokenStops
+        ? volSizedStake(baseStake, s.slPct, tokenStops.slPct, s.volSizing.minMult, stakeCeiling(s.stake))
+        : baseStake;
     const entryCost = entry.p * (1 + c);
     const legUsd = (share: number, p: number) => stake * share * ((p * (1 - c)) / entryCost - 1);
 
@@ -289,6 +296,10 @@ export function baseSettings(): ReplaySettings {
       trailMin: num("TRAIL_MIN_PCT", 10),
       trailMax: num("TRAIL_MAX_PCT", 40)
     },
+    volSizing: {
+      on: env("VOL_SIZING", "false") === "true",
+      minMult: num("VOL_SIZE_MIN_MULT", 0.25)
+    },
     flow: {
       on: env("FLOW_FILTER", "false") === "true",
       maxSellShare: num("MAX_SELL_SHARE", 60),
@@ -325,6 +336,7 @@ export const AXES: Axis[] = [
   { flag: "chase", label: "chase", parse: numParse, apply: (s, v) => (s.maxChasePct = v), show: (s) => (s.maxChasePct > 0 ? `${s.maxChasePct}` : "off") },
   { flag: "smart-exit", label: "smartExit", parse: (v) => (v === "off" ? 0 : numParse(v)), apply: (s, v) => { s.followSmartExits = v > 0; if (v > 0) s.smartExitFraction = v; }, show: (s) => (s.followSmartExits ? `${s.smartExitFraction}` : "off") },
   { flag: "vol-stops", label: "volStops", parse: boolParse, apply: (s, v) => (s.volStops.on = v), show: (s) => (s.volStops.on ? "on" : "off") },
+  { flag: "vol-sizing", label: "volSize", parse: boolParse, apply: (s, v) => (s.volSizing.on = v), show: (s) => (s.volSizing.on ? "on" : "off") },
   { flag: "max-sell", label: "maxSell", parse: (v) => (v === "off" ? 0 : numParse(v)), apply: (s, v) => { s.flow.on = v > 0; if (v > 0) s.flow.maxSellShare = v; }, show: (s) => (s.flow.on ? `${s.flow.maxSellShare}%` : "off") },
   { flag: "flow-min-txns", label: "flowMin", parse: numParse, apply: (s, v) => (s.flow.minTxns = v), show: (s) => (s.flow.on ? `${s.flow.minTxns}` : "-") }
 ];
