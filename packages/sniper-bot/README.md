@@ -105,6 +105,9 @@ All in `.env`. Defaults shown in `.env.example`.
 | `DAILY_LOSS_LIMIT_USD` | `5 × STAKE_USD` | Stop buying for the rest of the UTC day after this much realized loss, per strategy. `0` = off |
 | `TAKE_PROFIT_LADDER` | `50:25,100:25` | Sell part of a winner on the way up: `gain:percent` steps, percent of the original position. `off` = off |
 | `BREAKEVEN_AFTER_PARTIAL` | `true` | After a partial sell, sell the rest if the price falls back to the entry |
+| `VOL_STOPS` | `false` | Size each position's stop-loss and trailing stop to the token's typical hourly move |
+| `VOL_SL_MULT` / `SL_MIN_PCT` / `SL_MAX_PCT` | `0.5` / `10` / `40` | Stop-loss = multiplier × hourly move, kept within the bounds |
+| `VOL_TRAIL_MULT` / `TRAIL_MIN_PCT` / `TRAIL_MAX_PCT` | `0.5` / `10` / `40` | Trailing stop, the same way |
 
 ## Simulation mode (default)
 
@@ -192,6 +195,7 @@ These catch the usual rug setups, not all of them: the bot doesn't check how con
 - **Take profits on the way up.** `TAKE_PROFIT_LADDER` sells slices of a winner at set gains: by default 25% of the original position at +50% and another 25% at +100%, logged as `partial` in `trades.jsonl`. The other half rides on the strategy's own exits, so hybrid can still catch a big run. If the price jumps past several steps between checks, they sell together. Once any slice has sold, `BREAKEVEN_AFTER_PARTIAL` sells the rest if the price falls back to the entry (`breakeven`), so a trade that was up 50% can't end as a loss. The `close` event's `realized_usd` is the whole trade, partial sells included; `final_leg_usd` is the last sell alone.
 
   With the default `fixed` exit at +50%, only steps below +50% ever fire, because the whole position is sold there. Example from an offline sim run with a $150 stake on a token that went to +60%, +110% and back to +50%: hybrid without the ladder made $75; with it, $101.25. When the same token went to +60% and then fell to -10%, hybrid with the ladder closed at +$11.25 instead of still holding at a loss.
+- **Stops sized to the token** (`VOL_STOPS=true`). A 20% stop is noise for a token that swings 80% an hour and loose for one that swings 10%. Before each buy the bot reads the most liquid pool's 5-minute, 1-hour and 6-hour price changes from DexScreener, scales each to one hour (5m × √12, 6h ÷ √6) and takes the largest as the token's typical hourly move. The stop-loss is `VOL_SL_MULT` × that move, kept between `SL_MIN_PCT` and `SL_MAX_PCT`; the hybrid trailing stop works the same with the `TRAIL_` settings. The stops are fixed at entry and saved with the position. If DexScreener has no data, the position uses `SL_PCT` and `TRAIL_PCT`. It's off by default because it hasn't been backtested; with it off, the `open` line in the log and `trades.jsonl` (`vol_sl_pct`, `vol_trail_pct`, `vol_1h_pct`) still show what it would have used, so a sim run shows how often it would have changed the outcome.
 
 ## What it does NOT do
 
