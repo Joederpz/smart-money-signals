@@ -28,7 +28,7 @@ import { startRpcFeed } from "./rpcfeed.js";
 import { detectSignals as detectLocal, configureScoring, type LocalSignal } from "./detect.js";
 import { createWalletStats, type WalletStats } from "./walletstats.js";
 import { createSafetyChecker, type SafetyChecker } from "./safety.js";
-import { stakeFor, runUpPct, soldFraction, DailyPnl, parseLadder, sliceAtomic, type Rung } from "./trade.js";
+import { stakeFor, stakeCeiling, volSizedStake, runUpPct, soldFraction, DailyPnl, parseLadder, sliceAtomic, type Rung } from "./trade.js";
 import { sampleAndDetectStealth, stealthStats } from "./stealth.js";
 import { createMarketLookup, sellSharePct, volStops } from "./volatility.js";
 import { nextAction, type ExitParams, type ExitReason } from "./exits.js";
@@ -156,6 +156,14 @@ const cfg = {
   trailMinPct: Number(process.env.TRAIL_MIN_PCT ?? 10),
   trailMaxPct: Number(process.env.TRAIL_MAX_PCT ?? 40),
 
+  // Volatility sizing (trade.ts). Scale each stake by SL_PCT over the stop the
+  // token's swings call for (the vol stop, whether VOL_STOPS is on or not), so
+  // wild tokens get less money and calm ones more. Never below
+  // VOL_SIZE_MIN_MULT × the stake, never above STAKE_USD × STAKE_MAX_MULT
+  // (STAKE_USD when STAKE_SCALING=false). Off by default.
+  volSizing: process.env.VOL_SIZING === "true",
+  volSizeMinMult: Number(process.env.VOL_SIZE_MIN_MULT ?? 0.25),
+
   // Order-flow filter (volatility.ts). Skip a buy when sellers made more than
   // MAX_SELL_SHARE percent of the token's recent trades on DexScreener: the
   // last 5 minutes if they hold FLOW_MIN_TXNS trades, otherwise the last hour.
@@ -202,6 +210,7 @@ function validateConfig(): string[] {
   if (!(cfg.stakeMinMult > 0 && cfg.stakeMaxMult >= cfg.stakeMinMult && cfg.stakeMaxMult <= 5)) problems.push("STAKE_MIN_MULT must be above 0, and STAKE_MAX_MULT from STAKE_MIN_MULT up to 5");
   if (!(Number.isInteger(cfg.maxOpenPositions) && cfg.maxOpenPositions >= 0)) problems.push("MAX_OPEN_POSITIONS must be a whole number, 0 or more");
   if (!(cfg.dailyLossLimitUsd >= 0)) problems.push("DAILY_LOSS_LIMIT_USD must be 0 or more");
+  if (!(cfg.volSizeMinMult > 0 && cfg.volSizeMinMult <= 1)) problems.push("VOL_SIZE_MIN_MULT must be above 0 and at most 1");
   if (!(cfg.maxSellShare > 0 && cfg.maxSellShare <= 100)) problems.push("MAX_SELL_SHARE must be above 0 and at most 100");
   if (!(Number.isInteger(cfg.flowMinTxns) && cfg.flowMinTxns >= 1)) problems.push("FLOW_MIN_TXNS must be a whole number, 1 or more");
   if (!(cfg.recordSampleSec >= 5)) problems.push("RECORD_SAMPLE_SEC must be 5 or more");
@@ -215,7 +224,7 @@ function validateConfig(): string[] {
   } catch (e: any) {
     problems.push(`TAKE_PROFIT_LADDER: ${e?.message ?? e}`);
   }
-  for (const name of ["SAFETY_CHECKS", "WALLET_LEARNING", "ALLOW_MINT_AUTHORITY", "ALLOW_FREEZE_AUTHORITY", "FOLLOW_SMART_EXITS", "STAKE_SCALING", "BREAKEVEN_AFTER_PARTIAL", "VOL_STOPS", "FLOW_FILTER", "RECORD"]) {
+  for (const name of ["SAFETY_CHECKS", "WALLET_LEARNING", "ALLOW_MINT_AUTHORITY", "ALLOW_FREEZE_AUTHORITY", "FOLLOW_SMART_EXITS", "STAKE_SCALING", "BREAKEVEN_AFTER_PARTIAL", "VOL_STOPS", "VOL_SIZING", "FLOW_FILTER", "RECORD"]) {
     const v = process.env[name];
     if (v !== undefined && v !== "" && v !== "true" && v !== "false") problems.push(`${name} must be true or false (got ${v})`);
   }
@@ -660,7 +669,7 @@ async function openPosition(sig: Signal, strategy: StrategyTag, extra?: SignalEx
       return;
     }
   }
-  const stake = stakeFor(sig.score, {
+  const baseStake = stakeFor(sig.score, {
     stakeUsd: cfg.stakeUsd,
     minScore: cfg.minScore,
     scaling: cfg.stakeScaling,
@@ -681,6 +690,18 @@ async function openPosition(sig: Signal, strategy: StrategyTag, extra?: SignalEx
           trailMax: cfg.trailMaxPct
         });
   const useVol = cfg.volStops && vs != null;
+  // Size to the token's swings (or just show what that would be when off)
+  const sizedStake =
+    vs == null
+      ? null
+      : volSizedStake(baseStake, cfg.slPct, vs.slPct, cfg.volSizeMinMult, stakeCeiling({ stakeUsd: cfg.stakeUsd, scaling: cfg.stakeScaling, maxMult: cfg.stakeMaxMult }));
+  const stake = cfg.volSizing && sizedStake != null ? sizedStake : baseStake;
+  const sizeNote =
+    sizedStake == null || sizedStake === baseStake
+      ? ""
+      : cfg.volSizing
+        ? ` (sized from $${baseStake} to its swings)`
+        : ` (vol sizing would make it $${sizedStake})`;
   const stopNote =
     vs == null
       ? ""
@@ -693,7 +714,7 @@ async function openPosition(sig: Signal, strategy: StrategyTag, extra?: SignalEx
       : `  sellers ${flow.pct}% of last ${flow.window}` +
         (!cfg.flowFilter && flow.pct > cfg.maxSellShare ? ` (flow filter would skip)` : "");
   log.hl(
-    `🚨 NEW SIGNAL #${sig.id}${label}  $${sig.token.symbol}  ${sig.kind}  score ${Math.round(sig.score)}  → opening $${stake}${stopNote}${flowNote}`
+    `🚨 NEW SIGNAL #${sig.id}${label}  $${sig.token.symbol}  ${sig.kind}  score ${Math.round(sig.score)}  → opening $${stake}${sizeNote}${stopNote}${flowNote}`
   );
   const result = await exec.buy(sig.token.address, stake, sig.token.symbol);
   if (!result.ok) {
@@ -738,6 +759,9 @@ async function openPosition(sig: Signal, strategy: StrategyTag, extra?: SignalEx
     tx: result.txSig,
     note: result.note,
     stake_usd: stake,
+    base_stake_usd: baseStake,
+    vol_sized_stake_usd: sizedStake ?? undefined,
+    vol_sizing: cfg.volSizing,
     vol_1h_pct: volPct ?? undefined,
     sl_pct: useVol ? vs!.slPct : cfg.slPct,
     trail_pct: useVol ? vs!.trailPct : cfg.trailPct,
