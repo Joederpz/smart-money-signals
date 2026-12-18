@@ -30,13 +30,26 @@ const MAX_BUFFER = 50_000;
 class TradeBuffer {
   private trades: Trade[] = [];
   private seen = new Set<string>(); // txHash:tokenAddress:side dedup key
+  private listeners: Array<(t: Trade) => void> = [];
 
   push(t: Trade): boolean {
     const k = `${t.txHash}:${t.tokenAddress}:${t.side}`;
     if (this.seen.has(k)) return false;
     this.seen.add(k);
     this.trades.push(t);
+    for (const fn of this.listeners) {
+      try {
+        fn(t);
+      } catch {
+        // a listener's bug must never drop a trade from the buffer
+      }
+    }
     return true;
+  }
+
+  /** Called once for every new (deduped) trade, whichever feed pushed it. */
+  onTrade(fn: (t: Trade) => void): void {
+    this.listeners.push(fn);
   }
 
   prune() {
