@@ -54,7 +54,7 @@ type CloseEvent = {
   strategy: "fixed" | "hybrid";
   signal_id: number;
   symbol: string;
-  reason: "tp" | "sl" | "trail" | "timeout" | "smart_exit";
+  reason: "tp" | "sl" | "trail" | "timeout" | "smart_exit" | "breakeven" | "empty";
   pnl_pct: number;
   realized_usd: number;
   peak_pct: number;
@@ -108,7 +108,7 @@ function pnlColor(pct: number): string {
 }
 
 function reasonEmoji(r: string): string {
-  return r === "tp" || r === "trail" ? "🟢" : r === "sl" ? "🔴" : r === "smart_exit" ? "👣" : "🟡";
+  return r === "tp" || r === "trail" ? "🟢" : r === "sl" ? "🔴" : r === "smart_exit" ? "👣" : r === "breakeven" ? "↩️" : "🟡";
 }
 
 // ─── main ────────────────────────────────────────────────────────────────────

@@ -103,6 +103,8 @@ All in `.env`. Defaults shown in `.env.example`.
 | `STAKE_MIN_MULT` / `STAKE_MAX_MULT` | `0.5` / `1.5` | Stake at `MIN_SCORE` and at 100, as multiples of `STAKE_USD` |
 | `MAX_OPEN_POSITIONS` | `10` | Most positions open at once, per strategy. `0` = no cap |
 | `DAILY_LOSS_LIMIT_USD` | `5 × STAKE_USD` | Stop buying for the rest of the UTC day after this much realized loss, per strategy. `0` = off |
+| `TAKE_PROFIT_LADDER` | `50:25,100:25` | Sell part of a winner on the way up: `gain:percent` steps, percent of the original position. `off` = off |
+| `BREAKEVEN_AFTER_PARTIAL` | `true` | After a partial sell, sell the rest if the price falls back to the entry |
 
 ## Simulation mode (default)
 
@@ -187,6 +189,9 @@ These catch the usual rug setups, not all of them: the bot doesn't check how con
 - **Follow them out** (standalone mode). Each position remembers the wallets that triggered it. Once `SMART_EXIT_FRACTION` (half) of them have sold the token, the bot sells too, before TP, stop-loss or timeout would (`smart_exit`). If that many have already sold before the bot gets in, it doesn't buy (`skipped_smart_sold`). The bot only sees sells it heard about since it started, because the trade buffer lives in memory.
 - **Size by conviction.** The stake runs from `STAKE_MIN_MULT` × `STAKE_USD` for a signal just at `MIN_SCORE` to `STAKE_MAX_MULT` × for a score of 100. With the defaults that's $50 to $150 on a $100 stake. The score already includes the wallets' track records and how fresh the buys are, so stronger evidence gets more money.
 - **Risk caps.** At most `MAX_OPEN_POSITIONS` (10) per strategy at once (`skipped_cap`). Once a strategy's realized losses since 00:00 UTC reach `DAILY_LOSS_LIMIT_USD` (5 × `STAKE_USD`), it stops opening positions until the next UTC day (`skipped_daily_loss`). Open positions keep being managed either way. The day's total is rebuilt from `trades.jsonl` on restart.
+- **Take profits on the way up.** `TAKE_PROFIT_LADDER` sells slices of a winner at set gains: by default 25% of the original position at +50% and another 25% at +100%, logged as `partial` in `trades.jsonl`. The other half rides on the strategy's own exits, so hybrid can still catch a big run. If the price jumps past several steps between checks, they sell together. Once any slice has sold, `BREAKEVEN_AFTER_PARTIAL` sells the rest if the price falls back to the entry (`breakeven`), so a trade that was up 50% can't end as a loss. The `close` event's `realized_usd` is the whole trade, partial sells included; `final_leg_usd` is the last sell alone.
+
+  With the default `fixed` exit at +50%, only steps below +50% ever fire, because the whole position is sold there. Example from an offline sim run with a $150 stake on a token that went to +60%, +110% and back to +50%: hybrid without the ladder made $75; with it, $101.25. When the same token went to +60% and then fell to -10%, hybrid with the ladder closed at +$11.25 instead of still holding at a loss.
 
 ## What it does NOT do
 
