@@ -34,6 +34,8 @@ export type RecSignal = {
   /** [buys, sells] over 5 minutes and 1 hour at the signal. */
   tx5?: [number, number];
   tx1?: [number, number];
+  /** The wallet that launched the token, when found. */
+  cr?: string;
   safe?: boolean;
 };
 
@@ -103,6 +105,8 @@ export type ReplaySettings = ExitParams & {
   volStops: { on: boolean; slMult: number; slMin: number; slMax: number; trailMult: number; trailMin: number; trailMax: number };
   /** Volatility sizing: scale each stake by slPct over the token's vol stop. */
   volSizing: { on: boolean; minMult: number };
+  /** Creator checks: most open per creator, and losing tokens before a creator is skipped (0 = off). */
+  creator: { maxPer: number; banLosses: number };
   /** Order-flow filter: skip when sellers' share of recent trades is above maxSellShare. */
   flow: { on: boolean; maxSellShare: number; minTxns: number };
   /** Cost of each swap in percent of its value (fees, slippage, price impact). */
@@ -118,6 +122,10 @@ export type TradeResult = {
   realizedUsd: number;
   reason: string;
   open: boolean;
+  creator?: string;
+  /** When the position opened and closed (Infinity while still open). */
+  entryAt: number;
+  exitAt: number;
 };
 
 export type ReplayResult = {
@@ -170,6 +178,20 @@ export function replay(rec: Records, s: ReplaySettings): ReplayResult {
         continue;
       }
     }
+    if (sig.cr && (s.creator.maxPer > 0 || s.creator.banLosses > 0)) {
+      const mine = trades.filter((x) => x.creator === sig.cr);
+      const done = mine.filter((x) => x.exitAt <= entry.t);
+      const losses = done.filter((x) => x.realizedUsd < 0).length;
+      const wins = done.filter((x) => x.realizedUsd > 0).length;
+      if (s.creator.banLosses > 0 && losses >= s.creator.banLosses && losses > wins) {
+        skip("creator");
+        continue;
+      }
+      if (s.creator.maxPer > 0 && mine.filter((x) => x.entryAt <= entry.t && entry.t < x.exitAt).length >= s.creator.maxPer) {
+        skip("creator_cap");
+        continue;
+      }
+    }
     if (s.maxChasePct > 0 && sig.entry) {
       const up = runUpPct(entry.p, sig.entry);
       if (up != null && up > s.maxChasePct) {
@@ -192,7 +214,7 @@ export function replay(rec: Records, s: ReplaySettings): ReplayResult {
     let rungsDone = 0;
     let soldShare = 0;
     let realized = 0;
-    let closed: { reason: string } | null = null;
+    let closed: { reason: string; at: number } | null = null;
     let last = entry;
     for (let i = startIdx + 1; i < series.length; i++) {
       const x = series[i];
@@ -219,12 +241,22 @@ export function replay(rec: Records, s: ReplaySettings): ReplayResult {
         rungsDone += a.count;
       } else if (a.kind === "close") {
         realized += legUsd(1 - soldShare, x.p);
-        closed = { reason: a.reason };
+        closed = { reason: a.reason, at: x.t };
         break;
       }
     }
     if (!closed) realized += legUsd(1 - soldShare, last.p); // valued at the last price seen
-    trades.push({ token: sig.tk, symbol: sig.sym ?? sig.tk.slice(0, 6), stakeUsd: stake, realizedUsd: realized, reason: closed?.reason ?? "open", open: !closed });
+    trades.push({
+      token: sig.tk,
+      symbol: sig.sym ?? sig.tk.slice(0, 6),
+      stakeUsd: stake,
+      realizedUsd: realized,
+      reason: closed?.reason ?? "open",
+      open: !closed,
+      creator: sig.cr,
+      entryAt: entry.t,
+      exitAt: closed ? closed.at : Infinity
+    });
   }
   return { trades, skipped };
 }
@@ -296,6 +328,10 @@ export function baseSettings(): ReplaySettings {
       trailMin: num("TRAIL_MIN_PCT", 10),
       trailMax: num("TRAIL_MAX_PCT", 40)
     },
+    creator: {
+      maxPer: env("CREATOR_CHECKS", "true") === "false" ? 0 : num("MAX_PER_CREATOR", 1),
+      banLosses: env("CREATOR_CHECKS", "true") === "false" ? 0 : num("CREATOR_BAN_LOSSES", 2)
+    },
     volSizing: {
       on: env("VOL_SIZING", "false") === "true",
       minMult: num("VOL_SIZE_MIN_MULT", 0.25)
@@ -336,6 +372,8 @@ export const AXES: Axis[] = [
   { flag: "chase", label: "chase", parse: numParse, apply: (s, v) => (s.maxChasePct = v), show: (s) => (s.maxChasePct > 0 ? `${s.maxChasePct}` : "off") },
   { flag: "smart-exit", label: "smartExit", parse: (v) => (v === "off" ? 0 : numParse(v)), apply: (s, v) => { s.followSmartExits = v > 0; if (v > 0) s.smartExitFraction = v; }, show: (s) => (s.followSmartExits ? `${s.smartExitFraction}` : "off") },
   { flag: "vol-stops", label: "volStops", parse: boolParse, apply: (s, v) => (s.volStops.on = v), show: (s) => (s.volStops.on ? "on" : "off") },
+  { flag: "max-per-creator", label: "perCreator", parse: (v) => (v === "off" ? 0 : numParse(v)), apply: (s, v) => (s.creator.maxPer = v), show: (s) => (s.creator.maxPer > 0 ? `${s.creator.maxPer}` : "off") },
+  { flag: "creator-ban", label: "creatorBan", parse: (v) => (v === "off" ? 0 : numParse(v)), apply: (s, v) => (s.creator.banLosses = v), show: (s) => (s.creator.banLosses > 0 ? `${s.creator.banLosses}` : "off") },
   { flag: "vol-sizing", label: "volSize", parse: boolParse, apply: (s, v) => (s.volSizing.on = v), show: (s) => (s.volSizing.on ? "on" : "off") },
   { flag: "max-sell", label: "maxSell", parse: (v) => (v === "off" ? 0 : numParse(v)), apply: (s, v) => { s.flow.on = v > 0; if (v > 0) s.flow.maxSellShare = v; }, show: (s) => (s.flow.on ? `${s.flow.maxSellShare}%` : "off") },
   { flag: "flow-min-txns", label: "flowMin", parse: numParse, apply: (s, v) => (s.flow.minTxns = v), show: (s) => (s.flow.on ? `${s.flow.minTxns}` : "-") }
@@ -453,7 +491,7 @@ async function main(): Promise<void> {
   const sk = replay(rec, base).skipped;
   if (Object.keys(sk).length) console.log(`(skipped with current settings: ${Object.entries(sk).map(([k, v]) => `${k} ${v}`).join(", ")})`);
   console.log(
-    "\nThis replays each signal on its own: it doesn't apply MAX_OPEN_POSITIONS or the daily loss limit, and prices are only as fine as the recording (RECORD_SAMPLE_SEC). Few signals means the ranking is mostly luck."
+    "\nApart from the creator checks, this replays each signal on its own: it doesn't apply MAX_OPEN_POSITIONS or the daily loss limit, and prices are only as fine as the recording (RECORD_SAMPLE_SEC). Few signals means the ranking is mostly luck."
   );
 }
 

@@ -28,6 +28,7 @@ import { startRpcFeed } from "./rpcfeed.js";
 import { detectSignals as detectLocal, configureScoring, type LocalSignal } from "./detect.js";
 import { createWalletStats, type WalletStats } from "./walletstats.js";
 import { createSafetyChecker, type SafetyChecker } from "./safety.js";
+import { CreatorBook, createCreatorLookup, openFromCreator } from "./creator.js";
 import { stakeFor, stakeCeiling, volSizedStake, runUpPct, soldFraction, DailyPnl, parseLadder, sliceAtomic, type Rung } from "./trade.js";
 import { sampleAndDetectStealth, stealthStats } from "./stealth.js";
 import { createMarketLookup, sellSharePct, volStops } from "./volatility.js";
@@ -156,6 +157,15 @@ const cfg = {
   trailMinPct: Number(process.env.TRAIL_MIN_PCT ?? 10),
   trailMaxPct: Number(process.env.TRAIL_MAX_PCT ?? 40),
 
+  // Creator checks (creator.ts). Find who launched each token (the payer of
+  // its first transaction, from free RPC calls) and skip it when the bot
+  // already holds MAX_PER_CREATOR of that creator's tokens, or has lost on
+  // CREATOR_BAN_LOSSES of them and lost more often than it won. 0 turns
+  // either off. A creator that can't be found never blocks a buy.
+  creatorChecks: process.env.CREATOR_CHECKS !== "false",
+  maxPerCreator: Number(process.env.MAX_PER_CREATOR ?? 1),
+  creatorBanLosses: Number(process.env.CREATOR_BAN_LOSSES ?? 2),
+
   // Volatility sizing (trade.ts). Scale each stake by SL_PCT over the stop the
   // token's swings call for (the vol stop, whether VOL_STOPS is on or not), so
   // wild tokens get less money and calm ones more. Never below
@@ -210,6 +220,8 @@ function validateConfig(): string[] {
   if (!(cfg.stakeMinMult > 0 && cfg.stakeMaxMult >= cfg.stakeMinMult && cfg.stakeMaxMult <= 5)) problems.push("STAKE_MIN_MULT must be above 0, and STAKE_MAX_MULT from STAKE_MIN_MULT up to 5");
   if (!(Number.isInteger(cfg.maxOpenPositions) && cfg.maxOpenPositions >= 0)) problems.push("MAX_OPEN_POSITIONS must be a whole number, 0 or more");
   if (!(cfg.dailyLossLimitUsd >= 0)) problems.push("DAILY_LOSS_LIMIT_USD must be 0 or more");
+  if (!(Number.isInteger(cfg.maxPerCreator) && cfg.maxPerCreator >= 0)) problems.push("MAX_PER_CREATOR must be a whole number, 0 or more");
+  if (!(Number.isInteger(cfg.creatorBanLosses) && cfg.creatorBanLosses >= 0)) problems.push("CREATOR_BAN_LOSSES must be a whole number, 0 or more");
   if (!(cfg.volSizeMinMult > 0 && cfg.volSizeMinMult <= 1)) problems.push("VOL_SIZE_MIN_MULT must be above 0 and at most 1");
   if (!(cfg.maxSellShare > 0 && cfg.maxSellShare <= 100)) problems.push("MAX_SELL_SHARE must be above 0 and at most 100");
   if (!(Number.isInteger(cfg.flowMinTxns) && cfg.flowMinTxns >= 1)) problems.push("FLOW_MIN_TXNS must be a whole number, 1 or more");
@@ -224,7 +236,7 @@ function validateConfig(): string[] {
   } catch (e: any) {
     problems.push(`TAKE_PROFIT_LADDER: ${e?.message ?? e}`);
   }
-  for (const name of ["SAFETY_CHECKS", "WALLET_LEARNING", "ALLOW_MINT_AUTHORITY", "ALLOW_FREEZE_AUTHORITY", "FOLLOW_SMART_EXITS", "STAKE_SCALING", "BREAKEVEN_AFTER_PARTIAL", "VOL_STOPS", "VOL_SIZING", "FLOW_FILTER", "RECORD"]) {
+  for (const name of ["SAFETY_CHECKS", "WALLET_LEARNING", "ALLOW_MINT_AUTHORITY", "ALLOW_FREEZE_AUTHORITY", "FOLLOW_SMART_EXITS", "STAKE_SCALING", "BREAKEVEN_AFTER_PARTIAL", "VOL_STOPS", "VOL_SIZING", "FLOW_FILTER", "CREATOR_CHECKS", "RECORD"]) {
     const v = process.env[name];
     if (v !== undefined && v !== "" && v !== "true" && v !== "false") problems.push(`${name} must be true or false (got ${v})`);
   }
@@ -280,6 +292,8 @@ type Position = {
   // position uses SL_PCT and TRAIL_PCT.
   slPct?: number;
   trailPct?: number;
+  // The wallet that launched the token, when it could be found (creator.ts).
+  creator?: string;
 };
 
 let positions: Record<string, Position> = {};
@@ -560,6 +574,8 @@ let walletStats: WalletStats | null = null;
 
 const dailyPnl = new DailyPnl();
 const marketLookup = createMarketLookup();
+const creatorBook = new CreatorBook();
+let creatorLookup: ((mint: string) => Promise<string | null>) | null = null;
 let recorder: Recorder | null = null;
 const recordedSignals = new Set<string>();
 
@@ -568,12 +584,13 @@ async function recordSignal(id: string, s: { token: string; symbol: string; kind
   if (!recorder || recordedSignals.has(id)) return;
   recordedSignals.add(id);
   if (recordedSignals.size > 5000) recordedSignals.clear();
-  const [price, market, verdict] = await Promise.all([
+  const [price, market, verdict, creator] = await Promise.all([
     fetchPrice(s.token),
     marketLookup(s.token),
-    safety ? safety.check(s.token) : Promise.resolve(null)
+    safety ? safety.check(s.token) : Promise.resolve(null),
+    creatorLookup ? creatorLookup(s.token) : Promise.resolve(null)
   ]);
-  recorder.signal({ ...s, price, volPct: market.vol, txns: market.txns, safe: verdict?.ok, unsafe: verdict?.reasons });
+  recorder.signal({ ...s, price, volPct: market.vol, txns: market.txns, creator, safe: verdict?.ok, unsafe: verdict?.reasons });
   if (price != null) recorder.price(s.token, price);
 }
 
@@ -640,9 +657,36 @@ async function openPosition(sig: Signal, strategy: StrategyTag, extra?: SignalEx
     }
   }
 
-  // Are sellers outweighing buyers right now? (one cached DexScreener read,
+  // Who launched it, and how have their tokens gone for us? Looked up next to
+  // the DexScreener read so the two waits overlap.
+  const [market, creator] = await Promise.all([
+    marketLookup(sig.token.address),
+    creatorLookup ? creatorLookup(sig.token.address) : Promise.resolve(null)
+  ]);
+  if (creator) {
+    const short = `${creator.slice(0, 4)}…${creator.slice(-4)}`;
+    if (creatorBook.banned(strategy, creator, cfg.creatorBanLosses)) {
+      const t = creatorBook.get(strategy, creator);
+      return skip("skipped_creator", sig, strategy, `its creator ${short} has lost us money on ${t.losses} of ${t.trades} tokens (CREATOR_BAN_LOSSES=${cfg.creatorBanLosses})`, {
+        creator,
+        creator_trades: t.trades,
+        creator_losses: t.losses,
+        creator_realized_usd: t.realizedUsd
+      });
+    }
+    if (cfg.maxPerCreator > 0) {
+      const held = openFromCreator(Object.values(positions), strategy, creator);
+      if (held >= cfg.maxPerCreator) {
+        return skip("skipped_creator_cap", sig, strategy, `already holding ${held} token${held === 1 ? "" : "s"} from its creator ${short} (MAX_PER_CREATOR=${cfg.maxPerCreator})`, {
+          creator,
+          held
+        });
+      }
+    }
+  }
+
+  // Are sellers outweighing buyers right now? (the DexScreener read above is
   // shared with the volatility stops below)
-  const market = await marketLookup(sig.token.address);
   const flow = sellSharePct(market.txns, cfg.flowMinTxns);
   if (cfg.flowFilter && flow && flow.pct > cfg.maxSellShare) {
     return skip("skipped_flow", sig, strategy, `sellers made ${flow.pct}% of the last ${flow.window}'s ${flow.txns} trades (MAX_SELL_SHARE=${cfg.maxSellShare})`, {
@@ -741,7 +785,8 @@ async function openPosition(sig: Signal, strategy: StrategyTag, extra?: SignalEx
     followWallets: extra?.buyers.length ? extra.buyers : undefined,
     followSinceMs: extra?.buyers.length ? extra.firstBuyMs : undefined,
     slPct: useVol ? vs!.slPct : undefined,
-    trailPct: useVol ? vs!.trailPct : undefined
+    trailPct: useVol ? vs!.trailPct : undefined,
+    creator: creator ?? undefined
   };
   await savePositions();
   await audit({
@@ -771,7 +816,8 @@ async function openPosition(sig: Signal, strategy: StrategyTag, extra?: SignalEx
     sell_share_pct: flow?.pct,
     flow_window: flow?.window,
     flow_txns: flow?.txns,
-    flow_filter: cfg.flowFilter
+    flow_filter: cfg.flowFilter,
+    creator: creator ?? undefined
   });
 }
 
@@ -875,6 +921,7 @@ async function takePartial(pos: Position, price: number, pnlPct: number, due: { 
       held_minutes: (Date.now() - pos.entryAtMs) / 60000,
       note: result.note
     });
+    if (pos.creator) creatorBook.add(pos.strategy, pos.creator, pos.partialUsd ?? 0);
     delete positions[pos.key];
     return;
   }
@@ -996,6 +1043,7 @@ async function closePosition(
     tx: result.txSig,
     note: result.note
   });
+  if (pos.creator) creatorBook.add(pos.strategy, pos.creator, realizedUsd);
   delete positions[pos.key];
   await savePositions();
 }
@@ -1055,7 +1103,9 @@ async function main(): Promise<void> {
   await initAudit(cfg.dataDir);
   await loadPositions();
   try {
-    dailyPnl.loadFromAudit(await fs.readFile(path.join(cfg.dataDir, "trades.jsonl"), "utf8"));
+    const auditText = await fs.readFile(path.join(cfg.dataDir, "trades.jsonl"), "utf8");
+    dailyPnl.loadFromAudit(auditText);
+    creatorBook.loadFromAudit(auditText);
   } catch {
     // no trade log yet
   }
@@ -1083,6 +1133,14 @@ async function main(): Promise<void> {
     );
   } else {
     log.warn("SAFETY_CHECKS=false: buying tokens without rug checks (sim only)");
+  }
+  if (cfg.creatorChecks && (cfg.maxPerCreator > 0 || cfg.creatorBanLosses > 0 || cfg.record)) {
+    creatorLookup = createCreatorLookup({ rpcUrl: cfg.rpcUrl });
+    const parts = [
+      cfg.maxPerCreator > 0 ? `at most ${cfg.maxPerCreator} open per creator` : "",
+      cfg.creatorBanLosses > 0 ? `skip creators after ${cfg.creatorBanLosses} losing tokens` : ""
+    ].filter(Boolean);
+    if (parts.length) log.info(`👤 creator checks on: ${parts.join(", ")} (per strategy)`);
   }
   configureScoring({ halfLifeMin: cfg.scoreHalfLifeMin > 0 ? cfg.scoreHalfLifeMin : Infinity });
 
