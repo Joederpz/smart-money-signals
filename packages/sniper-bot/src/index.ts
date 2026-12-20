@@ -18,7 +18,8 @@ import "dotenv/config";
 import { SmartMoney, type Signal, type SignalKind } from "@smartmoney/sdk";
 import { promises as fs } from "fs";
 import path from "path";
-import { audit, initAudit, log } from "./log.js";
+import { audit, initAudit, log, onAudit } from "./log.js";
+import { AuditStats, createDashboard, type DashLive } from "./dashboard.js";
 import { createSimExec, createLiveExec, liveCountdown, fetchSolPrice, type Exec, type PriorityLevel } from "./exec.js";
 import { fetchWithTimeout } from "./http.js";
 import { loadWallets, type Wallet } from "./wallets.js";
@@ -157,6 +158,15 @@ const cfg = {
   trailMinPct: Number(process.env.TRAIL_MIN_PCT ?? 10),
   trailMaxPct: Number(process.env.TRAIL_MAX_PCT ?? 40),
 
+  // Read-only web dashboard (dashboard.ts), for watching the bot from a phone.
+  // Off by default. Needs DASHBOARD_PASSWORD (12+ characters). Listens on
+  // DASHBOARD_HOST, which is 127.0.0.1 (this computer only) unless you set it
+  // to 0.0.0.0 to reach it from your phone; see the README for safe ways.
+  dashboard: process.env.DASHBOARD === "true",
+  dashboardHost: process.env.DASHBOARD_HOST ?? "127.0.0.1",
+  dashboardPort: Number(process.env.DASHBOARD_PORT ?? 8787),
+  dashboardPassword: process.env.DASHBOARD_PASSWORD ?? "",
+
   // Creator checks (creator.ts). Find who launched each token (the payer of
   // its first transaction, from free RPC calls) and skip it when the bot
   // already holds MAX_PER_CREATOR of that creator's tokens, or has lost on
@@ -220,6 +230,11 @@ function validateConfig(): string[] {
   if (!(cfg.stakeMinMult > 0 && cfg.stakeMaxMult >= cfg.stakeMinMult && cfg.stakeMaxMult <= 5)) problems.push("STAKE_MIN_MULT must be above 0, and STAKE_MAX_MULT from STAKE_MIN_MULT up to 5");
   if (!(Number.isInteger(cfg.maxOpenPositions) && cfg.maxOpenPositions >= 0)) problems.push("MAX_OPEN_POSITIONS must be a whole number, 0 or more");
   if (!(cfg.dailyLossLimitUsd >= 0)) problems.push("DAILY_LOSS_LIMIT_USD must be 0 or more");
+  if (cfg.dashboard) {
+    if (cfg.dashboardPassword.length < 12) problems.push("DASHBOARD_PASSWORD must be at least 12 characters when DASHBOARD=true");
+    if (!(Number.isInteger(cfg.dashboardPort) && cfg.dashboardPort >= 1 && cfg.dashboardPort <= 65535)) problems.push("DASHBOARD_PORT must be a whole number from 1 to 65535");
+    if (!/^[0-9a-fA-F.:]+$|^localhost$/.test(cfg.dashboardHost)) problems.push("DASHBOARD_HOST must be an IP address such as 127.0.0.1 or 0.0.0.0");
+  }
   if (!(Number.isInteger(cfg.maxPerCreator) && cfg.maxPerCreator >= 0)) problems.push("MAX_PER_CREATOR must be a whole number, 0 or more");
   if (!(Number.isInteger(cfg.creatorBanLosses) && cfg.creatorBanLosses >= 0)) problems.push("CREATOR_BAN_LOSSES must be a whole number, 0 or more");
   if (!(cfg.volSizeMinMult > 0 && cfg.volSizeMinMult <= 1)) problems.push("VOL_SIZE_MIN_MULT must be above 0 and at most 1");
@@ -236,7 +251,7 @@ function validateConfig(): string[] {
   } catch (e: any) {
     problems.push(`TAKE_PROFIT_LADDER: ${e?.message ?? e}`);
   }
-  for (const name of ["SAFETY_CHECKS", "WALLET_LEARNING", "ALLOW_MINT_AUTHORITY", "ALLOW_FREEZE_AUTHORITY", "FOLLOW_SMART_EXITS", "STAKE_SCALING", "BREAKEVEN_AFTER_PARTIAL", "VOL_STOPS", "VOL_SIZING", "FLOW_FILTER", "CREATOR_CHECKS", "RECORD"]) {
+  for (const name of ["SAFETY_CHECKS", "WALLET_LEARNING", "ALLOW_MINT_AUTHORITY", "ALLOW_FREEZE_AUTHORITY", "FOLLOW_SMART_EXITS", "STAKE_SCALING", "BREAKEVEN_AFTER_PARTIAL", "VOL_STOPS", "VOL_SIZING", "FLOW_FILTER", "CREATOR_CHECKS", "RECORD", "DASHBOARD"]) {
     const v = process.env[name];
     if (v !== undefined && v !== "" && v !== "true" && v !== "false") problems.push(`${name} must be true or false (got ${v})`);
   }
@@ -578,6 +593,58 @@ const creatorBook = new CreatorBook();
 let creatorLookup: ((mint: string) => Promise<string | null>) | null = null;
 let recorder: Recorder | null = null;
 const recordedSignals = new Set<string>();
+// For the dashboard: the last price each held token was seen at, when the bot
+// started, and when the last tick finished.
+const lastPrices = new Map<string, { price: number; at: number }>();
+const botStartedAt = Date.now();
+let lastTickAt: number | null = null;
+
+/** What the dashboard shows right now. Only plain numbers and names; no keys, wallets or secrets. */
+function dashLive(): DashLive {
+  const now = Date.now();
+  const strategies = strategiesToOpen();
+  const features = [
+    cfg.safetyChecks ? "rug checks" : "",
+    ladder.length ? "take-profit ladder" : "",
+    cfg.volStops ? "volatility stops" : "",
+    cfg.volSizing ? "volatility sizing" : "",
+    cfg.flowFilter ? "sell-pressure filter" : "",
+    creatorLookup && (cfg.maxPerCreator > 0 || cfg.creatorBanLosses > 0) ? "creator checks" : "",
+    recorder ? "recording for replay" : ""
+  ].filter(Boolean);
+  return {
+    mode: exec?.mode ?? "sim",
+    strategy: cfg.strategy,
+    feed: cfg.standalone ? FEED_NAMES[resolvedFeed()] : "site signals",
+    feedOk: cfg.standalone && walletStream ? walletStream.healthy() : null,
+    startedAt: botStartedAt,
+    lastTickAt,
+    stakeUsd: cfg.stakeUsd,
+    maxOpen: cfg.maxOpenPositions,
+    dailyLossLimitUsd: cfg.dailyLossLimitUsd,
+    todayUsd: Object.fromEntries(strategies.map((s) => [s, Math.round(dailyPnl.today(s) * 100) / 100])),
+    features,
+    positions: Object.values(positions)
+      .sort((a, b) => b.entryAtMs - a.entryAtMs)
+      .map((pos) => {
+        const lp = lastPrices.get(pos.tokenAddress);
+        return {
+          symbol: pos.symbol,
+          address: pos.tokenAddress,
+          strategy: pos.strategy,
+          stakeUsd: pos.stakeUsd,
+          entryPrice: pos.entryPrice,
+          lastPrice: lp?.price ?? null,
+          pnlPct: lp ? Math.round(((lp.price - pos.entryPrice) / pos.entryPrice) * 1000) / 10 : null,
+          peakPct: Math.round(pos.peakSeen * 10) / 10,
+          soldPct: pos.soldPct ?? 0,
+          ageMin: (now - pos.entryAtMs) / 60000,
+          slPct: pos.slPct ?? cfg.slPct,
+          trailPct: pos.strategy === "hybrid" ? (pos.trailPct ?? cfg.trailPct) : null
+        };
+      })
+  };
+}
 
 /** Record a signal once, with its price and hourly move, and start watching its token. */
 async function recordSignal(id: string, s: { token: string; symbol: string; kind: string; score: number; buyers?: string[]; avgEntryUsd?: number | null; firstBuyMs?: number }): Promise<void> {
@@ -834,6 +901,7 @@ async function checkExits(): Promise<void> {
     const price = await fetchPrice(addr);
     if (price == null) continue;
     recorder?.price(addr, price);
+    lastPrices.set(addr, { price, at: Date.now() });
 
     for (const pos of posList) {
       const pnlPct = ((price - pos.entryPrice) / pos.entryPrice) * 100;
@@ -1102,12 +1170,28 @@ async function main(): Promise<void> {
 
   await initAudit(cfg.dataDir);
   await loadPositions();
+  let auditText = "";
   try {
-    const auditText = await fs.readFile(path.join(cfg.dataDir, "trades.jsonl"), "utf8");
+    auditText = await fs.readFile(path.join(cfg.dataDir, "trades.jsonl"), "utf8");
     dailyPnl.loadFromAudit(auditText);
     creatorBook.loadFromAudit(auditText);
   } catch {
     // no trade log yet
+  }
+  let dashboard: { close(): Promise<void> } | null = null;
+  if (cfg.dashboard) {
+    const stats = new AuditStats(auditText);
+    onAudit((ev) => stats.add(ev));
+    try {
+      const d = await createDashboard({ host: cfg.dashboardHost, port: cfg.dashboardPort, password: cfg.dashboardPassword, live: dashLive, stats });
+      dashboard = d;
+      log.info(
+        `📱 dashboard at ${d.url} (read only, password from DASHBOARD_PASSWORD)` +
+          (cfg.dashboardHost === "127.0.0.1" || cfg.dashboardHost === "localhost" ? "; this computer only until DASHBOARD_HOST changes" : "; reachable from other devices on this network")
+      );
+    } catch (e: any) {
+      log.error(`dashboard couldn't start on ${cfg.dashboardHost}:${cfg.dashboardPort}: ${String(e?.message ?? e).slice(0, 120)}. The bot keeps running without it.`);
+    }
   }
   log.info(
     `📐 trade management: ${cfg.stakeScaling ? `stake $${(cfg.stakeUsd * cfg.stakeMinMult).toFixed(0)}-$${(cfg.stakeUsd * cfg.stakeMaxMult).toFixed(0)} by score` : `stake $${cfg.stakeUsd}`}` +
@@ -1282,6 +1366,7 @@ async function main(): Promise<void> {
     currentTick = loop();
     await currentTick;
     currentTick = null;
+    lastTickAt = Date.now();
     if (stopping) return;
     const waitMs = Math.max(0, cfg.pollIntervalSec * 1000 - (Date.now() - startedAt));
     nextTimer = setTimeout(runTick, waitMs);
@@ -1307,6 +1392,7 @@ async function main(): Promise<void> {
       await savePositions();
       await walletStats?.save();
       await recorder?.flush();
+      await dashboard?.close().catch(() => {});
       process.exit(0);
     });
   }
