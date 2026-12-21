@@ -28,6 +28,25 @@ export function stakeFor(
   return Math.round(opts.stakeUsd * mult * 100) / 100;
 }
 
+/**
+ * Volatility sizing: scale a stake so a token that swings twice as much gets
+ * half the money, and every trade risks about the same in dollars. The stake
+ * is multiplied by refStopPct / tokenStopPct (the normal stop-loss over the
+ * stop this token's swings call for), then kept between floorMult × the stake
+ * and capUsd, so it never goes above the ceiling the stake settings already set.
+ */
+export function volSizedStake(stake: number, refStopPct: number, tokenStopPct: number, floorMult: number, capUsd: number): number {
+  if (!(stake > 0) || !(refStopPct > 0) || !(tokenStopPct > 0)) return stake;
+  const sized = stake * (refStopPct / tokenStopPct);
+  const lo = Math.min(stake * floorMult, capUsd);
+  return Math.round(Math.min(capUsd, Math.max(lo, sized)) * 100) / 100;
+}
+
+/** The most a single stake may be under the stake settings. */
+export function stakeCeiling(opts: { stakeUsd: number; scaling: boolean; maxMult: number }): number {
+  return Math.round(opts.stakeUsd * (opts.scaling ? Math.max(1, opts.maxMult) : 1) * 100) / 100;
+}
+
 /** Volume-weighted average price the given buys paid, or null if none had a price. */
 export function avgEntryUsd(trades: Trade[]): number | null {
   let vol = 0;
