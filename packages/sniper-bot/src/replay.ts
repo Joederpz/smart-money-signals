@@ -16,7 +16,7 @@ import path from "path";
 import { pathToFileURL } from "url";
 import { nextAction, type ExitParams } from "./exits.js";
 import { parseLadder, runUpPct, soldFraction, stakeFor, type Rung } from "./trade.js";
-import { volStops } from "./volatility.js";
+import { sellSharePct, volStops, type TxnCounts } from "./volatility.js";
 import type { Trade } from "./poll.js";
 
 // ─── records ─────────────────────────────────────────────────────────────────
@@ -31,7 +31,16 @@ export type RecSignal = {
   entry?: number;
   first?: number;
   vol?: number;
+  /** [buys, sells] over 5 minutes and 1 hour at the signal. */
+  tx5?: [number, number];
+  tx1?: [number, number];
   safe?: boolean;
+};
+
+const txnsOf = (sig: RecSignal): TxnCounts | null => {
+  const w = (x?: [number, number]) => (Array.isArray(x) && x.length === 2 ? { buys: Number(x[0]), sells: Number(x[1]) } : undefined);
+  const t = { m5: w(sig.tx5), h1: w(sig.tx1) };
+  return t.m5 || t.h1 ? t : null;
 };
 
 export type Records = {
@@ -92,6 +101,8 @@ export type ReplaySettings = ExitParams & {
   includeUnsafe: boolean;
   stake: { stakeUsd: number; minScore: number; scaling: boolean; minMult: number; maxMult: number };
   volStops: { on: boolean; slMult: number; slMin: number; slMax: number; trailMult: number; trailMin: number; trailMax: number };
+  /** Order-flow filter: skip when sellers' share of recent trades is above maxSellShare. */
+  flow: { on: boolean; maxSellShare: number; minTxns: number };
   /** Cost of each swap in percent of its value (fees, slippage, price impact). */
   costPct: number;
   /** How long after a signal the first price may come and still count as the entry. */
@@ -147,6 +158,13 @@ export function replay(rec: Records, s: ReplaySettings): ReplayResult {
       const sold = soldBy(entry.t);
       if (sold && sold.fraction >= s.smartExitFraction) {
         skip("smart_sold");
+        continue;
+      }
+    }
+    if (s.flow.on) {
+      const f = sellSharePct(txnsOf(sig), s.flow.minTxns);
+      if (f && f.pct > s.flow.maxSellShare) {
+        skip("flow");
         continue;
       }
     }
@@ -271,6 +289,11 @@ export function baseSettings(): ReplaySettings {
       trailMin: num("TRAIL_MIN_PCT", 10),
       trailMax: num("TRAIL_MAX_PCT", 40)
     },
+    flow: {
+      on: env("FLOW_FILTER", "false") === "true",
+      maxSellShare: num("MAX_SELL_SHARE", 60),
+      minTxns: num("FLOW_MIN_TXNS", 20)
+    },
     costPct: 1,
     entryWindowMin: 5
   };
@@ -301,7 +324,9 @@ export const AXES: Axis[] = [
   { flag: "breakeven", label: "BE", parse: boolParse, apply: (s, v) => (s.breakevenAfterPartial = v), show: (s) => (s.ladder.length && s.breakevenAfterPartial ? "on" : "off") },
   { flag: "chase", label: "chase", parse: numParse, apply: (s, v) => (s.maxChasePct = v), show: (s) => (s.maxChasePct > 0 ? `${s.maxChasePct}` : "off") },
   { flag: "smart-exit", label: "smartExit", parse: (v) => (v === "off" ? 0 : numParse(v)), apply: (s, v) => { s.followSmartExits = v > 0; if (v > 0) s.smartExitFraction = v; }, show: (s) => (s.followSmartExits ? `${s.smartExitFraction}` : "off") },
-  { flag: "vol-stops", label: "volStops", parse: boolParse, apply: (s, v) => (s.volStops.on = v), show: (s) => (s.volStops.on ? "on" : "off") }
+  { flag: "vol-stops", label: "volStops", parse: boolParse, apply: (s, v) => (s.volStops.on = v), show: (s) => (s.volStops.on ? "on" : "off") },
+  { flag: "max-sell", label: "maxSell", parse: (v) => (v === "off" ? 0 : numParse(v)), apply: (s, v) => { s.flow.on = v > 0; if (v > 0) s.flow.maxSellShare = v; }, show: (s) => (s.flow.on ? `${s.flow.maxSellShare}%` : "off") },
+  { flag: "flow-min-txns", label: "flowMin", parse: numParse, apply: (s, v) => (s.flow.minTxns = v), show: (s) => (s.flow.on ? `${s.flow.minTxns}` : "-") }
 ];
 
 /** Every combination of the given values; axes not given keep the base value. */

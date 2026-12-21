@@ -30,7 +30,7 @@ import { createWalletStats, type WalletStats } from "./walletstats.js";
 import { createSafetyChecker, type SafetyChecker } from "./safety.js";
 import { stakeFor, runUpPct, soldFraction, DailyPnl, parseLadder, sliceAtomic, type Rung } from "./trade.js";
 import { sampleAndDetectStealth, stealthStats } from "./stealth.js";
-import { createVolLookup, volStops } from "./volatility.js";
+import { createMarketLookup, sellSharePct, volStops } from "./volatility.js";
 import { nextAction, type ExitParams, type ExitReason } from "./exits.js";
 import { createRecorder, type Recorder } from "./recorder.js";
 
@@ -156,6 +156,14 @@ const cfg = {
   trailMinPct: Number(process.env.TRAIL_MIN_PCT ?? 10),
   trailMaxPct: Number(process.env.TRAIL_MAX_PCT ?? 40),
 
+  // Order-flow filter (volatility.ts). Skip a buy when sellers made more than
+  // MAX_SELL_SHARE percent of the token's recent trades on DexScreener: the
+  // last 5 minutes if they hold FLOW_MIN_TXNS trades, otherwise the last hour.
+  // Off by default; the log and trades.jsonl show the share either way.
+  flowFilter: process.env.FLOW_FILTER === "true",
+  maxSellShare: Number(process.env.MAX_SELL_SHARE ?? 60),
+  flowMinTxns: Number(process.env.FLOW_MIN_TXNS ?? 20),
+
   // Record trades, signals and prices to DATA_DIR/record/ for offline replay
   // (npm run replay). Every signal's token is price-sampled every
   // RECORD_SAMPLE_SEC for RECORD_WATCH_MIN (default MAX_HOLD_MIN), bought or not.
@@ -194,6 +202,8 @@ function validateConfig(): string[] {
   if (!(cfg.stakeMinMult > 0 && cfg.stakeMaxMult >= cfg.stakeMinMult && cfg.stakeMaxMult <= 5)) problems.push("STAKE_MIN_MULT must be above 0, and STAKE_MAX_MULT from STAKE_MIN_MULT up to 5");
   if (!(Number.isInteger(cfg.maxOpenPositions) && cfg.maxOpenPositions >= 0)) problems.push("MAX_OPEN_POSITIONS must be a whole number, 0 or more");
   if (!(cfg.dailyLossLimitUsd >= 0)) problems.push("DAILY_LOSS_LIMIT_USD must be 0 or more");
+  if (!(cfg.maxSellShare > 0 && cfg.maxSellShare <= 100)) problems.push("MAX_SELL_SHARE must be above 0 and at most 100");
+  if (!(Number.isInteger(cfg.flowMinTxns) && cfg.flowMinTxns >= 1)) problems.push("FLOW_MIN_TXNS must be a whole number, 1 or more");
   if (!(cfg.recordSampleSec >= 5)) problems.push("RECORD_SAMPLE_SEC must be 5 or more");
   if (!(cfg.recordWatchMin > 0)) problems.push("RECORD_WATCH_MIN must be above 0");
   if (!(Number.isInteger(cfg.recordMaxWatch) && cfg.recordMaxWatch >= 1)) problems.push("RECORD_MAX_WATCH must be a whole number, 1 or more");
@@ -205,7 +215,7 @@ function validateConfig(): string[] {
   } catch (e: any) {
     problems.push(`TAKE_PROFIT_LADDER: ${e?.message ?? e}`);
   }
-  for (const name of ["SAFETY_CHECKS", "WALLET_LEARNING", "ALLOW_MINT_AUTHORITY", "ALLOW_FREEZE_AUTHORITY", "FOLLOW_SMART_EXITS", "STAKE_SCALING", "BREAKEVEN_AFTER_PARTIAL", "VOL_STOPS", "RECORD"]) {
+  for (const name of ["SAFETY_CHECKS", "WALLET_LEARNING", "ALLOW_MINT_AUTHORITY", "ALLOW_FREEZE_AUTHORITY", "FOLLOW_SMART_EXITS", "STAKE_SCALING", "BREAKEVEN_AFTER_PARTIAL", "VOL_STOPS", "FLOW_FILTER", "RECORD"]) {
     const v = process.env[name];
     if (v !== undefined && v !== "" && v !== "true" && v !== "false") problems.push(`${name} must be true or false (got ${v})`);
   }
@@ -540,7 +550,7 @@ let safety: SafetyChecker | null = null;
 let walletStats: WalletStats | null = null;
 
 const dailyPnl = new DailyPnl();
-const volLookup = createVolLookup();
+const marketLookup = createMarketLookup();
 let recorder: Recorder | null = null;
 const recordedSignals = new Set<string>();
 
@@ -549,12 +559,12 @@ async function recordSignal(id: string, s: { token: string; symbol: string; kind
   if (!recorder || recordedSignals.has(id)) return;
   recordedSignals.add(id);
   if (recordedSignals.size > 5000) recordedSignals.clear();
-  const [price, volPct, verdict] = await Promise.all([
+  const [price, market, verdict] = await Promise.all([
     fetchPrice(s.token),
-    volLookup(s.token),
+    marketLookup(s.token),
     safety ? safety.check(s.token) : Promise.resolve(null)
   ]);
-  recorder.signal({ ...s, price, volPct, safe: verdict?.ok, unsafe: verdict?.reasons });
+  recorder.signal({ ...s, price, volPct: market.vol, txns: market.txns, safe: verdict?.ok, unsafe: verdict?.reasons });
   if (price != null) recorder.price(s.token, price);
 }
 
@@ -621,6 +631,18 @@ async function openPosition(sig: Signal, strategy: StrategyTag, extra?: SignalEx
     }
   }
 
+  // Are sellers outweighing buyers right now? (one cached DexScreener read,
+  // shared with the volatility stops below)
+  const market = await marketLookup(sig.token.address);
+  const flow = sellSharePct(market.txns, cfg.flowMinTxns);
+  if (cfg.flowFilter && flow && flow.pct > cfg.maxSellShare) {
+    return skip("skipped_flow", sig, strategy, `sellers made ${flow.pct}% of the last ${flow.window}'s ${flow.txns} trades (MAX_SELL_SHARE=${cfg.maxSellShare})`, {
+      sell_share_pct: flow.pct,
+      flow_window: flow.window,
+      flow_txns: flow.txns
+    });
+  }
+
   if (safety) {
     const verdict = await safety.check(sig.token.address);
     if (!verdict.ok) {
@@ -646,7 +668,7 @@ async function openPosition(sig: Signal, strategy: StrategyTag, extra?: SignalEx
     maxMult: cfg.stakeMaxMult
   });
   // Size the stops to this token's own price swings (or just record them when off)
-  const volPct = await volLookup(sig.token.address);
+  const volPct = market.vol;
   const vs =
     volPct == null
       ? null
@@ -665,8 +687,13 @@ async function openPosition(sig: Signal, strategy: StrategyTag, extra?: SignalEx
       : useVol
         ? `  stops: SL -${vs.slPct}%, trail ${vs.trailPct}% (moves ~${volPct!.toFixed(0)}%/h)`
         : `  (vol stops would be SL -${vs.slPct}%, trail ${vs.trailPct}%; moves ~${volPct!.toFixed(0)}%/h)`;
+  const flowNote =
+    flow == null
+      ? ""
+      : `  sellers ${flow.pct}% of last ${flow.window}` +
+        (!cfg.flowFilter && flow.pct > cfg.maxSellShare ? ` (flow filter would skip)` : "");
   log.hl(
-    `🚨 NEW SIGNAL #${sig.id}${label}  $${sig.token.symbol}  ${sig.kind}  score ${Math.round(sig.score)}  → opening $${stake}${stopNote}`
+    `🚨 NEW SIGNAL #${sig.id}${label}  $${sig.token.symbol}  ${sig.kind}  score ${Math.round(sig.score)}  → opening $${stake}${stopNote}${flowNote}`
   );
   const result = await exec.buy(sig.token.address, stake, sig.token.symbol);
   if (!result.ok) {
@@ -716,7 +743,11 @@ async function openPosition(sig: Signal, strategy: StrategyTag, extra?: SignalEx
     trail_pct: useVol ? vs!.trailPct : cfg.trailPct,
     vol_stops: cfg.volStops,
     vol_sl_pct: vs?.slPct,
-    vol_trail_pct: vs?.trailPct
+    vol_trail_pct: vs?.trailPct,
+    sell_share_pct: flow?.pct,
+    flow_window: flow?.window,
+    flow_txns: flow?.txns,
+    flow_filter: cfg.flowFilter
   });
 }
 
