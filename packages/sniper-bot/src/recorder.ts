@@ -3,7 +3,7 @@
  *
  * One JSON line per event in DATA_DIR/record/YYYY-MM-DD.jsonl (UTC day):
  *   {"t":…,"e":"trade","w":wallet,"tk":token,"s":"buy"|"sell","p":priceUsd,"v":volumeUsd}
- *   {"t":…,"e":"signal","tk":token,"sym":…,"kind":…,"score":…,"buyers":[…],"entry":avgEntryUsd,"first":firstBuyMs,"vol":hourlyVolPct,"tx5":[buys,sells],"tx1":[buys,sells],"p":price,"safe":bool}
+ *   {"t":…,"e":"signal","tk":token,"sym":…,"kind":…,"score":…,"buyers":[…],"entry":avgEntryUsd,"first":firstBuyMs,"vol":hourlyVolPct,"tx5":[buys,sells],"tx1":[buys,sells],"cr":creator,"p":price,"safe":bool}
  *   {"t":…,"e":"price","tk":token,"p":priceUsd}
  * `t` is milliseconds since the epoch. A signal starts a watch on its token, so
  * prices keep being sampled for every signal, bought or not, until the watch
@@ -25,6 +25,8 @@ export type RecordedSignal = {
   volPct?: number | null;
   /** DexScreener buy/sell counts of the main pair (5 minutes and 1 hour). */
   txns?: TxnCounts | null;
+  /** The wallet that launched the token, when found (creator.ts). */
+  creator?: string | null;
   price?: number | null;
   /** Rug-check verdict at the time (absent when SAFETY_CHECKS=false). */
   safe?: boolean;
@@ -91,6 +93,7 @@ export function createRecorder(opts: { dir: string; watchMin: number; sampleSec:
         vol: s.volPct ?? undefined,
         tx5: s.txns?.m5 ? [s.txns.m5.buys, s.txns.m5.sells] : undefined,
         tx1: s.txns?.h1 ? [s.txns.h1.buys, s.txns.h1.sells] : undefined,
+        cr: s.creator ?? undefined,
         p: s.price ?? undefined,
         safe: s.safe,
         unsafe: s.unsafe?.length ? s.unsafe : undefined
