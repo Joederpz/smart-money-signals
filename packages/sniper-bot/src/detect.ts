@@ -31,6 +31,29 @@ const CLUSTER_WINDOW_MS = 60 * 60 * 1000; // 60 min
 const ELITE_RANK_MAX = 15;
 const MIN_CLUSTER_BUYERS = 2;
 
+// How much each buyer's opinion counts, from their track record (walletstats.ts).
+// 1.0 = no history. Set by index.ts when wallet learning is on.
+let walletWeight: (wallet: string) => number = () => 1;
+// Older buys count less: a buy this many minutes old counts half as much as a
+// fresh one. Infinity turns the decay off (the old behaviour).
+let halfLifeMin = 30;
+
+export function configureScoring(opts: { walletWeight?: (wallet: string) => number; halfLifeMin?: number }): void {
+  if (opts.walletWeight) walletWeight = opts.walletWeight;
+  if (opts.halfLifeMin !== undefined) halfLifeMin = opts.halfLifeMin;
+}
+
+/** 1.0 for a buy made just now, 0.5 at one half-life, 0.25 at two, … */
+export function recencyWeight(ageMs: number): number {
+  if (!Number.isFinite(halfLifeMin) || halfLifeMin <= 0) return 1;
+  const ageMin = Math.max(0, ageMs) / 60000;
+  return Math.pow(0.5, ageMin / halfLifeMin);
+}
+
+function clampWeight(w: number): number {
+  return Number.isFinite(w) ? Math.max(0.5, Math.min(1.5, w)) : 1;
+}
+
 function pruneDedup() {
   const now = Date.now();
   for (const [addr, ts] of seenTimestamps) {
@@ -61,8 +84,14 @@ export function detectSignals(): LocalSignal[] {
     if (emittedSignals.has(tokenAddr)) continue;
 
     const uniqueBuyers = new Set(trades.map((t) => t.wallet));
-    const ranks = trades.map((t) => t.walletRank ?? 9999);
-    const minRank = Math.min(...ranks);
+    // One rank per buyer: a wallet buying three times is still one opinion
+    const rankByBuyer = new Map<string, number>();
+    for (const t of trades) {
+      const r = t.walletRank ?? 9999;
+      rankByBuyer.set(t.wallet, Math.min(r, rankByBuyer.get(t.wallet) ?? Infinity));
+    }
+    const buyers = [...rankByBuyer].map(([wallet, rank]) => ({ rank, weight: clampWeight(walletWeight(wallet)) }));
+    const minRank = Math.min(...buyers.map((b) => b.rank));
     const combinedVol = trades.reduce((s, t) => s + (t.volumeUsd || 0), 0);
     const firstBuyMs = Math.min(...trades.map((t) => t.blockTimeMs));
     const symbol = trades.find((t) => t.tokenSymbol)?.tokenSymbol ?? null;
@@ -70,7 +99,7 @@ export function detectSignals(): LocalSignal[] {
 
     // Path 1: cluster signal (≥2 distinct buyers in 60min)
     if (uniqueBuyers.size >= MIN_CLUSTER_BUYERS) {
-      const score = scoreCluster(uniqueBuyers.size, ranks, combinedVol);
+      const score = scoreCluster(buyers, combinedVol, recencyWeight(now - firstBuyMs));
       out.push({
         id: `${tokenAddr}:${firstBuyMs}`,
         tokenAddress: tokenAddr,
@@ -91,7 +120,7 @@ export function detectSignals(): LocalSignal[] {
 
     // Path 2: elite-single (single top-15 wallet buying alone counts)
     if (uniqueBuyers.size === 1 && minRank <= ELITE_RANK_MAX) {
-      const score = scoreElite(minRank, combinedVol);
+      const score = scoreElite(minRank, combinedVol, buyers[0]!.weight, recencyWeight(now - firstBuyMs));
       out.push({
         id: `${tokenAddr}:${firstBuyMs}`,
         tokenAddress: tokenAddr,
@@ -113,24 +142,32 @@ export function detectSignals(): LocalSignal[] {
   return out;
 }
 
-// Scoring mirrors the site's formula (lib/signals.ts scoreSignal):
-//   buyer_weight = Σ 1/sqrt(rank)   — rewards elite buyers
-//   volume_weight = log10(1+vol)/5  — log-scaled USD volume
-//   recency_weight = always 1.0     — bot only sees fresh trades anyway
-//   score = 25·buyer + 25·volume + 50·recency, clamped 0-100
-function scoreCluster(buyerCount: number, ranks: number[], volumeUsd: number): number {
-  const buyerWeight = ranks.reduce((s, r) => s + 1 / Math.sqrt(Math.max(1, r)), 0);
+// Scoring starts from the site's formula (lib/signals.ts scoreSignal):
+//   buyer_weight   = Σ 1/sqrt(rank)        — rewards elite buyers
+//   volume_weight  = log10(1+vol)/5        — log-scaled USD volume
+//   recency_weight = 0.5^(age/half-life)   — age of the cluster's first buy
+//                                            (was always 1.0 before)
+//   score = (25·buyer + 25·volume + 50·recency) × track record, clamped 0-100
+// "Track record" is the buyers' average weight from walletstats.ts (0.5-1.5,
+// 1.0 with no history), so a cluster of wallets whose buys usually lose gets
+// scored down and one of proven winners gets scored up.
+export function scoreCluster(buyers: Array<{ rank: number; weight: number }>, volumeUsd: number, recency: number): number {
+  const buyerWeight = buyers.reduce((s, b) => s + 1 / Math.sqrt(Math.max(1, b.rank)), 0);
   const volumeWeight = Math.log10(1 + volumeUsd) / 5;
-  const recencyWeight = 1.0;
-  const raw = 25 * buyerWeight + 25 * volumeWeight + 50 * recencyWeight;
+  const track = buyers.length ? buyers.reduce((s, b) => s + b.weight, 0) / buyers.length : 1;
+  const raw = (25 * buyerWeight + 25 * volumeWeight + 50 * recency) * track;
   return Math.max(0, Math.min(100, raw));
 }
 
-function scoreElite(rank: number, volumeUsd: number): number {
-  // Solo top-15 wallets: baseline 60, +rank bonus (rank 1 = +10), +vol bonus
+export function scoreElite(rank: number, volumeUsd: number, weight = 1, recency = 1): number {
+  // Solo top-15 wallets: baseline 60, +rank bonus (rank 1 = +10), +vol bonus.
+  // Then scaled by the wallet's track record and how fresh the buy is (a buy
+  // one half-life old keeps 75% of its score). No longer floored at 60, so a
+  // top-ranked wallet with a losing record can fall under MIN_SCORE.
   const rankBonus = (16 - Math.min(15, rank)) * 0.7; // rank 1 = 10.5, rank 15 = 0.7
   const volBonus = Math.log10(1 + volumeUsd) * 2; // small linear boost
-  return Math.max(60, Math.min(95, 60 + rankBonus + volBonus));
+  const base = Math.min(95, 60 + rankBonus + volBonus);
+  return Math.max(0, Math.min(100, base * weight * (0.5 + 0.5 * recency)));
 }
 
 export function detectionStats() {
