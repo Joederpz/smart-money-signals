@@ -54,3 +54,12 @@ declare module "@smartmoney/sdk" {
     health(): Promise<any>;
   }
 }
+
+// Optional: only loaded when GRPC_ENDPOINT is set (standalone mode streaming).
+// stream.ts imports it by a variable name and types the updates it reads
+// itself, so this shim only has to exist.
+declare module "@triton-one/yellowstone-grpc" {
+  const Client: any;
+  export default Client;
+  export const CommitmentLevel: any;
+}

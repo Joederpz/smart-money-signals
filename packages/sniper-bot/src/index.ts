@@ -19,10 +19,12 @@ import { SmartMoney, type Signal, type SignalKind } from "@smartmoney/sdk";
 import { promises as fs } from "fs";
 import path from "path";
 import { audit, initAudit, log } from "./log.js";
-import { createSimExec, createLiveExec, liveCountdown, type Exec, type PriorityLevel } from "./exec.js";
+import { createSimExec, createLiveExec, liveCountdown, fetchSolPrice, type Exec, type PriorityLevel } from "./exec.js";
 import { fetchWithTimeout } from "./http.js";
 import { loadWallets, type Wallet } from "./wallets.js";
-import { pollBatch, bufferStats } from "./poll.js";
+import { pollBatch, bufferStats, buffer } from "./poll.js";
+import { startWalletStream, type WalletStream } from "./stream.js";
+import { startRpcFeed } from "./rpcfeed.js";
 import { detectSignals as detectLocal, type LocalSignal } from "./detect.js";
 import { sampleAndDetectStealth, stealthStats } from "./stealth.js";
 
@@ -66,6 +68,24 @@ const cfg = {
   // Stealth detection (standalone-mode only — needs token_overview samples).
   // STEALTH_SAMPLE_BATCH=0 disables it; lower if hitting 429s on Birdeye.
   stealthSampleBatch: Number(process.env.STEALTH_SAMPLE_BATCH ?? 5),
+  // Yellowstone gRPC (standalone mode). When GRPC_ENDPOINT is set the bot
+  // streams every transaction of the tracked wallets instead of polling
+  // Birdeye in batches. GRPC_X_TOKEN is the provider's access token.
+  grpcEndpoint: process.env.GRPC_ENDPOINT ?? "",
+  grpcXToken: process.env.GRPC_X_TOKEN ?? "",
+  // Optional local wallet list (JSON array of addresses or {address, rank}),
+  // used instead of the site's /api/wallets.
+  walletsFile: process.env.WALLETS_FILE ?? "",
+  // Where standalone mode gets the tracked wallets' trades:
+  //   rpc     — free: standard Solana websocket on SOLANA_RPC_URL (no paid API)
+  //   grpc    — Yellowstone gRPC on GRPC_ENDPOINT (paid add-on at most providers)
+  //   birdeye — poll Birdeye in batches (uses BIRDEYE_API_KEY credits)
+  //   auto    — grpc if GRPC_ENDPOINT is set, else birdeye if BIRDEYE_API_KEY is set, else rpc
+  walletFeed: (process.env.WALLET_FEED ?? "auto").trim().toLowerCase() as "auto" | "rpc" | "grpc" | "birdeye",
+  // Free RPC feed: websocket URL (defaults to SOLANA_RPC_URL with https→wss)
+  // and how many getTransaction calls per second it may make.
+  rpcWsUrl: process.env.RPC_WS_URL ?? "",
+  rpcMaxRps: Number(process.env.RPC_MAX_RPS ?? 3),
 
   // Live execution tuning. Slippage is in basis points (100 = 1%).
   // Memecoins move fast: 1% (the old hard-coded value) made stop-loss sells
@@ -93,6 +113,12 @@ function validateConfig(): string[] {
   if (!["medium", "high", "veryHigh"].includes(cfg.priorityLevel)) problems.push(`PRIORITY_LEVEL must be medium, high or veryHigh (got ${cfg.priorityLevel})`);
   if (!Number.isInteger(cfg.priorityMaxLamports) || cfg.priorityMaxLamports < 0) problems.push("PRIORITY_MAX_LAMPORTS must be a whole number ≥ 0");
   if (!(cfg.pollIntervalSec > 0)) problems.push("POLL_INTERVAL_SEC must be greater than 0");
+  if (!["auto", "rpc", "grpc", "birdeye"].includes(cfg.walletFeed)) problems.push(`WALLET_FEED must be auto, rpc, grpc or birdeye (got ${cfg.walletFeed})`);
+  if (cfg.walletFeed === "grpc" && !cfg.grpcEndpoint) problems.push("WALLET_FEED=grpc needs GRPC_ENDPOINT");
+  if (cfg.walletFeed === "birdeye" && !cfg.birdeyeApiKey) problems.push("WALLET_FEED=birdeye needs BIRDEYE_API_KEY");
+  if (!(cfg.rpcMaxRps > 0)) problems.push("RPC_MAX_RPS must be greater than 0");
+  if (cfg.rpcWsUrl && !/^wss?:\/\/[^\s]+$/.test(cfg.rpcWsUrl)) problems.push("RPC_WS_URL must start with wss:// (or ws://)");
+  if (cfg.grpcEndpoint && !/^https?:\/\/[^\s]+$/.test(cfg.grpcEndpoint)) problems.push("GRPC_ENDPOINT must be a full URL starting with https:// (or http://)");
   return problems;
 }
 
@@ -232,6 +258,23 @@ const sms = new SmartMoney({
 });
 let exec: Exec;
 let standaloneWallets: Wallet[] = []; // populated in main() when standalone=true
+let walletStream: WalletStream | null = null; // set in main() for the rpc and grpc feeds
+
+function resolvedFeed(): "rpc" | "grpc" | "birdeye" {
+  if (cfg.walletFeed !== "auto") return cfg.walletFeed;
+  if (cfg.grpcEndpoint) return "grpc";
+  if (cfg.birdeyeApiKey) return "birdeye";
+  return "rpc";
+}
+const FEED_NAMES = { rpc: "free RPC feed", grpc: "gRPC stream", birdeye: "Birdeye polling" } as const;
+
+// SOL/USD for valuing SOL-quoted trades seen on the stream. Refreshed in the
+// background so the stream handler never waits on HTTP.
+let solPriceUsd: number | null = null;
+async function refreshSolPrice(): Promise<void> {
+  const p = await fetchSolPrice();
+  if (p) solPriceUsd = p;
+}
 
 function strategiesToOpen(): StrategyTag[] {
   if (cfg.strategy === "both") return ["fixed", "hybrid"];
@@ -261,26 +304,54 @@ async function checkForNewSignalsViaSDK(): Promise<void> {
 
 // --- mode B: standalone — bot polls wallets + detects signals itself ---
 let lastBufferReportMs = Date.now();
+let streamDownWarned = false;
 async function checkForNewSignalsStandalone(): Promise<void> {
-  if (!cfg.birdeyeApiKey) {
-    log.warn("standalone mode requires BIRDEYE_API_KEY — switching to SDK mode for this tick");
+  const streamOk = walletStream?.healthy() ?? false;
+  if (walletStream) {
+    if (!streamOk && !streamDownWarned) {
+      log.warn(
+        cfg.birdeyeApiKey
+          ? `${FEED_NAMES[resolvedFeed()]} is down — polling Birdeye until it comes back`
+          : `${FEED_NAMES[resolvedFeed()]} is down and there is no BIRDEYE_API_KEY to fall back on; waiting for it to come back`
+      );
+      streamDownWarned = true;
+    } else if (streamOk && streamDownWarned) {
+      log.info(`${FEED_NAMES[resolvedFeed()]} is back`);
+      streamDownWarned = false;
+    }
+  } else if (!cfg.birdeyeApiKey) {
+    log.warn("standalone mode has no wallet feed — switching to SDK mode for this tick");
     return checkForNewSignalsViaSDK();
   }
-  // 1. Poll a batch of wallets
-  const r = await pollBatch({
-    wallets: standaloneWallets,
-    apiKey: cfg.birdeyeApiKey,
-    batchSize: cfg.walletPollBatch
-  });
-  if (r.errors > 0 || r.newTrades > 0) {
-    log.info(
-      `🛰  poll: ${r.polled} wallets, +${r.newTrades} trades, ${r.errors} errs${r.rateLimited > 0 ? ` (${r.rateLimited} 429s)` : ""}`
-    );
+
+  // 1. Get fresh trades: the stream fills the buffer on its own; otherwise
+  //    (or while the stream is down) poll a batch of wallets on Birdeye.
+  if (!streamOk && cfg.birdeyeApiKey) {
+    const r = await pollBatch({
+      wallets: standaloneWallets,
+      apiKey: cfg.birdeyeApiKey,
+      batchSize: cfg.walletPollBatch
+    });
+    if (r.errors > 0 || r.newTrades > 0) {
+      log.info(
+        `🛰  poll: ${r.polled} wallets, +${r.newTrades} trades, ${r.errors} errs${r.rateLimited > 0 ? ` (${r.rateLimited} 429s)` : ""}`
+      );
+    }
   }
+  buffer.prune();
+
   // Periodic buffer status (every 5 min)
   if (Date.now() - lastBufferReportMs > 5 * 60 * 1000) {
     const bs = bufferStats();
-    log.info(`📦 buffer: ${bs.size} trades, ${bs.wallets_tracked} wallets ingested so far`);
+    if (walletStream) {
+      const st = walletStream.stats();
+      const skipped = Object.entries(st.skipped).map(([k, v]) => `${k} ${v}`).join(", ") || "none";
+      log.info(
+        `📦 buffer: ${bs.size} trades | 📡 ${FEED_NAMES[resolvedFeed()]}: ${st.txs} txs, ${st.trades} trades, ${st.reconnects} reconnects, skipped: ${skipped}`
+      );
+    } else {
+      log.info(`📦 buffer: ${bs.size} trades, ${bs.wallets_tracked} wallets ingested so far`);
+    }
     lastBufferReportMs = Date.now();
   }
 
@@ -288,7 +359,7 @@ async function checkForNewSignalsStandalone(): Promise<void> {
   const detected = detectLocal();
 
   // 2b. Sample holder counts for stealth detection (uses extra Birdeye CU)
-  if (cfg.stealthSampleBatch > 0) {
+  if (cfg.stealthSampleBatch > 0 && cfg.birdeyeApiKey) {
     try {
       const stealth = await sampleAndDetectStealth({
         apiKey: cfg.birdeyeApiKey,
@@ -526,7 +597,11 @@ async function main(): Promise<void> {
   );
   log.info(
     cfg.standalone
-      ? `🔄 STANDALONE MODE — polling wallets directly via bot's Birdeye key. Site API unused for signal sourcing.`
+      ? {
+          rpc: `🔄 STANDALONE MODE — watching wallets over the free Solana RPC websocket. Site API unused for signal sourcing.`,
+          grpc: `🔄 STANDALONE MODE — streaming wallet trades over Yellowstone gRPC. Site API unused for signal sourcing.`,
+          birdeye: `🔄 STANDALONE MODE — polling wallets directly via bot's Birdeye key. Site API unused for signal sourcing.`
+        }[resolvedFeed()]
       : `📡 SDK MODE — pulling signals from site API at ${cfg.apiUrl}`
   );
 
@@ -535,19 +610,49 @@ async function main(): Promise<void> {
 
   if (cfg.standalone) {
     if (!cfg.birdeyeApiKey) {
-      log.error("STANDALONE_MODE=true requires BIRDEYE_API_KEY — refusing to start.");
-      process.exit(1);
+      log.info("No BIRDEYE_API_KEY: stealth detection is off and there is no polling fallback if the wallet feed drops.");
     }
     try {
       standaloneWallets = await loadWallets({
         dataDir: cfg.dataDir,
         apiUrl: cfg.apiUrl,
-        topN: cfg.walletTopN
+        topN: cfg.walletTopN,
+        walletsFile: cfg.walletsFile || undefined
       });
     } catch (e: any) {
       log.error(`Wallet universe load failed: ${e?.message}`);
-      log.warn("Falling back to SDK mode for this session — fix the site API or grab a cached wallets.json");
+      log.warn("Falling back to SDK mode for this session — fix the site API, set WALLETS_FILE, or grab a cached wallets.json");
       cfg.standalone = false;
+    }
+  }
+
+  const feed = resolvedFeed();
+  if (cfg.standalone && feed !== "birdeye") {
+    await refreshSolPrice();
+    if (!solPriceUsd) log.warn("No SOL price yet; SOL-quoted trades are skipped until one loads.");
+    setInterval(() => void refreshSolPrice(), 60_000).unref();
+    try {
+      walletStream =
+        feed === "grpc"
+          ? await startWalletStream({
+              endpoint: cfg.grpcEndpoint,
+              xToken: cfg.grpcXToken,
+              wallets: standaloneWallets,
+              getSolPrice: () => solPriceUsd
+            })
+          : await startRpcFeed({
+              rpcUrl: cfg.rpcUrl,
+              wsUrl: cfg.rpcWsUrl || undefined,
+              wallets: standaloneWallets,
+              getSolPrice: () => solPriceUsd,
+              maxRps: cfg.rpcMaxRps
+            });
+      // Give the connection a few seconds to open before the first tick.
+      for (let i = 0; i < 50 && !walletStream.healthy(); i++) await new Promise((r) => setTimeout(r, 100));
+    } catch (e: any) {
+      log.error(`${FEED_NAMES[feed]} failed to start: ${e?.message}`);
+      if (!cfg.birdeyeApiKey) process.exit(1);
+      log.warn("Continuing with Birdeye polling.");
     }
   }
 
@@ -628,6 +733,7 @@ async function main(): Promise<void> {
       }
       stopping = true;
       if (nextTimer) clearTimeout(nextTimer);
+      walletStream?.stop();
       log.warn(`\n${sig} received — finishing the current tick, then saving state... (Ctrl-C again to force)`);
       if (currentTick) {
         await Promise.race([currentTick, new Promise((r) => setTimeout(r, 60_000))]);
