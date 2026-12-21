@@ -96,6 +96,13 @@ All in `.env`. Defaults shown in `.env.example`.
 | `WALLET_SCORE_HORIZON_MIN` | `60` | How long after a buy it's checked |
 | `WALLET_WIN_PCT` | `10` | A checked buy is a win if the price is up at least this much |
 | `SCORE_HALF_LIFE_MIN` | `30` | A buy this many minutes old counts half as much in the score. `0` = no decay |
+| `MAX_CHASE_PCT` | `40` | Skip a signal already this % above the smart wallets' entry. `0` = off |
+| `FOLLOW_SMART_EXITS` | `true` | Standalone mode: sell when the wallets that triggered the buy sell |
+| `SMART_EXIT_FRACTION` | `0.5` | Share of those wallets that must sell first |
+| `STAKE_SCALING` | `true` | Scale the stake with the score |
+| `STAKE_MIN_MULT` / `STAKE_MAX_MULT` | `0.5` / `1.5` | Stake at `MIN_SCORE` and at 100, as multiples of `STAKE_USD` |
+| `MAX_OPEN_POSITIONS` | `10` | Most positions open at once, per strategy. `0` = no cap |
+| `DAILY_LOSS_LIMIT_USD` | `5 × STAKE_USD` | Stop buying for the rest of the UTC day after this much realized loss, per strategy. `0` = off |
 
 ## Simulation mode (default)
 
@@ -174,12 +181,19 @@ The score used to be a fixed formula: almost any two tracked wallets buying the 
 
 These catch the usual rug setups, not all of them: the bot doesn't check how concentrated the supply is, whether the pool's liquidity is locked, or who's behind the token. Each check costs one RPC request per signal, well within a free plan.
 
+### Trade management: entries, exits and sizing
+
+- **Don't chase.** Before buying, the bot compares the current price with what the smart wallets paid (their volume-weighted average entry in standalone mode, the site's price at signal in SDK mode). If it's already more than `MAX_CHASE_PCT` (40%) higher, most of the move they were early to is gone, so it skips the signal (`skipped_chase` in `trades.jsonl`).
+- **Follow them out** (standalone mode). Each position remembers the wallets that triggered it. Once `SMART_EXIT_FRACTION` (half) of them have sold the token, the bot sells too, before TP, stop-loss or timeout would (`smart_exit`). If that many have already sold before the bot gets in, it doesn't buy (`skipped_smart_sold`). The bot only sees sells it heard about since it started, because the trade buffer lives in memory.
+- **Size by conviction.** The stake runs from `STAKE_MIN_MULT` × `STAKE_USD` for a signal just at `MIN_SCORE` to `STAKE_MAX_MULT` × for a score of 100. With the defaults that's $50 to $150 on a $100 stake. The score already includes the wallets' track records and how fresh the buys are, so stronger evidence gets more money.
+- **Risk caps.** At most `MAX_OPEN_POSITIONS` (10) per strategy at once (`skipped_cap`). Once a strategy's realized losses since 00:00 UTC reach `DAILY_LOSS_LIMIT_USD` (5 × `STAKE_USD`), it stops opening positions until the next UTC day (`skipped_daily_loss`). Open positions keep being managed either way. The day's total is rebuilt from `trades.jsonl` on restart.
+
 ## What it does NOT do
 
 - **No DEX picking.** Uses Jupiter's aggregator — Jupiter routes to whichever pool has best execution.
 - **No MEV protection.** For that, use [Jito bundles](https://docs.jito.wtf/) (paid).
 - **No retries on failed buys.** If a buy fails, it's logged and skipped — your config stake doesn't get deployed for that signal. Failed **sells** are retried on the next tick with doubled slippage (up to `SELL_SLIPPAGE_MAX_BPS`).
-- **No portfolio caps.** A user with 10 signals/day at $100 stake should expect up to $1000 deployed simultaneously. Manage your wallet size accordingly.
+- **No wallet-level exposure cap.** `MAX_OPEN_POSITIONS` limits how many positions are open, not how much SOL they use: 10 positions at up to 1.5 × `STAKE_USD` can be $1,500 on a $100 stake. Size your wallet accordingly.
 - **No reentry on stop-out.** Once a signal exits via SL, it stays out — same address won't re-buy even if a new signal fires later.
 
 ## What it proves
