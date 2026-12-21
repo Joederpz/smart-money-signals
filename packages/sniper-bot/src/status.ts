@@ -10,6 +10,7 @@ import "dotenv/config";
  */
 import { promises as fs } from "fs";
 import path from "path";
+import { fetchWithTimeout } from "./http.js";
 
 const DATA_DIR = process.env.DATA_DIR ?? "./data";
 const BIRDEYE_KEY = process.env.BIRDEYE_API_KEY ?? "";
@@ -66,7 +67,7 @@ async function fetchPrice(addr: string): Promise<number | null> {
   // Try Birdeye if key set
   if (BIRDEYE_KEY) {
     try {
-      const r = await fetch(`https://public-api.birdeye.so/defi/price?address=${addr}`, {
+      const r = await fetchWithTimeout(`https://public-api.birdeye.so/defi/price?address=${addr}`, {
         headers: { "x-api-key": BIRDEYE_KEY, "x-chain": "solana" }
       });
       if (r.ok) {
@@ -79,7 +80,7 @@ async function fetchPrice(addr: string): Promise<number | null> {
   }
   // DexScreener fallback
   try {
-    const r = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${addr}`);
+    const r = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/tokens/${addr}`);
     if (!r.ok) return null;
     const j = (await r.json()) as { pairs?: Array<{ priceUsd?: string; liquidity?: { usd?: number } }> };
     const pairs = (j.pairs || []).filter((p) => (p.liquidity?.usd ?? 0) >= 100);
