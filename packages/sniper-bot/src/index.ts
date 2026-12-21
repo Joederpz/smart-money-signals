@@ -28,9 +28,11 @@ import { startRpcFeed } from "./rpcfeed.js";
 import { detectSignals as detectLocal, configureScoring, type LocalSignal } from "./detect.js";
 import { createWalletStats, type WalletStats } from "./walletstats.js";
 import { createSafetyChecker, type SafetyChecker } from "./safety.js";
-import { stakeFor, runUpPct, soldFraction, DailyPnl, parseLadder, ladderDue, sliceAtomic, type Rung } from "./trade.js";
+import { stakeFor, runUpPct, soldFraction, DailyPnl, parseLadder, sliceAtomic, type Rung } from "./trade.js";
 import { sampleAndDetectStealth, stealthStats } from "./stealth.js";
 import { createVolLookup, volStops } from "./volatility.js";
+import { nextAction, type ExitParams, type ExitReason } from "./exits.js";
+import { createRecorder, type Recorder } from "./recorder.js";
 
 // ─── config ──────────────────────────────────────────────────────────────────
 
@@ -152,7 +154,15 @@ const cfg = {
   slMaxPct: Number(process.env.SL_MAX_PCT ?? 40),
   volTrailMult: Number(process.env.VOL_TRAIL_MULT ?? 0.5),
   trailMinPct: Number(process.env.TRAIL_MIN_PCT ?? 10),
-  trailMaxPct: Number(process.env.TRAIL_MAX_PCT ?? 40)
+  trailMaxPct: Number(process.env.TRAIL_MAX_PCT ?? 40),
+
+  // Record trades, signals and prices to DATA_DIR/record/ for offline replay
+  // (npm run replay). Every signal's token is price-sampled every
+  // RECORD_SAMPLE_SEC for RECORD_WATCH_MIN (default MAX_HOLD_MIN), bought or not.
+  record: process.env.RECORD !== "false",
+  recordSampleSec: Number(process.env.RECORD_SAMPLE_SEC ?? 60),
+  recordWatchMin: Number(process.env.RECORD_WATCH_MIN ?? process.env.MAX_HOLD_MIN ?? 240),
+  recordMaxWatch: Number(process.env.RECORD_MAX_WATCH ?? 50)
 };
 
 let ladder: Rung[] = [];
@@ -184,6 +194,9 @@ function validateConfig(): string[] {
   if (!(cfg.stakeMinMult > 0 && cfg.stakeMaxMult >= cfg.stakeMinMult && cfg.stakeMaxMult <= 5)) problems.push("STAKE_MIN_MULT must be above 0, and STAKE_MAX_MULT from STAKE_MIN_MULT up to 5");
   if (!(Number.isInteger(cfg.maxOpenPositions) && cfg.maxOpenPositions >= 0)) problems.push("MAX_OPEN_POSITIONS must be a whole number, 0 or more");
   if (!(cfg.dailyLossLimitUsd >= 0)) problems.push("DAILY_LOSS_LIMIT_USD must be 0 or more");
+  if (!(cfg.recordSampleSec >= 5)) problems.push("RECORD_SAMPLE_SEC must be 5 or more");
+  if (!(cfg.recordWatchMin > 0)) problems.push("RECORD_WATCH_MIN must be above 0");
+  if (!(Number.isInteger(cfg.recordMaxWatch) && cfg.recordMaxWatch >= 1)) problems.push("RECORD_MAX_WATCH must be a whole number, 1 or more");
   if (!(cfg.volSlMult > 0 && cfg.volTrailMult > 0)) problems.push("VOL_SL_MULT and VOL_TRAIL_MULT must be above 0");
   if (!(cfg.slMinPct > 0 && cfg.slMaxPct >= cfg.slMinPct && cfg.slMaxPct < 100)) problems.push("SL_MIN_PCT must be above 0, and SL_MAX_PCT from SL_MIN_PCT up to below 100");
   if (!(cfg.trailMinPct > 0 && cfg.trailMaxPct >= cfg.trailMinPct && cfg.trailMaxPct < 100)) problems.push("TRAIL_MIN_PCT must be above 0, and TRAIL_MAX_PCT from TRAIL_MIN_PCT up to below 100");
@@ -192,7 +205,7 @@ function validateConfig(): string[] {
   } catch (e: any) {
     problems.push(`TAKE_PROFIT_LADDER: ${e?.message ?? e}`);
   }
-  for (const name of ["SAFETY_CHECKS", "WALLET_LEARNING", "ALLOW_MINT_AUTHORITY", "ALLOW_FREEZE_AUTHORITY", "FOLLOW_SMART_EXITS", "STAKE_SCALING", "BREAKEVEN_AFTER_PARTIAL", "VOL_STOPS"]) {
+  for (const name of ["SAFETY_CHECKS", "WALLET_LEARNING", "ALLOW_MINT_AUTHORITY", "ALLOW_FREEZE_AUTHORITY", "FOLLOW_SMART_EXITS", "STAKE_SCALING", "BREAKEVEN_AFTER_PARTIAL", "VOL_STOPS", "RECORD"]) {
     const v = process.env[name];
     if (v !== undefined && v !== "" && v !== "true" && v !== "false") problems.push(`${name} must be true or false (got ${v})`);
   }
@@ -314,31 +327,20 @@ async function fetchPrice(tokenAddress: string): Promise<number | null> {
 }
 
 // ─── exit decision per strategy ──────────────────────────────────────────────
+// The rules live in exits.ts so the offline replay uses exactly the same ones.
 
-type ExitReason = "tp" | "sl" | "trail" | "timeout" | "smart_exit" | "breakeven";
-type ExitDecision = { exit: boolean; reason?: ExitReason };
-
-function decideFixed(pnlPct: number, ageMin: number, slPct = cfg.slPct): ExitDecision {
-  if (pnlPct >= cfg.tpPct) return { exit: true, reason: "tp" };
-  if (pnlPct <= -slPct) return { exit: true, reason: "sl" };
-  if (ageMin >= cfg.maxHoldMin) return { exit: true, reason: "timeout" };
-  return { exit: false };
-}
-
-function decideHybrid(pnlPct: number, peakSeen: number, ageMin: number, slPct = cfg.slPct, trailPct = cfg.trailPct): ExitDecision {
-  // Phase 1 (peak < trail-activation threshold): standard SL
-  if (peakSeen < cfg.tpTrailAfter) {
-    if (pnlPct <= -slPct) return { exit: true, reason: "sl" };
-    if (ageMin >= cfg.maxHoldMin) return { exit: true, reason: "timeout" };
-    return { exit: false };
-  }
-  // Phase 2 (we hit +TP_TRAIL_AFTER once): trail TRAIL_PCT from highest peak,
-  // but never exit below TP_TRAIL_AFTER (lock in that floor)
-  const trailFloor = (peakSeen + 100) * (1 - trailPct / 100) - 100;
-  const exitFloor = Math.max(trailFloor, cfg.tpTrailAfter);
-  if (pnlPct <= exitFloor) return { exit: true, reason: "trail" };
-  if (ageMin >= cfg.maxHoldMin) return { exit: true, reason: "timeout" };
-  return { exit: false };
+function exitParams(): ExitParams {
+  return {
+    tpPct: cfg.tpPct,
+    slPct: cfg.slPct,
+    trailPct: cfg.trailPct,
+    tpTrailAfter: cfg.tpTrailAfter,
+    maxHoldMin: cfg.maxHoldMin,
+    followSmartExits: cfg.followSmartExits,
+    smartExitFraction: cfg.smartExitFraction,
+    breakevenAfterPartial: cfg.breakevenAfterPartial,
+    ladder
+  };
 }
 
 // ─── main signal-handling loop ───────────────────────────────────────────────
@@ -385,6 +387,14 @@ async function checkForNewSignalsViaSDK(): Promise<void> {
   }
 
   for (const sig of resp.data) {
+    await recordSignal(`sdk:${sig.id}`, {
+      token: sig.token.address,
+      symbol: sig.token.symbol,
+      kind: sig.kind,
+      score: sig.score,
+      avgEntryUsd: sig.price?.at_signal ?? null,
+      firstBuyMs: Date.parse(sig.detected_at) || undefined
+    });
     if (!cfg.copyKinds.includes(sig.kind)) continue;
     for (const strategy of strategiesToOpen()) {
       const key = `${sig.id}:${strategy}`;
@@ -480,6 +490,15 @@ async function checkForNewSignalsStandalone(): Promise<void> {
   }
 
   for (const sig of detected) {
+    await recordSignal(sig.id, {
+      token: sig.tokenAddress,
+      symbol: sig.tokenSymbol || sig.tokenAddress.slice(0, 6),
+      kind: sig.kind,
+      score: sig.score,
+      buyers: sig.buyers,
+      avgEntryUsd: sig.avgEntryUsd ?? null,
+      firstBuyMs: sig.firstBuyMs ?? sig.detectedAtMs
+    });
     if (sig.score < cfg.minScore) continue;
     // Map our local signal to the openPosition() interface (which expects a site Signal)
     const synthetic: Signal = {
@@ -522,6 +541,33 @@ let walletStats: WalletStats | null = null;
 
 const dailyPnl = new DailyPnl();
 const volLookup = createVolLookup();
+let recorder: Recorder | null = null;
+const recordedSignals = new Set<string>();
+
+/** Record a signal once, with its price and hourly move, and start watching its token. */
+async function recordSignal(id: string, s: { token: string; symbol: string; kind: string; score: number; buyers?: string[]; avgEntryUsd?: number | null; firstBuyMs?: number }): Promise<void> {
+  if (!recorder || recordedSignals.has(id)) return;
+  recordedSignals.add(id);
+  if (recordedSignals.size > 5000) recordedSignals.clear();
+  const [price, volPct, verdict] = await Promise.all([
+    fetchPrice(s.token),
+    volLookup(s.token),
+    safety ? safety.check(s.token) : Promise.resolve(null)
+  ]);
+  recorder.signal({ ...s, price, volPct, safe: verdict?.ok, unsafe: verdict?.reasons });
+  if (price != null) recorder.price(s.token, price);
+}
+
+/** Price-sample watched tokens that are due (a few lookups per tick). */
+async function sampleWatched(): Promise<void> {
+  if (!recorder) return;
+  const held = new Set(Object.values(positions).map((p) => p.tokenAddress));
+  for (const tk of recorder.due()) {
+    if (held.has(tk)) continue; // checkExits records those
+    const p = await fetchPrice(tk);
+    if (p != null) recorder.price(tk, p);
+  }
+}
 const dailyStopWarned = new Set<string>();
 
 type SignalExtra = { buyers: string[]; avgEntryUsd: number | null; firstBuyMs: number };
@@ -686,38 +732,38 @@ async function checkExits(): Promise<void> {
   for (const [addr, posList] of byAddr) {
     const price = await fetchPrice(addr);
     if (price == null) continue;
+    recorder?.price(addr, price);
 
     for (const pos of posList) {
       const pnlPct = ((price - pos.entryPrice) / pos.entryPrice) * 100;
       if (pnlPct > pos.peakSeen) pos.peakSeen = pnlPct;
       const ageMin = (Date.now() - pos.entryAtMs) / 60000;
 
-      let decision: ExitDecision =
-        pos.strategy === "fixed"
-          ? decideFixed(pnlPct, ageMin, pos.slPct)
-          : decideHybrid(pnlPct, pos.peakSeen, ageMin, pos.slPct, pos.trailPct);
-
-      // Follow the smart wallets out once enough of them have sold
-      if (!decision.exit && cfg.followSmartExits && pos.followWallets?.length) {
+      // How many of the wallets that triggered the buy have sold since
+      let smart: { sold: number; of: number; fraction: number } | null = null;
+      if (cfg.followSmartExits && pos.followWallets?.length) {
         const since = pos.followSinceMs ?? pos.entryAtMs;
-        const s = soldFraction(buffer.recent(since), pos.followWallets, pos.tokenAddress, since);
-        if (s.fraction >= cfg.smartExitFraction) {
-          log.info(`👣 ${s.sold} of ${s.of} smart wallets sold $${pos.symbol}; following them out`);
-          decision = { exit: true, reason: "smart_exit" };
-        }
+        smart = soldFraction(buffer.recent(since), pos.followWallets, pos.tokenAddress, since);
       }
-
-      // After a partial sell, don't let the rest turn into a loss
-      if (!decision.exit && cfg.breakevenAfterPartial && (pos.rungsDone ?? 0) > 0 && pnlPct <= 0) {
-        log.info(`↩️  $${pos.symbol} fell back to its entry after a partial sell; selling the rest`);
-        decision = { exit: true, reason: "breakeven" };
-      }
-
-      if (decision.exit) {
-        await closePosition(pos, price, pnlPct, ageMin, decision.reason!);
-      } else if (ladder.length) {
-        const due = ladderDue(ladder, pos.rungsDone ?? 0, pnlPct);
-        if (due.count > 0) await takePartial(pos, price, pnlPct, due);
+      const action = nextAction(
+        {
+          strategy: pos.strategy,
+          pnlPct,
+          peakPct: pos.peakSeen,
+          ageMin,
+          rungsDone: pos.rungsDone ?? 0,
+          smartSold: smart ? smart.fraction : null,
+          slPct: pos.slPct,
+          trailPct: pos.trailPct
+        },
+        exitParams()
+      );
+      if (action.kind === "close") {
+        if (action.reason === "smart_exit" && smart) log.info(`👣 ${smart.sold} of ${smart.of} smart wallets sold $${pos.symbol}; following them out`);
+        if (action.reason === "breakeven") log.info(`↩️  $${pos.symbol} fell back to its entry after a partial sell; selling the rest`);
+        await closePosition(pos, price, pnlPct, ageMin, action.reason);
+      } else if (action.kind === "partial") {
+        await takePartial(pos, price, pnlPct, action);
       }
     }
   }
@@ -1018,6 +1064,20 @@ async function main(): Promise<void> {
     );
   }
 
+  if (cfg.record) {
+    const rec = createRecorder({
+      dir: path.join(cfg.dataDir, "record"),
+      watchMin: cfg.recordWatchMin,
+      sampleSec: cfg.recordSampleSec,
+      maxWatch: cfg.recordMaxWatch
+    });
+    recorder = rec;
+    buffer.onTrade((t) => rec.trade(t));
+    log.info(
+      `🎞  recording trades, signals and prices to ${path.join(cfg.dataDir, "record")} for replay (npm run replay); RECORD=false turns it off`
+    );
+  }
+
   const feed = resolvedFeed();
   if (cfg.standalone && feed !== "birdeye") {
     await refreshSolPrice();
@@ -1092,6 +1152,7 @@ async function main(): Promise<void> {
     try {
       await checkForNewSignals();
       await checkExits();
+      await sampleWatched();
       await reportPnlIfNeeded();
     } catch (e: any) {
       log.error(`tick #${tick} error: ${e?.message?.slice(0, 200)}`);
@@ -1132,6 +1193,7 @@ async function main(): Promise<void> {
       }
       await savePositions();
       await walletStats?.save();
+      await recorder?.flush();
       process.exit(0);
     });
   }
