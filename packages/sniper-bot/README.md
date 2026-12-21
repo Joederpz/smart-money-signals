@@ -115,6 +115,9 @@ All in `.env`. Defaults shown in `.env.example`.
 | `VOL_SIZE_MIN_MULT` | `0.25` | Smallest stake volatility sizing may give, as a share of the normal stake |
 | `FLOW_FILTER` | `false` | Skip a buy when sellers dominate the token's recent trades |
 | `MAX_SELL_SHARE` / `FLOW_MIN_TXNS` | `60` / `20` | Sellers' share of trades (percent) above which to skip, and the fewest trades a window needs to count |
+| `DASHBOARD` | `false` | Serve a read-only, password-protected dashboard you can open in a browser |
+| `DASHBOARD_PASSWORD` | none | Required with `DASHBOARD=true`, 12+ characters |
+| `DASHBOARD_HOST` / `DASHBOARD_PORT` | `127.0.0.1` / `8787` | Where it listens. `127.0.0.1` = this computer only; `0.0.0.0` = other devices too |
 | `RECORD` | `true` | Save signals, smart-wallet trades and price samples to `DATA_DIR/record/` for `npm run replay` |
 | `RECORD_SAMPLE_SEC` | `60` | Seconds between price samples per watched token (5 or more) |
 | `RECORD_WATCH_MIN` | `MAX_HOLD_MIN` | Minutes to keep sampling a token after its signal |
@@ -210,6 +213,26 @@ These catch the usual rug setups, not all of them: the bot doesn't check how con
 - **Stops sized to the token** (`VOL_STOPS=true`). A 20% stop is noise for a token that swings 80% an hour and loose for one that swings 10%. Before each buy the bot reads the most liquid pool's 5-minute, 1-hour and 6-hour price changes from DexScreener, scales each to one hour (5m × √12, 6h ÷ √6) and takes the largest as the token's typical hourly move. The stop-loss is `VOL_SL_MULT` × that move, kept between `SL_MIN_PCT` and `SL_MAX_PCT`; the hybrid trailing stop works the same with the `TRAIL_` settings. The stops are fixed at entry and saved with the position. If DexScreener has no data, the position uses `SL_PCT` and `TRAIL_PCT`. It's off by default because it hasn't been backtested; with it off, the `open` line in the log and `trades.jsonl` (`vol_sl_pct`, `vol_trail_pct`, `vol_1h_pct`) still show what it would have used, so a sim run shows how often it would have changed the outcome.
 - **Size to the token's swings** (`VOL_SIZING=true`). Equal stakes take very different risks: $150 with a 40% stop can lose $60, the same $150 with a 10% stop only $15. With this on, each stake is multiplied by `SL_PCT` over the token's volatility stop (worked out as above, whether or not `VOL_STOPS` is on), so a token swinging 80% an hour gets half the money of one swinging 40%. It never goes below `VOL_SIZE_MIN_MULT` × the stake or above the ceiling your stake settings already set (`STAKE_USD × STAKE_MAX_MULT`, or `STAKE_USD` with `STAKE_SCALING=false`), so it can shrink a stake but never spend more than you'd allowed. Tokens without DexScreener data keep the normal stake. Off by default; the `open` line and `trades.jsonl` (`vol_sized_stake_usd`) show what it would have used, and `npm run replay -- --vol-sizing off,on` compares the two on recorded days.
 - **Don't buy into selling** (`FLOW_FILTER=true`). Smart wallets sometimes buy just as everyone else is heading for the exit. Before each buy the bot reads the main pool's buy and sell counts from DexScreener (free) and skips the token when sellers made more than `MAX_SELL_SHARE` percent of its trades in the last 5 minutes, or in the last hour when the 5 minutes had fewer than `FLOW_MIN_TXNS` trades. With too few trades in both, it doesn't judge. It's off by default because it hasn't been backtested: the `open` line in the log and `trades.jsonl` (`sell_share_pct`) show the share either way, and the recorder saves the counts so `npm run replay -- --max-sell off,50,60,70` can tell you whether it would have helped.
+
+### Watch it from your phone (`DASHBOARD=true`)
+
+The bot can serve a small dashboard page: sim or live, whether the wallet feed is up, today's and all-time P&L per strategy with win rate, a realized-profit chart, open positions with their live P&L, stop and time held, the last 25 buys, sells and skips, and why signals were skipped. It refreshes every 5 seconds and looks right on a phone.
+
+It is read only: there is no button or endpoint that trades, changes a setting or shows a key or wallet address. Every request needs `DASHBOARD_PASSWORD` (the browser asks; any user name), and ten wrong tries lock that address out for ten minutes.
+
+```bash
+DASHBOARD=true DASHBOARD_PASSWORD='pick-a-long-one' npm run dev
+# then open http://localhost:8787 on the same computer
+```
+
+To open it on your phone, the phone has to reach the computer the bot runs on. Two ways, both free:
+
+- **Anywhere, private (recommended):** install [Tailscale](https://tailscale.com) on the computer and the phone and sign in to both with the same account (the Personal plan is free for non-commercial use). Set `DASHBOARD_HOST=0.0.0.0` and open `http://<computer's Tailscale name>:8787` on the phone. Tailscale encrypts the connection and only your own devices can reach it.
+- **Home Wi-Fi only:** set `DASHBOARD_HOST=0.0.0.0` and open `http://<computer's local IP>:8787` on the phone while it's on the same Wi-Fi. The connection isn't encrypted, so only do this on a network you trust.
+
+On Windows with WSL 2, Windows doesn't pass outside connections into WSL by default. On Windows 11 22H2 or later, add `networkingMode=mirrored` under `[wsl2]` in `%UserProfile%\.wslconfig`, run `wsl --shutdown`, and allow the port through the Hyper-V firewall from an admin PowerShell: `New-NetFirewallHyperVRule -Name SniperDashboard -DisplayName "Sniper bot dashboard" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 8787`. Microsoft's [WSL networking guide](https://learn.microsoft.com/windows/wsl/networking) also covers the older port-proxy way.
+
+Don't forward the port on your router or put it on the open internet: the page has a password but no HTTPS of its own. The dashboard runs inside the bot, so it's there only while the bot is running and the computer is awake.
 
 ### Replay: tune the settings on what the bot saw
 

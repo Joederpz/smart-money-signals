@@ -30,8 +30,23 @@ export async function initAudit(dataDir: string): Promise<void> {
   auditPath = path.join(dataDir, "trades.jsonl");
 }
 
+const auditListeners: Array<(event: Record<string, unknown>) => void> = [];
+
+/** Be told about every audit event as it's written (the dashboard uses this). */
+export function onAudit(fn: (event: Record<string, unknown>) => void): void {
+  auditListeners.push(fn);
+}
+
 export async function audit(event: Record<string, unknown>): Promise<void> {
   if (!auditPath) return;
-  const line = JSON.stringify({ at: new Date().toISOString(), ...event }) + "\n";
+  const full = { at: new Date().toISOString(), ...event };
+  const line = JSON.stringify(full) + "\n";
   await fs.appendFile(auditPath, line).catch(() => {});
+  for (const fn of auditListeners) {
+    try {
+      fn(full);
+    } catch {
+      // a listener must never break trading
+    }
+  }
 }
