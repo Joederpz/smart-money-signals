@@ -5,6 +5,7 @@
  *
  *   npm run replay -- data/record
  *   npm run replay -- data/record --sl 15,20,30 --trail 15,25 --ladder "off;50:25,100:25"
+ *   npm run replay -- data/record --walk-forward --tp 30,50,80   (tune on earlier days, test on the next)
  *
  * Every setting takes a comma list; the replay tries every combination.
  * --ladder alternatives are separated by ";" because a ladder has commas.
@@ -398,12 +399,117 @@ export function grid(base: ReplaySettings, values: Map<string, unknown[]>): Repl
   return out;
 }
 
+// ─── walk-forward ────────────────────────────────────────────────────────────
+//
+// Ranking settings on the same days you judge them on flatters whatever fits
+// those days by luck. Walk-forward tests the tuning itself: for each recorded
+// day, pick the best combination using only the days before it, then trade
+// that day with the pick. If the picks beat your current settings on days
+// they hadn't seen, the tuning is finding something real.
+
+/** UTC day of a timestamp, as YYYY-MM-DD (the recorder's file days). */
+export const dayOf = (t: number) => new Date(t).toISOString().slice(0, 10);
+
+/** The days that have signals, oldest first. */
+export function signalDays(rec: Records): string[] {
+  return [...new Set(rec.signals.map((s) => dayOf(s.t)))].sort();
+}
+
+/** The same records with only the signals of the given days (prices and trades are kept whole, so positions can run past midnight). */
+export function onlyDays(rec: Records, days: Iterable<string>): Records {
+  const keep = new Set(days);
+  return { ...rec, signals: rec.signals.filter((s) => keep.has(dayOf(s.t))) };
+}
+
+type Summary = ReturnType<typeof summarize>;
+
+export type Fold = {
+  testDay: string;
+  trainDays: string[];
+  /** Index into the combinations of the one picked on the training days. */
+  pick: number;
+  train: Summary;
+  test: Summary;
+  current: Summary;
+};
+
+export type WalkForwardResult = {
+  folds: Fold[];
+  /** Out-of-sample totals over all test days. */
+  picksUsd: number;
+  currentUsd: number;
+  /** The single combination that did best over the test days, chosen after the fact. */
+  hindsight: { index: number; totalUsd: number };
+};
+
+/**
+ * Walk forward over the recorded days. trainDays is how many earlier days to
+ * tune on (0 = all of them); minTrades is the fewest training trades a
+ * combination needs to be picked (with none qualifying, the current settings
+ * are used). Ties go to the earlier combination.
+ */
+export function walkForward(
+  rec: Records,
+  combos: ReplaySettings[],
+  current: ReplaySettings,
+  opts: { trainDays?: number; minTrades?: number } = {}
+): WalkForwardResult {
+  const days = signalDays(rec);
+  const trainN = opts.trainDays ?? 0;
+  const minTrades = opts.minTrades ?? 1;
+  const perDay = new Map<string, Summary[]>(); // day → summary per combination
+  const curDay = new Map<string, Summary>();
+  for (const d of days) {
+    const r = onlyDays(rec, [d]);
+    perDay.set(d, combos.map((s) => summarize(replay(r, s))));
+    curDay.set(d, summarize(replay(r, current)));
+  }
+  const folds: Fold[] = [];
+  const testTotals = combos.map(() => 0);
+  for (let i = 1; i < days.length; i++) {
+    const trainDays = days.slice(trainN > 0 ? Math.max(0, i - trainN) : 0, i);
+    const trainRec = onlyDays(rec, trainDays);
+    let best = -1;
+    let bestSum: Summary | null = null;
+    combos.forEach((s, k) => {
+      const m = summarize(replay(trainRec, s));
+      if (m.trades < minTrades) return;
+      if (!bestSum || m.totalUsd > bestSum.totalUsd) {
+        best = k;
+        bestSum = m;
+      }
+    });
+    const testDay = days[i];
+    const daySums = perDay.get(testDay)!;
+    daySums.forEach((m, k) => (testTotals[k] += m.totalUsd));
+    const cur = curDay.get(testDay)!;
+    folds.push({
+      testDay,
+      trainDays,
+      pick: best,
+      train: bestSum ?? summarize(replay(trainRec, current)),
+      test: best >= 0 ? daySums[best] : cur,
+      current: cur
+    });
+  }
+  let hi = 0;
+  testTotals.forEach((v, k) => {
+    if (v > testTotals[hi]) hi = k;
+  });
+  return {
+    folds,
+    picksUsd: folds.reduce((a, f) => a + f.test.totalUsd, 0),
+    currentUsd: folds.reduce((a, f) => a + f.current.totalUsd, 0),
+    hindsight: { index: hi, totalUsd: combos.length ? testTotals[hi] : 0 }
+  };
+}
+
 // ─── CLI ─────────────────────────────────────────────────────────────────────
 
 function parseArgs(argv: string[]) {
   const paths: string[] = [];
   const values = new Map<string, unknown[]>();
-  const opts = { top: 15, costPct: 1, includeUnsafe: false };
+  const opts = { top: 15, costPct: 1, includeUnsafe: false, walkForward: false, trainDays: 0, minTrades: 1 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith("--")) {
@@ -415,10 +521,21 @@ function parseArgs(argv: string[]) {
       opts.includeUnsafe = true;
       continue;
     }
+    if (flag === "walk-forward") {
+      opts.walkForward = true;
+      continue;
+    }
     const v = argv[++i];
     if (v === undefined) throw new Error(`--${flag} needs a value`);
     if (flag === "top") opts.top = numParse(v);
     else if (flag === "cost") opts.costPct = numParse(v);
+    else if (flag === "train-days") {
+      opts.trainDays = numParse(v);
+      if (!(Number.isInteger(opts.trainDays) && opts.trainDays >= 0)) throw new Error("--train-days must be a whole number, 0 (all earlier days) or more");
+    } else if (flag === "min-trades") {
+      opts.minTrades = numParse(v);
+      if (!(Number.isInteger(opts.minTrades) && opts.minTrades >= 0)) throw new Error("--min-trades must be a whole number, 0 or more");
+    }
     else {
       const axis = AXES.find((x) => x.flag === flag);
       if (!axis) throw new Error(`unknown option --${flag}`);
@@ -463,6 +580,7 @@ async function main(): Promise<void> {
   if (combos.length > 5000) throw new Error(`${combos.length} combinations is too many; give fewer values (5000 at most)`);
 
   const shown = AXES.filter((a) => values.has(a.flag) || ["strategy", "sl", "trail", "ladder"].includes(a.flag));
+  if (opts.walkForward) return printWalkForward(rec, combos, base, shown, opts);
   const rows = combos.map((s) => {
     const r = replay(rec, s);
     return { s, r, m: summarize(r) };
@@ -493,6 +611,53 @@ async function main(): Promise<void> {
   console.log(
     "\nApart from the creator checks, this replays each signal on its own: it doesn't apply MAX_OPEN_POSITIONS or the daily loss limit, and prices are only as fine as the recording (RECORD_SAMPLE_SEC). Few signals means the ranking is mostly luck."
   );
+}
+
+function printWalkForward(
+  rec: Records,
+  combos: ReplaySettings[],
+  base: ReplaySettings,
+  shown: Axis[],
+  opts: { trainDays: number; minTrades: number; costPct: number }
+): void {
+  const days = signalDays(rec);
+  if (days.length < 2) {
+    console.log(`Walk-forward needs signals on at least 2 different days (UTC); this recording has ${days.length}. Let the bot record for a few more days.`);
+    return;
+  }
+  if (combos.length < 2) console.log("Only one combination to pick from: give some settings several values (for example --sl 15,20,30) so the tuning has a choice.");
+  const wf = walkForward(rec, combos, base, { trainDays: opts.trainDays, minTrades: opts.minTrades });
+  const label = (s: ReplaySettings) => shown.map((a) => a.show(s)).join(" ");
+  const head = ["test day", `picked (${shown.map((a) => a.label).join(" ")})`, "train P&L", "test P&L", "current"];
+  const rows = wf.folds.map((f) => [
+    f.testDay,
+    f.pick >= 0 ? label(combos[f.pick]) : "(current, nothing qualified)",
+    usd(f.train.totalUsd),
+    `${usd(f.test.totalUsd)} (${f.test.trades})`,
+    `${usd(f.current.totalUsd)} (${f.current.trades})`
+  ]);
+  const table = [head, ...rows];
+  const widths = head.map((_, i) => Math.max(...table.map((r) => r[i].length)));
+  const fmt = (r: string[]) => r.map((c, i) => c.padEnd(widths[i])).join("  ");
+  const window = opts.trainDays > 0 ? `the ${opts.trainDays} day${opts.trainDays === 1 ? "" : "s"} before` : "all earlier days";
+  console.log(`\nWalk-forward over ${days.length} days, ${combos.length} combinations: each day is traded with the best pick from ${window} (each swap costs ${opts.costPct}%).\n`);
+  console.log(fmt(head));
+  for (const r of rows) console.log(fmt(r));
+  const picks = wf.folds.map((f) => f.pick);
+  const counts = new Map<number, number>();
+  for (const k of picks) counts.set(k, (counts.get(k) ?? 0) + 1);
+  const [topPick, topCount] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+  const n = wf.folds.length;
+  console.log(`\nOn the ${n} day${n === 1 ? "" : "s"} the tuning hadn't seen: picks ${usd(wf.picksUsd)}, your current settings ${usd(wf.currentUsd)}.`);
+  console.log(`Best single combination in hindsight on those days: ${usd(wf.hindsight.totalUsd)} (${label(combos[wf.hindsight.index])}). Expect the picks to trail it; that gap is what overfitting costs.`);
+  if (topPick >= 0 && n > 1) console.log(`Most picked: ${label(combos[topPick])}, on ${topCount} of ${n} days.`);
+  const diff = wf.picksUsd - wf.currentUsd;
+  console.log(
+    diff > 0
+      ? `\nTuning beat your current settings on unseen days by ${usd(diff).slice(1)}. If one combination keeps getting picked, try it in sim before live.`
+      : `\nTuning didn't beat your current settings on unseen days, so the top rows of a plain replay are probably luck. Keep your settings for now.`
+  );
+  if (n < 5) console.log(`With only ${n} test day${n === 1 ? "" : "s"}, treat this as a first look, not an answer.`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

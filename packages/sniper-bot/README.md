@@ -219,11 +219,14 @@ Every run records what it sees to `DATA_DIR/record/` (one JSON line per signal, 
 npm run replay                                   # your current settings
 npm run replay -- --tp 50,80,120 --sl 15,20,30   # every combination
 npm run replay -- --strategy fixed,hybrid --ladder "off;50:25,100:25;30:30" --top 10
+npm run replay -- --walk-forward --tp 30,50,80 --sl 15,25   # is the tuning real?
 ```
 
 Each flag takes a comma list of values to try (`--ladder` alternatives are separated by `;`): `--strategy`, `--min-score`, `--tp`, `--sl`, `--trail`, `--trail-after`, `--max-hold`, `--ladder`, `--breakeven`, `--chase`, `--smart-exit`, `--vol-stops`, `--vol-sizing`, `--max-per-creator`, `--creator-ban`, `--max-sell` (a percent, or `off`), `--flow-min-txns`. `--cost 1` (the default) charges 1% slippage and fees each way, `--include-unsafe` also trades signals the rug check flagged, and a path argument replays other files. The table shows trades, win rate, total and percent return, the worst trade and the deepest drawdown for each combination, best first, with your current settings marked. The exit rules are the same code the bot runs, so a replay of your current settings at `--cost 0` matches what the sim did.
 
-Read the results with care: price samples are a minute apart by default, so a replay sees a stop or target a little late; a small sample flatters whatever fits it; and picking the best of many combinations on the same days overfits. Prefer settings that do well across several separate days to the single best row.
+Read the results with care: price samples are a minute apart by default, so a replay sees a stop or target a little late; a small sample flatters whatever fits it; and picking the best of many combinations on the same days overfits. Prefer settings that do well across several separate days to the single best row, and check them with a walk-forward first.
+
+**Walk-forward** (`--walk-forward`) checks whether tuning works at all. For each recorded day it picks the best combination using only the days before it, then trades that day with the pick. It prints each day's pick and result, the total on days the tuning hadn't seen next to your current settings, the best single combination in hindsight (the number overfitting chases), and how often the same pick won. If the picks don't beat your current settings on unseen days, the top rows of a plain replay are probably luck. `--train-days N` tunes on only the N days before each test day (default: all earlier days), and `--min-trades N` ignores combinations with fewer training trades (default 1). It needs signals on at least two UTC days, and five or more before the answer means much.
 
 ## What it does NOT do
 
