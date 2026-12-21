@@ -20,9 +20,11 @@ This is the *exact* strategy the `/track-record` page is reporting receipts on. 
 ## Install + run
 
 ```bash
-npm install -g @smartmoney/sniper-bot   # or: git clone the repo and use locally
+git clone https://github.com/Joederpz/smart-money-signals.git
+cd smart-money-signals/packages/sdk && npm install && npm run build   # the bot uses this SDK
+cd ../sniper-bot && npm install
 cp .env.example .env                     # edit if you want to tune anything
-sms-sniper                               # starts in simulation mode
+npm run dev                              # starts in simulation mode
 
 # in another shell, at any time:
 npm run status                           # one-shot dashboard of open positions + P&L
@@ -36,6 +38,8 @@ You'll see live log lines like:
 [12:14:52] 🟢 TP HIT   $WIF  +52.4%  → exit @ $0.000189
 [12:14:52] 📝 SIM SELL $WIF  P&L +$52.40  (held 11m)
 ```
+
+To keep it running on a small cloud server, in simulation, with the dashboard on your phone, see [deploy/README.md](deploy/README.md).
 
 ## Strategies
 

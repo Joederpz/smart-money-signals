@@ -37,7 +37,7 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@smartmoney/sdk": "^0.1.0",
+    "@smartmoney/sdk": "file:../sdk",
     "dotenv": "^16.4.0"
   },
   "optionalDependencies": {
