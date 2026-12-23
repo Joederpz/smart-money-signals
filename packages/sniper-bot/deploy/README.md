@@ -17,7 +17,22 @@ Sources: [Oracle Always Free resources](https://docs.oracle.com/en-us/iaas/Conte
 
 Leave the provider's HTTP and HTTPS firewall options off: the dashboard is reached through Tailscale, so the server needs no open port besides SSH.
 
-## Set it up
+## Easiest: let the server set itself up (no SSH)
+
+1. Install [Tailscale](https://tailscale.com/download) on your phone and sign in.
+2. In the Tailscale admin console, go to **Settings > Keys > Generate auth key**. Leave **Reusable** off (a one-off key is revoked once the server uses it) and copy the key, which starts with `tskey-auth-`.
+3. Open [`oracle-startup.sh`](https://raw.githubusercontent.com/Joederpz/smart-money-signals/main/packages/sniper-bot/deploy/oracle-startup.sh) and copy all of it.
+4. Sign up at [oracle.com/cloud/free](https://www.oracle.com/cloud/free/), then in the console open **Compute > Instances > Create instance**.
+5. Under **Image and shape**: pick **Canonical Ubuntu**, and an **Always Free** shape (`VM.Standard.A1.Flex` with 1 core and 6 GB, or `VM.Standard.E2.1.Micro` if Ampere is out of capacity).
+6. Still under **Image and shape**, select **Show advanced options > Management > Initialization script**, paste the script, and replace the two values at the top: your Tailscale key and a dashboard password you make up (12+ characters, no spaces, quotes, `#` or backslashes).
+7. Keep the default networking (public subnet, public IPv4 address on). For SSH keys, let Oracle generate a pair and save the private key in case you ever want to log in, then select **Create**.
+8. Wait 10 to 15 minutes. The server shows up in your Tailscale admin console as **sniper-bot**. Open `http://sniper-bot:8787` on your phone with Tailscale on, type any user name and the password you chose.
+
+If it doesn't show up after 20 minutes, the server's setup log is `/var/log/sniper-bot-setup.log` (you'd need SSH or Oracle's console connection to read it). Tailscale signs devices out after 180 days unless you turn off **key expiry** for `sniper-bot` on its Machines page.
+
+The script and the password stay in the server's startup data, which only the server can read. The Tailscale key in it is useless once used, since one-off keys are revoked after use.
+
+## Set it up yourself over SSH
 
 1. Install [Tailscale](https://tailscale.com/download) on your phone and sign in (the Personal plan is free for non-commercial use).
 2. Open an SSH terminal on the server (both providers have an "SSH" button in their web console).
@@ -53,4 +68,4 @@ bash setup.sh                        # update to the latest code (keeps .env and
 
 To use your own wallet list (standalone mode), put it in a file on the server and set `STANDALONE_MODE=true` and `WALLETS_FILE=` in `.env`; a free Helius RPC key in `SOLANA_RPC_URL` helps (see "Running for free" in the main README).
 
-`bash setup.sh --no-tailscale` skips Tailscale; the dashboard then only listens on the server itself.
+`bash setup.sh --no-tailscale` skips Tailscale; the dashboard then only listens on the server itself. `bash setup.sh --tailscale-authkey-file PATH` joins Tailscale with an auth key instead of a sign-in link.

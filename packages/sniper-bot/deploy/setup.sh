@@ -20,6 +20,14 @@
 #
 # Run it again any time to update the bot to the latest code; your .env and
 # data are kept. It never asks for or stores a wallet key.
+#
+# Options:
+#   --no-tailscale                 skip Tailscale (dashboard on this server only)
+#   --tailscale-authkey-file PATH  join Tailscale with an auth key read from PATH
+#                                  instead of a sign-in link (the file is deleted after)
+# Environment:
+#   SNIPER_DASHBOARD_PASSWORD      dashboard password to use when .env has none
+#                                  (12+ characters); otherwise a random one is made
 
 set -euo pipefail
 
@@ -31,6 +39,8 @@ SERVICE="sniper-bot"
 NODE_MAJOR=22
 DASH_PORT_DEFAULT=8787
 USE_TAILSCALE=1
+TS_AUTHKEY_FILE=""
+TS_HOSTNAME="sniper-bot"
 
 say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33m%s\033[0m\n' "$*" >&2; }
@@ -67,6 +77,36 @@ wants_live() {
   local v
   v="$(get_env "$1" LIVE | tr '[:upper:]' '[:lower:]')"
   [ "$v" = "true" ]
+}
+
+# The dashboard password to write into a new .env: the one given in
+# SNIPER_DASHBOARD_PASSWORD (checked), or a random one.
+pick_dashboard_password() {
+  local given="${SNIPER_DASHBOARD_PASSWORD:-}"
+  if [ -n "$given" ]; then
+    [ "${#given}" -ge 12 ] || die "SNIPER_DASHBOARD_PASSWORD must be at least 12 characters."
+    case "$given" in
+      *[[:space:]]* | *\#* | *\"* | *\'* | *\\*) die "SNIPER_DASHBOARD_PASSWORD can't contain spaces, quotes, # or backslashes." ;;
+    esac
+    printf '%s' "$given"
+  else
+    openssl rand -base64 18 | tr -d '/+=' | cut -c1-20
+  fi
+}
+
+# Let Tailscale traffic reach the dashboard port when the image ships a
+# restrictive iptables INPUT chain (Oracle's Ubuntu images do). Only the
+# tailscale0 interface is opened; nothing changes for the public internet.
+open_dashboard_on_tailscale() {
+  local port="$1"
+  command -v iptables >/dev/null 2>&1 || return 0
+  if ! sudo iptables -C INPUT -i tailscale0 -p tcp --dport "$port" -j ACCEPT 2>/dev/null; then
+    sudo iptables -I INPUT 1 -i tailscale0 -p tcp --dport "$port" -j ACCEPT
+    echo "Allowed port $port on the Tailscale interface only."
+  fi
+  if command -v netfilter-persistent >/dev/null 2>&1; then
+    sudo netfilter-persistent save >/dev/null 2>&1 || true
+  fi
 }
 
 # The systemd unit, for a given user, bot folder and node binary.
@@ -146,18 +186,28 @@ install_tailscale() {
   sudo mkdir -p --mode=0755 /usr/share/keyrings
   curl -fsSL "https://pkgs.tailscale.com/stable/${id}/${codename}.noarmor.gpg" | sudo tee /usr/share/keyrings/tailscale-archive-keyring.gpg >/dev/null
   curl -fsSL "https://pkgs.tailscale.com/stable/${id}/${codename}.tailscale-keyring.list" | sudo tee /etc/apt/sources.list.d/tailscale.list >/dev/null
-  sudo apt-get update -qq
-  sudo apt-get install -y -qq tailscale
+  sudo apt-get -o DPkg::Lock::Timeout=600 update -qq
+  sudo apt-get -o DPkg::Lock::Timeout=600 install -y -qq tailscale
 }
 
 main() {
-  for a in "$@"; do
-    case "$a" in
+  while [ $# -gt 0 ]; do
+    case "$1" in
       --no-tailscale) USE_TAILSCALE=0 ;;
-      -h | --help) sed -n '2,24p' "$0"; exit 0 ;;
-      *) die "Unknown option: $a (try --help)" ;;
+      --tailscale-authkey-file)
+        [ $# -ge 2 ] || die "--tailscale-authkey-file needs a path."
+        TS_AUTHKEY_FILE="$2"
+        shift
+        ;;
+      -h | --help) sed -n '2,33p' "$0"; exit 0 ;;
+      *) die "Unknown option: $1 (try --help)" ;;
     esac
+    shift
   done
+  if [ -n "$TS_AUTHKEY_FILE" ]; then
+    [ "$USE_TAILSCALE" = 1 ] || die "--tailscale-authkey-file and --no-tailscale don't go together."
+    [ -s "$TS_AUTHKEY_FILE" ] || die "The Tailscale auth key file $TS_AUTHKEY_FILE is missing or empty."
+  fi
 
   [ "$(id -u)" -ne 0 ] || die "Run this as your normal user (it uses sudo where it needs to), not as root."
   command -v sudo >/dev/null || die "This needs sudo."
@@ -189,8 +239,8 @@ main() {
   fi
 
   say "System packages"
-  sudo apt-get update -qq
-  sudo apt-get install -y -qq git curl ca-certificates xz-utils openssl >/dev/null
+  sudo apt-get -o DPkg::Lock::Timeout=600 update -qq
+  sudo apt-get -o DPkg::Lock::Timeout=600 install -y -qq git curl ca-certificates xz-utils openssl >/dev/null
 
   say "Node.js $NODE_MAJOR"
   if node_ok; then
@@ -225,7 +275,7 @@ main() {
   set_env "$env_file" LIVE false
   set_env "$env_file" DASHBOARD true
   if [ -z "$(get_env "$env_file" DASHBOARD_PASSWORD)" ]; then
-    set_env "$env_file" DASHBOARD_PASSWORD "$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-20)"
+    set_env "$env_file" DASHBOARD_PASSWORD "$(pick_dashboard_password)"
   fi
   [ -n "$(get_env "$env_file" DASHBOARD_PORT)" ] || set_env "$env_file" DASHBOARD_PORT "$DASH_PORT_DEFAULT"
   [ "$new_env" = 1 ] && echo "Created .env from .env.example." || echo "Kept your .env (made sure LIVE=false and the dashboard is on)."
@@ -235,14 +285,24 @@ main() {
     say "Tailscale (private access from your phone)"
     command -v tailscale >/dev/null || install_tailscale
     if ! sudo tailscale status >/dev/null 2>&1; then
-      echo "Open the link below on your phone or computer and sign in to Tailscale to add this server to your devices:"
-      sudo tailscale up
+      if [ -n "$TS_AUTHKEY_FILE" ]; then
+        echo "Joining your Tailscale network with the auth key."
+        sudo tailscale up --auth-key="file:$TS_AUTHKEY_FILE" --hostname="$TS_HOSTNAME"
+      else
+        echo "Open the link below on your phone or computer and sign in to Tailscale to add this server to your devices:"
+        sudo tailscale up --hostname="$TS_HOSTNAME"
+      fi
+    fi
+    if [ -n "$TS_AUTHKEY_FILE" ]; then
+      # The key has done its job; don't leave it lying around
+      shred -u "$TS_AUTHKEY_FILE" 2>/dev/null || rm -f "$TS_AUTHKEY_FILE"
     fi
     dash_host="$(tailscale ip -4 | head -n1)"
     ts_name="$(tailscale status --json 2>/dev/null | awk -F'"' '/"DNSName"/ {print $4; exit}' | sed 's/\.$//')"
     [ -n "$dash_host" ] || die "Tailscale didn't give this server an address; run 'sudo tailscale up' and then this script again."
   fi
   set_env "$env_file" DASHBOARD_HOST "$dash_host"
+  [ "$USE_TAILSCALE" = 1 ] && open_dashboard_on_tailscale "$(get_env "$env_file" DASHBOARD_PORT)"
 
   say "Service (starts on boot, restarts on crash, always SIM)"
   render_unit "$(id -un)" "$BOT_DIR" "$node_bin" "$USE_TAILSCALE" | sudo tee "/etc/systemd/system/$SERVICE.service" >/dev/null
